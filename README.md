@@ -206,6 +206,10 @@ devctl repo list --scope unassigned --inactive-days 365
 devctl repo set-lifecycle old-tool archived --reason "replaced by new-tool" --dry-run
 ```
 
+### GitHub Apps (`devctl app`)
+
+The organisation's GitHub Apps are declared in [giantswarm/github](https://github.com/giantswarm/github) (`apps/<name>/manifest.json` and `installation.json`). `devctl app create <name> --vault <vault>` creates a declared App through GitHub's manifest flow, on your laptop: you click Create and Install on GitHub's pages, and devctl writes the App's credentials into the 1Password item `<name>` in one write, through your signed-in 1Password CLI, printing none. `devctl app installation <name> --vault <vault>` makes an App's installation match `installation.json`. See [docs/app.md](docs/app.md).
+
 ### Reserving an MC for a branch (`devctl reservation`)
 
 `devctl reservation` deploys the dev builds of your branch of an app to one management cluster for a limited time, then puts the normal release back. It only commits to the GitOps repo and lets Flux apply it, so it works the same from a laptop and from CI. See [docs/reservation.md](docs/reservation.md).

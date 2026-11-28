@@ -9,6 +9,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
+	"github.com/giantswarm/devctl/v8/cmd/app"
 	"github.com/giantswarm/devctl/v8/cmd/auth"
 	"github.com/giantswarm/devctl/v8/cmd/ci"
 	"github.com/giantswarm/devctl/v8/cmd/completion"
@@ -46,6 +47,11 @@ func New(config Config) (*cobra.Command, error) {
 	}
 
 	var err error
+
+	appCmd, err := app.New(app.Config{Stderr: config.Stderr, Stdout: config.Stdout})
+	if err != nil {
+		return nil, microerror.Mask(err)
+	}
 
 	var authCmd *cobra.Command
 	{
@@ -246,6 +252,7 @@ func New(config Config) (*cobra.Command, error) {
 
 	f.Init(c)
 
+	c.AddCommand(appCmd)
 	c.AddCommand(authCmd)
 	c.AddCommand(ciCmd)
 	c.AddCommand(completionCmd)
