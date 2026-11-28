@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
+	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
 	"github.com/giantswarm/devctl/v8/pkg/githubclient"
 	"github.com/giantswarm/devctl/v8/pkg/mcpserver"
 	"github.com/giantswarm/devctl/v8/pkg/prwait/prwaittest"
@@ -82,6 +84,7 @@ func TestPRWaitJobBehindRequiresKeepsItPending(t *testing.T) {
 			if tt.verdict == agentcli.VerdictTimeout && !strings.Contains(stringOf(doc["reason"]), "ci/circleci: build-image (not posted yet)") {
 				t.Errorf("the reason does not name the job that posted nothing: %v", doc["reason"])
 			}
+			assertNoTokenFallback(t, doc)
 		})
 	}
 }
@@ -144,7 +147,19 @@ func TestReleaseWaitReadsNoCircleCI(t *testing.T) {
 			if n := circleci.Load(); n > 0 {
 				t.Errorf("the wait built a CircleCI client %d times", n)
 			}
+			assertNoTokenFallback(t, doc)
 		})
+	}
+}
+
+// assertNoTokenFallback fails when a wait judged CircleCI from its commit
+// statuses through the CLI's fallback for a missing CircleCI token
+// ([circleciclient.ErrFromStatuses]): the server sets CircleCIFromStatuses
+// and opens no CircleCI client, so its waits never reach that path.
+func assertNoTokenFallback(t *testing.T, doc map[string]any) {
+	t.Helper()
+	if warnings := fmt.Sprint(doc["warnings"]); strings.Contains(warnings, circleciclient.ErrFromStatuses.Error()) {
+		t.Errorf("the server's wait took the CLI's fallback for a missing CircleCI token: %s", warnings)
 	}
 }
 
