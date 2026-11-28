@@ -118,17 +118,17 @@ func TestTransportRefusals(t *testing.T) {
 		reason     string
 		status     int
 		headers    map[string]string
-		code       int
-		verdict    agentcli.Verdict
 		retryAfter time.Duration
 	}{
-		{reason: "saturated", status: 429, headers: map[string]string{"Retry-After": "13", forgelane.HeaderRetryAfterMs: "12500"}, code: agentcli.ExitTimeout, verdict: agentcli.VerdictPending, retryAfter: 12500 * time.Millisecond},
-		{reason: "paused", status: 429, headers: map[string]string{"Retry-After": "60"}, code: agentcli.ExitTimeout, verdict: agentcli.VerdictPending, retryAfter: time.Minute},
-		{reason: "reserve", status: 429, headers: map[string]string{"Retry-After": "30"}, code: agentcli.ExitTimeout, verdict: agentcli.VerdictPending, retryAfter: 30 * time.Second},
-		{reason: "writes-off", status: 403, code: agentcli.ExitRefused, verdict: agentcli.VerdictRefused},
-		{reason: "forbidden-path", status: 403, code: agentcli.ExitRefused, verdict: agentcli.VerdictRefused},
-		{reason: "not-installed", status: 403, code: agentcli.ExitNotApplicable, verdict: agentcli.VerdictNotApplicable},
-		{reason: "no-owner", status: 400, code: agentcli.ExitUsage, verdict: agentcli.VerdictUsage},
+		{reason: "saturated", status: 429, headers: map[string]string{"Retry-After": "13", forgelane.HeaderRetryAfterMs: "12500"}, retryAfter: 12500 * time.Millisecond},
+		{reason: "paused", status: 429, headers: map[string]string{"Retry-After": "60"}, retryAfter: time.Minute},
+		{reason: "reserve", status: 429, headers: map[string]string{"Retry-After": "30"}, retryAfter: 30 * time.Second},
+		{reason: "writes-off", status: 403},
+		{reason: "forbidden-path", status: 403},
+		{reason: "not-installed", status: 403},
+		{reason: "no-owner", status: 400},
+		{reason: "upstream", status: 502},
+		{reason: "misconfigured", status: 503},
 	}
 	for _, tt := range tests {
 		t.Run(tt.reason, func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestTransportRefusals(t *testing.T) {
 			}}
 			base := serve(t, l)
 			clock := agentcli.NewVirtualClock(time.Now())
-			client := &http.Client{Transport: &agentcli.Retrying{Base: &forgelane.Transport{Owner: "o", SinglePoll: true}, Clock: clock}}
+			client := &http.Client{Transport: &agentcli.Retrying{Base: &forgelane.Transport{Owner: "o"}, Clock: clock}}
 			resp, err := client.Get(base + "/repos/o/r/pulls/1")
 			if err == nil {
 				_ = resp.Body.Close()
@@ -154,8 +154,8 @@ func TestTransportRefusals(t *testing.T) {
 				t.Fatalf("got %v, want a RefusedError", err)
 			}
 			code, verdict := agentcli.Outcome(err)
-			if code != tt.code || verdict != tt.verdict || refused.RetryAfter != tt.retryAfter || refused.Message != "refused by the lane" {
-				t.Errorf("got exit %d %s, retry after %s, message %q; want %d %s, %s", code, verdict, refused.RetryAfter, refused.Message, tt.code, tt.verdict, tt.retryAfter)
+			if code != agentcli.ExitUnavailable || verdict != agentcli.VerdictUnavailable || refused.RetryAfter != tt.retryAfter || refused.Reason != tt.reason || refused.Message != "refused by the lane" {
+				t.Errorf("got exit %d %s, retry after %s, message %q; want unavailable with retry after %s", code, verdict, refused.RetryAfter, refused.Message, tt.retryAfter)
 			}
 			if n := len(l.all()); n != 1 {
 				t.Errorf("the lane got %d requests, want the refused one only", n)
@@ -164,14 +164,12 @@ func TestTransportRefusals(t *testing.T) {
 	}
 }
 
-// TestTransportUpstreamRetried: the lane's 502 upstream is GitHub not
-// answering, which a read retries.
+// TestTransportUpstreamRetried: a 502 without a lane refusal is retried.
 func TestTransportUpstreamRetried(t *testing.T) {
 	calls := 0
 	l := &lane{answer: func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls == 1 {
-			w.Header().Set(forgelane.HeaderRefused, "upstream")
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
@@ -226,15 +224,12 @@ func TestParsePriority(t *testing.T) {
 	}
 }
 
-// TestTransportWaitsOutA429: a call that polls on waits out the lane's 429
-// as it waits out GitHub's rate limits, and the refused request costs
-// nothing.
+// TestTransportWaitsOutA429: GitHub's own rate limits pass through the lane.
 func TestTransportWaitsOutA429(t *testing.T) {
 	calls := 0
 	l := &lane{answer: func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls == 1 {
-			w.Header().Set(forgelane.HeaderRefused, forgelane.RefusedSaturated)
 			w.Header().Set("Retry-After", "5")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
@@ -250,7 +245,7 @@ func TestTransportWaitsOutA429(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || calls != 2 || transport.Points().REST != 1 {
-		t.Errorf("status %d after %d calls, %d points; want 200 after waiting, 1 point", resp.StatusCode, calls, transport.Points().REST)
+	if resp.StatusCode != http.StatusOK || calls != 2 || transport.Points().REST != 2 {
+		t.Errorf("status %d after %d calls, %d points; want 200 after waiting, 2 points", resp.StatusCode, calls, transport.Points().REST)
 	}
 }

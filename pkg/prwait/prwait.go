@@ -287,7 +287,9 @@ func (w *Waiter) Wait(ctx context.Context, owner, repo string, number int) (*Res
 	h := &head{}
 	err := w.loop(ctx, h, result,
 		func(ctx context.Context) (*evaluation, error) { return w.poll(ctx, owner, repo, number, h, result) },
-		func(ctx context.Context, e *evaluation) { w.blocking(ctx, owner, repo, number, h, e, result) })
+		func(ctx context.Context, e *evaluation) error {
+			return w.blocking(ctx, owner, repo, number, h, e, result)
+		})
 	return result, err
 }
 
@@ -304,7 +306,7 @@ func newResult(owner, repo string) *Result {
 // evaluation is the answer, pending while undecided, and every outcome of
 // exit 2 (the deadline, a read that went unanswered, a rate limit) is
 // pending too: no verdict yet.
-func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(context.Context) (*evaluation, error), green func(context.Context, *evaluation)) error {
+func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(context.Context) (*evaluation, error), green func(context.Context, *evaluation) error) error {
 	if w.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = w.clock.Timeout(ctx, w.timeout)
@@ -368,7 +370,9 @@ func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(co
 				result.Warnings = append(result.Warnings, fmt.Sprintf("accepted red: %s %s concluded %s (%s), named by --accept-red", a.Source, a.Name, a.Conclusion, a.URL))
 			}
 			if green != nil {
-				green(ctx, e)
+				if err := green(ctx, e); err != nil {
+					return err
+				}
 			}
 			w.progress.Printf("poll %d: green (head %s)", n, h.sha)
 			return nil
@@ -431,19 +435,22 @@ func (e *pendingError) ExitVerdict() agentcli.Verdict { return agentcli.VerdictP
 // blocking fills Result.Blocking of a green head: the pending checks the
 // base does not require, which the wait did not wait for, and, while GitHub
 // blocks the merge, a missing review or one that requests changes. A review
-// decision that cannot be read is a warning, never the verdict.
-func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h *head, e *evaluation, result *Result) {
+// decision that cannot be read is a warning unless the source is unavailable.
+func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h *head, e *evaluation, result *Result) error {
 	result.Blocking = append([]string(nil), e.notRequired...)
 	if len(e.notRequired) > 0 {
 		result.Warnings = append(result.Warnings, "pending: "+strings.Join(e.notRequired, ", "))
 	}
 	if h.mergeableState != mergeableBlocked {
-		return
+		return nil
 	}
 	decision, err := w.github.ReviewDecision(ctx, owner, repo, number)
+	if agentcli.Exit(err) == agentcli.ExitUnavailable {
+		return err
+	}
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("GitHub blocks the merge, and the review decision could not be read: %v", err))
-		return
+		return nil
 	}
 	review := ""
 	switch decision {
@@ -452,11 +459,12 @@ func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h
 	case "CHANGES_REQUESTED":
 		review = "review: a reviewer requested changes"
 	default:
-		return
+		return nil
 	}
 	result.Blocking = append(result.Blocking, review)
 	result.Warnings = append(result.Warnings, "GitHub blocks the merge: "+strings.TrimPrefix(review, "review: "))
 	w.progress.Printf("blocked: %s", review)
+	return nil
 }
 
 // mergeableBlocked is GitHub's mergeable state of a pull request a rule of
@@ -641,8 +649,9 @@ func (w *Waiter) readHead(ctx context.Context, owner, repo string, h *head, resu
 func (w *Waiter) readChecks(ctx context.Context, owner, repo, sha string, s *snapshot, result *Result) error {
 	var graphQLErr error
 	if result.ChecksVia == ChecksViaGraphQL {
-		if s.checkRuns, s.statuses, graphQLErr = w.github.CheckRollup(ctx, owner, repo, sha); graphQLErr == nil {
-			return nil
+		s.checkRuns, s.statuses, graphQLErr = w.github.CheckRollup(ctx, owner, repo, sha)
+		if graphQLErr == nil || agentcli.Exit(graphQLErr) == agentcli.ExitUnavailable {
+			return graphQLErr
 		}
 		result.ChecksVia = ""
 		w.progress.Printf("reading the checks through GraphQL failed (%v): REST again", graphQLErr)
@@ -659,6 +668,9 @@ func (w *Waiter) readChecks(ctx context.Context, owner, repo, sha string, s *sna
 			w.progress.Printf("REST check endpoints unanswered: reading the head's checks through GraphQL (statusCheckRollup)")
 			return nil
 		}
+	}
+	if agentcli.Exit(graphQLErr) == agentcli.ExitUnavailable {
+		return graphQLErr
 	}
 	return fmt.Errorf("%w; reading them through GraphQL (statusCheckRollup) failed too: %v", err, graphQLErr)
 }

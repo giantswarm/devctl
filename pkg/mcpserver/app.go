@@ -69,18 +69,18 @@ func (appCredentials) GitHubToken(context.Context) (string, error) { return "", 
 const FallbackNextPoll = time.Minute
 
 // forgeCall is an App-mode call's way to the lane: the transport its GitHub
-// requests go through, and the key its poll is reported under, empty for a
-// call that is no observation (a wait with a timeout, which paces itself).
+// requests go through and the key its observations are reported under.
 type forgeCall struct {
-	transport *forgelane.Transport
-	owner     string
-	key       string
+	transport  *forgelane.Transport
+	owner      string
+	key        string
+	singlePoll bool
 }
 
 // forgeCall is the lane of a call on owner's repositories in App mode, at
-// the priority the call's _meta names; nil in person mode. key names the
-// observation it reports, empty for none.
-func (s *Server) forgeCall(request mcp.CallToolRequest, owner, key string) (*forgeCall, error) {
+// the priority the call's _meta names; nil in person mode. subject identifies the
+// observation it reports. A blocking wait reports only if the lane refuses a read.
+func (s *Server) forgeCall(request mcp.CallToolRequest, owner, subject string, singlePoll bool) (*forgeCall, error) {
 	if s.app == nil {
 		return nil, nil
 	}
@@ -98,9 +98,10 @@ func (s *Server) forgeCall(request mcp.CallToolRequest, owner, key string) (*for
 		return nil, err
 	}
 	return &forgeCall{
-		transport: &forgelane.Transport{Owner: owner, Priority: priority, Prefix: s.app.Lane.Path, SinglePoll: key != ""},
-		owner:     owner,
-		key:       key,
+		transport:  &forgelane.Transport{Owner: owner, Priority: priority, Prefix: s.app.Lane.Path},
+		owner:      owner,
+		key:        "devctl." + request.Params.Name + ":" + subject,
+		singlePoll: singlePoll,
 	}, nil
 }
 
@@ -130,11 +131,11 @@ func (s *Server) meta(ctx context.Context, f *forgeCall, outcome error, warn fun
 	}
 	points := f.transport.Points()
 	meta := map[string]any{"forge": points}
-	if f.key == "" {
+	var refused *forgelane.RefusedError
+	if !errors.As(outcome, &refused) && !f.singlePoll {
 		return meta
 	}
-	var refused *forgelane.RefusedError
-	if errors.As(outcome, &refused) && refused.Status == http.StatusTooManyRequests {
+	if refused != nil && refused.RetryAfter > 0 {
 		meta["nextPollMs"] = max(refused.RetryAfter, forgelane.MinNextPoll).Milliseconds()
 		return meta
 	}
@@ -181,13 +182,19 @@ func listedWrite(tool mcp.Tool) mcp.Tool {
 	return tool
 }
 
+// listedRead describes the outcome shared by every App-mode read.
+func listedRead(tool mcp.Tool) mcp.Tool {
+	tool.Description += " If the forge lane refuses a read, the verdict is unavailable (exit 15). The reason carries the lane's refusal code and message. Poll again after _meta.nextPollMs."
+	return tool
+}
+
 // addAppTools registers App mode's tools: the reads served through the
 // lane, and the writes, listed and refused.
 func (s *Server) addAppTools(releasePromote bool) {
-	s.mcp.AddTool(prGetTool(), s.prGet)
-	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
-	s.mcp.AddTool(commitWaitTool(s.noProgressTimeout), s.commitWait)
-	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
+	s.mcp.AddTool(listedRead(prGetTool()), s.prGet)
+	s.mcp.AddTool(listedRead(prWaitTool(s.noProgressTimeout)), s.prWait)
+	s.mcp.AddTool(listedRead(commitWaitTool(s.noProgressTimeout)), s.commitWait)
+	s.mcp.AddTool(listedRead(mainStatusTool()), s.mainStatus)
 
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))

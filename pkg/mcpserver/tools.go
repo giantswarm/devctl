@@ -75,7 +75,7 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 		return nil, err
 	}
 	subject := fmt.Sprintf("%s/%s#%d", owner, repo, number)
-	forge, err := s.forgeCall(request, owner, observationKey(ToolPRWait, single, subject))
+	forge, err := s.forgeCall(request, owner, subject, single)
 	if err != nil {
 		return nil, err
 	}
@@ -124,15 +124,6 @@ func (s *Server) waitTimeoutOf(request mcp.CallToolRequest, tool string, warn fu
 		return 0, false, err
 	}
 	return s.bound(progressToken(request), tool, timeout, warn), false, nil
-}
-
-// observationKey is the key the lane counts a single poll of subject by
-// tool under, empty for a wait that polls on: devctl.<tool>:<subject>.
-func observationKey(tool string, single bool, subject string) string {
-	if !single {
-		return ""
-	}
-	return "devctl." + tool + ":" + subject
 }
 
 func prMergeStatusTool() mcp.Tool {

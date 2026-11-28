@@ -111,7 +111,7 @@ func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc 
 	if branch != "" {
 		subject = fmt.Sprintf("%s/%s:%s", owner, repo, branch)
 	}
-	forge, err := s.forgeCall(request, owner, observationKey(ToolPRGet, true, subject))
+	forge, err := s.forgeCall(request, owner, subject, true)
 	if err != nil {
 		return nil, err
 	}

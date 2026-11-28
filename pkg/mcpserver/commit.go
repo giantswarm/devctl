@@ -74,7 +74,7 @@ func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest,
 	case ref != "":
 		subject += "@" + ref
 	}
-	forge, err := s.forgeCall(request, owner, observationKey(ToolCommitWait, single, subject))
+	forge, err := s.forgeCall(request, owner, subject, single)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	if !accountPattern.MatchString(owner) {
 		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "%q is not a GitHub account: name one as owner", owner)
 	}
-	forge, err := s.forgeCall(request, owner, observationKey(ToolMainStatus, true, owner))
+	forge, err := s.forgeCall(request, owner, owner, true)
 	if err != nil {
 		return nil, err
 	}

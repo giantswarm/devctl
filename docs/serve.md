@@ -33,7 +33,8 @@ GitHub App, for that organization's principal alone.
 `timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
 `rollout_wait`'s bounds its release wait and its rollout together. `pr_wait` also takes `0s`: it answers after one
 poll, within `--no-progress-timeout`, with its verdict, or `pending` (exit 2) while the head is undecided or could not
-be read this time (a read that went unanswered, a rate limit), and calling it again polls again.
+be read this time (a read that went unanswered, a rate limit). In App mode a refused lane read returns
+`unavailable` (exit 15).
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
 
@@ -174,17 +175,15 @@ request. A request whose path names no account (GraphQL, and REST paths outside 
 `/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Forge-Owner`, which picks the App
 installation's lane. `X-Forge-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
 
-The lane's refusals are devctl's verdicts, before any GitHub request, with the lane's message in the reason:
+When a read receives `X-Forge-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. This is a non-final
+observation for `pr_wait`, `pr_get`, `commit_wait` and `main_status`. The document's `reason` includes the header
+value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's message. Keep the observation open
+and poll again after `_meta.nextPollMs`. A read must establish that no CI applies before it can return `not_applicable`.
 
-| Lane | Verdict |
-|---|---|
-| 429 `saturated`, `paused`, `reserve` | for an observation, `pending`, exit 2, and `_meta.nextPollMs` is the lane's `Retry-After`, at least 10 s; a wait with a timeout waits it out, as it waits out GitHub's rate limits, and is `timeout` when that is past its deadline |
-| 403 `writes-off`, `forbidden-path` | `refused`, exit 5 |
-| 403 `not-installed` | `not_applicable`, exit 3 |
-| 400 `no-owner` | `usage`, exit 7 |
-
-The lane's 502 `upstream` is GitHub not answering, which a read retries as it retries a 5xx. GitHub's own rate limits
-reach the server through the lane as they would without it.
+A 429 with a retry interval supplies `_meta.nextPollMs` directly, with a minimum of 10 seconds. For other refusals,
+including during a blocking wait, devctl reports the observation to the lane for its interval. If the report fails,
+devctl returns the 60-second fallback and a warning. GitHub responses without the refusal header use their usual
+retry handling.
 
 ### Callers
 

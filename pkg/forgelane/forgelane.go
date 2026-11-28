@@ -140,7 +140,7 @@ const (
 	// RefusedForbiddenPath (403): a path that mints, lists or revokes
 	// credentials.
 	RefusedForbiddenPath = "forbidden-path"
-	// RefusedNotInstalled (403): a write to an account the App is not
+	// RefusedNotInstalled (403): a request for an account the App is not
 	// installed on.
 	RefusedNotInstalled = "not-installed"
 	// RefusedNoOwner (400): a request whose path names no account, without
@@ -148,10 +148,8 @@ const (
 	RefusedNoOwner = "no-owner"
 )
 
-// RefusedError is a request the lane refused before any GitHub request. It
-// takes its place in devctl's exit-code table, and [agentcli.Retrying]
-// passes it on without another try: another would be refused the same way,
-// and a single poll's 429 says when its caller polls again.
+// RefusedError is a lane response marked with HeaderRefused.
+// [agentcli.Retrying] passes it to the caller, which can poll again.
 type RefusedError struct {
 	// Reason is the lane's, HeaderRefused.
 	Reason string
@@ -166,23 +164,11 @@ type RefusedError struct {
 }
 
 func (e *RefusedError) Error() string {
-	what := map[string]string{
-		RefusedSaturated:     "the request would wait in the App installation's lane past its limit",
-		RefusedPaused:        "GitHub's rate limit paused the App installation's lane",
-		RefusedReserve:       "the App installation's primary budget is down to its reserve, kept for merges, writes and running work",
-		RefusedWritesOff:     "writes are off",
-		RefusedForbiddenPath: "the path is one the lane never serves",
-		RefusedNotInstalled:  "the App is not installed on the account",
-		RefusedNoOwner:       "the request names no account",
-	}[e.Reason]
-	if what == "" {
-		what = "refused (" + e.Reason + ")"
-	}
-	s := fmt.Sprintf("the forge lane refused %s %s: %s", e.Method, e.Path, what)
+	s := fmt.Sprintf("the forge lane refused %s %s (%s)", e.Method, e.Path, e.Reason)
 	if e.Message != "" {
 		s += ": " + e.Message
 	}
-	if e.Status == http.StatusTooManyRequests {
+	if e.RetryAfter > 0 {
 		s += fmt.Sprintf("; call again in %s", e.RetryAfter.Round(time.Second))
 	}
 	return s
@@ -191,31 +177,11 @@ func (e *RefusedError) Error() string {
 // Answered implements [agentcli.Answered].
 func (e *RefusedError) Answered() bool { return true }
 
-// ExitCode implements [agentcli.ExitCoder]: a 429 is no verdict yet, as a
-// timeout is; writes-off and forbidden-path are refused; not-installed is
-// not_applicable; no-owner and any other is a tooling failure.
-func (e *RefusedError) ExitCode() int {
-	code, _ := e.outcome()
-	return code
-}
+// ExitCode implements [agentcli.ExitCoder].
+func (e *RefusedError) ExitCode() int { return agentcli.ExitUnavailable }
 
 // ExitVerdict implements [agentcli.ExitCoder].
-func (e *RefusedError) ExitVerdict() agentcli.Verdict {
-	_, verdict := e.outcome()
-	return verdict
-}
-
-func (e *RefusedError) outcome() (int, agentcli.Verdict) {
-	switch {
-	case e.Status == http.StatusTooManyRequests:
-		return agentcli.ExitTimeout, agentcli.VerdictPending
-	case e.Reason == RefusedWritesOff, e.Reason == RefusedForbiddenPath:
-		return agentcli.ExitRefused, agentcli.VerdictRefused
-	case e.Reason == RefusedNotInstalled:
-		return agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable
-	}
-	return agentcli.ExitUsage, agentcli.VerdictUsage
-}
+func (e *RefusedError) ExitVerdict() agentcli.Verdict { return agentcli.VerdictUnavailable }
 
 // Points are what requests cost in their lane: a REST GET or HEAD 1 and any
 // other method 5, a GraphQL query 1 and a mutation 5. Every request the
@@ -232,10 +198,8 @@ type Points struct {
 // sets HeaderPriority, HeaderOwner where the path names no account and
 // HeaderMaxWait from the request's deadline (at most DefaultMaxWait), counts
 // the Points of every request the lane did not refuse, and returns a refusal
-// as a [*RefusedError]. A 429 of a call that is no SinglePoll is returned as
-// it came instead, for [agentcli.Retrying] to wait out its Retry-After as it
-// waits out GitHub's own rate limits. Every other answer, the lane's 502
-// upstream included, is returned as it came.
+// as a [*RefusedError]. Responses without HeaderRefused pass through to
+// the GitHub client and its usual retry handling.
 type Transport struct {
 	// Base sends the requests; nil is http.DefaultTransport.
 	Base http.RoundTripper
@@ -245,9 +209,6 @@ type Transport struct {
 	Priority Priority
 	// Prefix is the lane's path prefix, "/" for a lane at its root.
 	Prefix string
-	// SinglePoll: the requests are one poll of an observation, whose caller
-	// polls again itself, so a 429 is a RefusedError at once.
-	SinglePoll bool
 
 	mu     sync.Mutex
 	points Points
@@ -284,10 +245,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if reason := resp.Header.Get(HeaderRefused); reason != "" && resp.StatusCode != http.StatusBadGateway {
-		if resp.StatusCode == http.StatusTooManyRequests && !t.SinglePoll {
-			return resp, nil
-		}
+	if reason := resp.Header.Get(HeaderRefused); reason != "" {
 		return nil, refusal(req, resp, reason)
 	}
 	t.mu.Lock()

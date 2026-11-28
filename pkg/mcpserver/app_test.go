@@ -139,7 +139,7 @@ func (l *fakeLane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	answer, ok := l.routes[r.Method+" "+r.URL.Path]
 	l.mu.Unlock()
 	switch {
-	case r.URL.Path == "/_forge/lane":
+	case r.URL.Path == "/_forge/lane" && !ok:
 		answer, ok = route{body: map[string]any{"nextPollMs": 37000, "installation": 4201, "roundPoints": 12}}, true
 	case r.URL.Path == "/graphql" && l.graphql != nil && !ok:
 		var document struct {
@@ -480,45 +480,86 @@ func countPath(requests []*http.Request, path string) int {
 	return n
 }
 
-// TestAppModeLaneRefusals: the lane's refusals answer devctl's verdicts, a
-// 429 with the lane's wait as nextPollMs.
+// TestAppModeLaneRefusals covers every App-mode read, both observation pacing
+// paths, and a blocking wait interrupted by a refusal.
 func TestAppModeLaneRefusals(t *testing.T) {
 	i := newIssuer(t)
-	refused := func(status int, reason string, headers map[string]string) route {
-		h := map[string]string{forgelane.HeaderRefused: reason}
-		for k, v := range headers {
-			h[k] = v
-		}
-		return route{status: status, headers: h, body: map[string]any{"message": "the lane says no"}}
-	}
-	tests := map[string]struct {
-		answer     route
-		verdict    agentcli.Verdict
-		exit       int
-		nextPollMs float64
+	pr := map[string]any{"repository": "giantswarm/devctl", "number": 7}
+	poll := map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}
+	commit := map[string]any{"repository": "giantswarm/devctl", "timeout": "0s"}
+	const pull = "GET /repos/giantswarm/devctl/pulls/7"
+	const message = "the lane could not serve this read"
+	tests := []struct {
+		name         string
+		tool         string
+		args         map[string]any
+		path         string
+		status       int
+		reason       string
+		retryAfter   string
+		refuseReport bool
+		nextPollMs   int64
 	}{
-		"saturated":      {answer: refused(429, "saturated", map[string]string{"Retry-After": "26", forgelane.HeaderRetryAfterMs: "25000"}), verdict: agentcli.VerdictPending, exit: agentcli.ExitTimeout, nextPollMs: 25000},
-		"paused":         {answer: refused(429, "paused", map[string]string{"Retry-After": "2"}), verdict: agentcli.VerdictPending, exit: agentcli.ExitTimeout, nextPollMs: 10000},
-		"not installed":  {answer: refused(403, "not-installed", nil), verdict: agentcli.VerdictNotApplicable, exit: agentcli.ExitNotApplicable, nextPollMs: 37000},
-		"forbidden path": {answer: refused(403, "forbidden-path", nil), verdict: agentcli.VerdictRefused, exit: agentcli.ExitRefused, nextPollMs: 37000},
-		"no owner":       {answer: refused(400, "no-owner", nil), verdict: agentcli.VerdictUsage, exit: agentcli.ExitUsage, nextPollMs: 37000},
+		{name: "PR poll", tool: mcpserver.ToolPRWait, args: poll, path: pull, status: 403, reason: "not-installed", nextPollMs: 37000},
+		{name: "PR poll and report refused", tool: mcpserver.ToolPRWait, args: poll, path: pull, status: 403, reason: "not-installed", refuseReport: true, nextPollMs: 60000},
+		{name: "PR details", tool: mcpserver.ToolPRGet, args: pr, path: pull, status: 403, reason: "forbidden-path", nextPollMs: 37000},
+		{name: "commit poll", tool: mcpserver.ToolCommitWait, args: commit, path: "GET /repos/giantswarm/devctl", status: 400, reason: "no-owner", nextPollMs: 37000},
+		{name: "main rollups", tool: mcpserver.ToolMainStatus, path: "POST /graphql", status: 503, reason: "misconfigured", nextPollMs: 37000},
+		{name: "blocking wait", tool: mcpserver.ToolPRWait, args: pr, path: pull, status: 403, reason: "not-installed", nextPollMs: 37000},
+		{name: "saturated", tool: mcpserver.ToolPRWait, args: poll, path: pull, status: 429, reason: "saturated", retryAfter: "25", nextPollMs: 25000},
+		{name: "paused", tool: mcpserver.ToolPRWait, args: poll, path: pull, status: 429, reason: "paused", retryAfter: "2", nextPollMs: 10000},
 	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			routes := pendingHead()
-			routes["GET /repos/giantswarm/devctl/pulls/7"] = tt.answer
-			lane := &fakeLane{routes: routes}
-			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
-			doc, meta := callMeta(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}, nil)
-			assertVerdict(t, doc, tt.verdict, tt.exit)
-			if !strings.Contains(stringOf(doc["reason"]), "the lane says no") {
-				t.Errorf("reason %v does not carry the lane's message", doc["reason"])
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			refusal := route{status: tt.status, headers: map[string]string{forgelane.HeaderRefused: tt.reason}, body: map[string]string{"message": message}}
+			if tt.retryAfter != "" {
+				refusal.headers["Retry-After"] = tt.retryAfter
 			}
-			if meta["nextPollMs"] != tt.nextPollMs {
-				t.Errorf("_meta %v, want nextPollMs %v", meta, tt.nextPollMs)
+			lane := &fakeLane{routes: map[string]route{tt.path: refusal}}
+			if tt.refuseReport {
+				lane.set("GET /_forge/lane", refusal)
+			}
+			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
+			doc, meta := callMeta(t, c, tt.tool, tt.args, nil)
+			assertVerdict(t, doc, agentcli.VerdictUnavailable, agentcli.ExitUnavailable)
+			if reason := stringOf(doc["reason"]); !strings.Contains(reason, tt.reason) || !strings.Contains(reason, message) {
+				t.Errorf("reason %q, want lane reason %q and message %q", reason, tt.reason, message)
+			}
+			if meta["nextPollMs"] != float64(tt.nextPollMs) {
+				t.Errorf("_meta %v, want nextPollMs %d", meta, tt.nextPollMs)
 			}
 			if n := len(lane.github()); n != 1 {
 				t.Errorf("the lane got %d GitHub requests, want the refused one", n)
+			}
+		})
+	}
+}
+
+// A refusal on a secondary read must survive the waiter's ordinary handling
+// of missing review details and exhausted REST retries.
+func TestAppModeLaneRefusesGraphQLDuringPRWait(t *testing.T) {
+	i := newIssuer(t)
+	const runs = "GET /repos/giantswarm/devctl/commits/" + headSHA + "/check-runs"
+	for _, tc := range []struct {
+		name   string
+		checks route
+	}{
+		{name: "review decision on a green head", checks: route{body: map[string]any{"total_count": 1, "check_runs": []any{
+			map[string]any{"id": 1, "name": "test", "status": "completed", "conclusion": "success"},
+		}}}},
+		{name: "GraphQL rollup after unanswered REST reads", checks: route{status: http.StatusBadGateway}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := pendingHead()
+			routes["GET /repos/giantswarm/devctl/pulls/7"].body.(map[string]any)["mergeable_state"] = "blocked"
+			routes[runs] = tc.checks
+			routes["POST /graphql"] = route{status: http.StatusForbidden, headers: map[string]string{forgelane.HeaderRefused: "not-installed"}, body: map[string]string{"message": "cannot read reviews or checks"}}
+			lane := &fakeLane{routes: routes}
+			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
+			_, doc := call(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "30m"}, "wait-1")
+			assertVerdict(t, doc, agentcli.VerdictUnavailable, agentcli.ExitUnavailable)
+			if !strings.Contains(stringOf(doc["reason"]), "not-installed") {
+				t.Errorf("reason %v, want not-installed", doc["reason"])
 			}
 		})
 	}
