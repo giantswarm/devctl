@@ -82,7 +82,9 @@ devctl auth status
 
 `pr wait`, `pr merge` and `release wait` recover from a CircleCI 401 by pausing two seconds,
 re-reading the keychain once and retrying the read. A persistent CircleCI error is exit 13
-(`remote_error`); missing credentials remain exit 8.
+(`remote_error`); missing credentials remain exit 8, except that `pr wait` and `pr merge` without
+`--failed-log` judge CircleCI from the commit statuses its jobs post to GitHub when no CircleCI token
+is usable, and say so in a warning.
 
 ### Waiting for a pull request's CI (`devctl pr wait`)
 

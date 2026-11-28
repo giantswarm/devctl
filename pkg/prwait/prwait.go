@@ -80,8 +80,10 @@ type Config struct {
 	Rate RateSource
 	// CircleCI returns the client once the head is known to carry a CircleCI
 	// configuration; it is the place the CircleCI token is required, so an
-	// [agentcli.ExitCoder] it returns ends the wait with that code. nil
-	// means CircleCI is never consulted.
+	// [agentcli.ExitCoder] it returns ends the wait with that code, and
+	// [circleciclient.ErrFromStatuses] judges the head's CircleCI jobs from
+	// their commit statuses, as CircleCIFromStatuses does, with a warning.
+	// nil means CircleCI is never consulted.
 	CircleCI func(ctx context.Context) (*circleciclient.Client, error)
 	// CircleCIFromStatuses, without CircleCI, reads CircleCI through the
 	// commit statuses it posts to GitHub alone: the jobs the head's
@@ -605,6 +607,12 @@ func (w *Waiter) decideCircleCI(ctx context.Context, owner, repo string, number 
 		return w.listCircleJobs(ctx, owner, repo, circleciclient.PullRequestBranch(headRef, fork, number), h, result)
 	}
 	client, err := w.circleci(ctx)
+	if errors.Is(err, circleciclient.ErrFromStatuses) {
+		if !slices.Contains(result.Warnings, err.Error()) {
+			result.Warnings = append(result.Warnings, err.Error())
+		}
+		return w.listCircleJobs(ctx, owner, repo, circleciclient.PullRequestBranch(headRef, fork, number), h, result)
+	}
 	if err != nil {
 		return err
 	}

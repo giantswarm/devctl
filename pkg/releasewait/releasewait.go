@@ -165,8 +165,10 @@ type Config struct {
 
 	// GitHub is required. Entries and Registry are required; CircleCI is
 	// called once when the tag carries a .circleci/config.yml, so a
-	// repository without CircleCI needs no CircleCI token. CatalogIndex is
-	// required with Catalog.
+	// repository without CircleCI needs no CircleCI token, and
+	// [circleciclient.ErrFromStatuses] from it judges the tag's CircleCI
+	// jobs from their commit statuses, as CircleCIFromStatuses does, with a
+	// warning. CatalogIndex is required with Catalog.
 	GitHub       GitHub
 	Entries      EntryFinder
 	CircleCI     func(ctx context.Context) (CircleCI, error)
@@ -377,10 +379,18 @@ func (w *Waiter) wait(ctx, parent context.Context, result *Result) error {
 		}
 	} else if content.HasCircleCI() {
 		client, err := w.config.CircleCI(ctx)
-		if err != nil {
+		switch {
+		case errors.Is(err, circleciclient.ErrFromStatuses):
+			w.warn(err.Error())
+			w.statusesOnly = true
+			if err := w.listCircleJobs(ctx, result); err != nil {
+				return err
+			}
+		case err != nil:
 			return err
+		default:
+			w.circleci = boundedCircleCI{CircleCI: client, clock: w.clock}
 		}
-		w.circleci = boundedCircleCI{CircleCI: client, clock: w.clock}
 	}
 
 	plan := &plan{version: version, private: private, content: content, entry: entry}

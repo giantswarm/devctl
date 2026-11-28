@@ -50,8 +50,10 @@ like any repository. Tokens come from the keychain (` + "`devctl auth login`" + 
 required only when CircleCI is consulted. With --circleci-from-statuses, the jobs
 the head's configuration runs on its branch are read from GitHub instead: each
 must post a status and finish successfully, without a CircleCI token, as in
-devctl serve. --failed-log takes precedence and uses the CircleCI API for its
-job logs. The GitHub identity follows the owner: the devctl App login for giantswarm,
+devctl serve. Without a usable CircleCI token (none in the keychain, or an
+expired one) the wait does the same and warns, instead of exit 8.
+--failed-log takes precedence and uses the CircleCI API for its job logs, so
+it still needs the token. The GitHub identity follows the owner: the devctl App login for giantswarm,
 where the App is installed, your own gh login (gh auth token) for every other
 owner; the document's identity says which ("app" or "gh").
 

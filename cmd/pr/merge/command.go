@@ -29,8 +29,10 @@ devctl release failed <owner/repo> lists recorded failures.
 
 --circleci-from-statuses reads CircleCI jobs from the configuration and GitHub
 commit statuses for both waits, without a CircleCI token, as in devctl serve.
-Jobs that have not posted yet keep the wait pending. --failed-log takes
-precedence and uses the CircleCI API for its job logs.
+Jobs that have not posted yet keep the wait pending. Without a usable CircleCI
+token (none in the keychain, or an expired one) both waits do the same and
+warn, instead of exit 8. --failed-log takes precedence and uses the CircleCI
+API for its job logs, so it still needs the token.
 
 Refused before any wait: a draft, a closed or merged pull request, one
 conflicting with its base, or behind a strict base that requires branches
