@@ -30,48 +30,62 @@ func progressDescription(noProgress time.Duration) string {
 
 const timeoutDescription = "How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m."
 
+// singlePollDescription is what a wait's timeout of 0s does.
+func singlePollDescription(noProgress time.Duration) string {
+	return fmt.Sprintf("How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m. "+
+		"0s answers after one poll, within %s: the verdict, or pending (exit 2) while the head is undecided or could not be read this time; "+
+		"in App mode _meta.nextPollMs says when to poll again.", noProgress)
+}
+
 func prWaitTool(noProgress time.Duration) mcp.Tool {
 	return mcp.NewTool(ToolPRWait,
 		mcp.WithDescription("Wait until a pull request's head is green, red, or cannot become green as it is, in one call: devctl pr wait. "+
 			progressDescription(noProgress)+
-			"Answers devctl's document: verdict green, red, timeout, not_applicable, required_missing, approval_required, no_checks or auth_required, and its exitCode."),
+			"With timeout 0s it answers after one poll instead. "+
+			"Answers devctl's document: verdict green, red, timeout, pending, not_applicable, required_missing, approval_required, no_checks or auth_required, and its exitCode."),
 		mcp.WithString("repository", mcp.Required(), mcp.Description("The repository, owner/repo.")),
 		mcp.WithInteger("number", mcp.Required(), mcp.Description("The pull request's number.")),
-		mcp.WithString("timeout", mcp.Description(timeoutDescription)),
+		mcp.WithString("timeout", mcp.Description(singlePollDescription(noProgress))),
 		readOnly(),
 	)
 }
 
 func (s *Server) prWait(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	doc := prwait.NewDocument(time.Now())
-	err := s.runPRWait(ctx, request, &doc)
-	return answer(&doc, agentcli.VerdictGreen, err)
+	forge, err := s.runPRWait(ctx, request, &doc)
+	meta := s.meta(ctx, forge, err, doc.Warn)
+	result, err := answer(&doc, agentcli.VerdictGreen, err)
+	return withMeta(result, meta), err
 }
 
-func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.Document) error {
+// runPRWait waits as request asks into doc, and returns the call's lane in
+// App mode.
+func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.Document) (*forgeCall, error) {
 	owner, repo, err := repository(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	number := request.GetInt("number", 0)
 	doc.Repository, doc.Number = owner+"/"+repo, number
 	if number <= 0 {
-		return agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "number must be a pull request's number, got %d", number)
+		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "number must be a pull request's number, got %d", number)
 	}
-	timeout, err := timeoutOf(request, DefaultTimeout)
+	timeout, single, err := s.waitTimeoutOf(request, ToolPRWait, doc.Warn)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	token := progressToken(request)
-	timeout = s.bound(token, ToolPRWait, timeout, doc.Warn)
+	subject := fmt.Sprintf("%s/%s#%d", owner, repo, number)
+	forge, err := s.forgeCall(request, owner, observationKey(ToolPRWait, single, subject))
+	if err != nil {
+		return nil, err
+	}
 	githubToken, err := s.credentials.GitHubToken(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	doc.Identity = "app"
-	return s.keepAlive(ctx, token, fmt.Sprintf("%s/%s#%d", owner, repo, number), func(progress *agentcli.Progress) error {
-		retrying := &agentcli.Retrying{Clock: s.clock, Progress: progress, Warn: doc.Warn}
-		sources, err := s.sources.PRWait(ctx, githubToken, retrying)
+	doc.Identity = identityApp
+	return forge, s.keepAlive(ctx, progressToken(request), subject, func(progress *agentcli.Progress) error {
+		sources, err := s.sources.PRWait(ctx, githubToken, forge.retrying(s.clock, progress, doc.Warn))
 		if err != nil {
 			return err
 		}
@@ -84,6 +98,7 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 			Clock:                s.clock,
 			Progress:             progress,
 			Timeout:              timeout,
+			SinglePoll:           single,
 		})
 		if err != nil {
 			return err
@@ -92,6 +107,32 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 		doc.Take(result)
 		return err
 	})
+}
+
+// waitTimeoutOf is the timeout of a wait tool's call and whether it is a
+// single poll: 0s is one, bounded by the no-progress timeout; any other
+// timeout is bounded as a wait without a progressToken is (warn names
+// that).
+func (s *Server) waitTimeoutOf(request mcp.CallToolRequest, tool string, warn func(string)) (time.Duration, bool, error) {
+	if arg := request.GetString("timeout", ""); arg != "" {
+		if timeout, err := time.ParseDuration(arg); err == nil && timeout == 0 {
+			return s.noProgressTimeout, true, nil
+		}
+	}
+	timeout, err := timeoutOf(request, DefaultTimeout)
+	if err != nil {
+		return 0, false, err
+	}
+	return s.bound(progressToken(request), tool, timeout, warn), false, nil
+}
+
+// observationKey is the key the lane counts a single poll of subject by
+// tool under, empty for a wait that polls on: devctl.<tool>:<subject>.
+func observationKey(tool string, single bool, subject string) string {
+	if !single {
+		return ""
+	}
+	return "devctl." + tool + ":" + subject
 }
 
 func prMergeStatusTool() mcp.Tool {

@@ -255,6 +255,16 @@ func TestPRWaitVerdicts(t *testing.T) {
 			exit:    agentcli.ExitTimeout,
 		},
 		{
+			name: "pending after one poll",
+			github: &prwaittest.GitHub{Heads: []prwaittest.Head{
+				{CheckRuns: []*github.CheckRun{prwaittest.CheckRun("test", "in_progress", "")}},
+				{CheckRuns: []*github.CheckRun{prwaittest.CheckRun("test", "completed", "success")}},
+			}},
+			timeout: "0s",
+			verdict: agentcli.VerdictPending,
+			exit:    agentcli.ExitTimeout,
+		},
+		{
 			name: "a draft waits for its checks",
 			github: func() *prwaittest.GitHub {
 				pr := prwaittest.OpenPullRequest(7, "abc123", updated)

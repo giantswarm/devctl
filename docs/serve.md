@@ -4,11 +4,16 @@
 devctl serve [--address :8080] [--progress-interval 10s] [--no-progress-timeout 20s] [--release-promote]
              [--grant-app <app>] [--github-app <name>] [--installations <file>]
              [--metrics-address :9090]
+
+devctl serve --forge-lane http://127.0.0.1:8081/ --app-organization <organization>
+             --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
+             [--app-caller-audience forge-devctl] [--app-owner <GitHub account>] [--release-promote] …
 ```
 
 Serves the agent-facing commands as MCP tools over streamable HTTP, at `/mcp` (`/healthz` answers 200). A platform runs
 it behind its MCP gateway (muster), and an agent calls the tools as the person who invoked it. The laptop keeps the CLI;
-the server speaks no stdio.
+the server speaks no stdio. With `--forge-lane` it runs in [App mode](#app-mode) instead: it acts as one organization's
+GitHub App, for that organization's principal alone.
 
 ## Tools
 
@@ -26,7 +31,9 @@ the server speaks no stdio.
 | `release_promote` (`--release-promote` only) | [`devctl release promote`](release-promote.md) | `repositories` or `team`, `dryRun`, `version`, `branch`, `noFollow`, `followTimeout` | no |
 
 `timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
-`rollout_wait`'s bounds its release wait and its rollout together.
+`rollout_wait`'s bounds its release wait and its rollout together. `pr_wait` also takes `0s`: it answers after one
+poll, within `--no-progress-timeout`, with its verdict, or `pending` (exit 2) while the head is undecided or could not
+be read this time (a read that went unanswered, a rate limit), and calling it again polls again.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
 
@@ -140,6 +147,118 @@ and, for `dryRun`, `patch`, the commits it made and dropped. Another holder's re
 not take, is `refused` (exit 5) naming the holder, branch and end, or git's refusal; a cluster that is not there or not
 enabled, an app it does not serve, a release of what is not reserved or an extend of nothing is `not_applicable` (exit
 3). A `progressToken` keeps a call alive past the gateway's timeout while it clones, renders and pushes.
+
+## App mode
+
+`--forge-lane` serves App mode: the server acts on GitHub as one organization's GitHub App and holds no GitHub
+credential at all. It runs as the second container of the organization's forge pod, next to pro, which holds the App's
+key and owns one lane per App installation: a loopback HTTP stand-in for `https://api.github.com` that sends every
+request with the installation's token, one at a time, paced, with a conditional cache. App mode takes no person's
+token, no grant and no installations file; `--grant-app` and `--installations` are refused with it.
+
+| Flag | Default | |
+|---|---|---|
+| `--forge-lane` | `$PRO_FORGE_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Turns App mode on. |
+| `--app-organization` | | The organization whose App the server acts as. Required. |
+| `--app-caller-issuer` | | The Dex issuer of the callers' tokens. Required. |
+| `--app-caller-clients` | | The organization's principal clients at that Dex, comma-separated. Required. |
+| `--app-caller-audience` | `forge-devctl` | devctl's own client at that Dex. |
+| `--app-owner` | `$PRO_APP_OWNER` | The GitHub account of the App's home installation: what `main_status` reads when its call names no `owner`. |
+
+### The lane
+
+The GitHub REST root is the lane, GraphQL `<lane>graphql`. No request carries `Authorization` or a cookie (the lane drops
+them too). Every request names its priority class in `X-Forge-Priority`, the call's `_meta["giantswarm.io/priority"]`:
+`merge`, `write`, `continuing` (the default), `starting` or `metrics`; any other value is `usage` (exit 7) before any
+request. A request whose path names no account (GraphQL, and REST paths outside `/repos/{owner}`, `/orgs/{org}` and
+`/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Forge-Owner`, which picks the App
+installation's lane. `X-Forge-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
+
+The lane's refusals are devctl's verdicts, before any GitHub request, with the lane's message in the reason:
+
+| Lane | Verdict |
+|---|---|
+| 429 `saturated`, `paused`, `reserve` | for an observation, `pending`, exit 2, and `_meta.nextPollMs` is the lane's `Retry-After`, at least 10 s; a wait with a timeout waits it out, as it waits out GitHub's rate limits, and is `timeout` when that is past its deadline |
+| 403 `writes-off`, `forbidden-path` | `refused`, exit 5 |
+| 403 `not-installed` | `not_applicable`, exit 3 |
+| 400 `no-owner` | `usage`, exit 7 |
+
+The lane's 502 `upstream` is GitHub not answering, which a read retries as it retries a 5xx. GitHub's own rate limits
+reach the server through the lane as they would without it.
+
+### Callers
+
+Every MCP request, listings included, carries `Authorization: Bearer <token>`. muster sends the organization's
+principal's ID token, renewed before it expires, on every request; muster's side of sending it lands separately. The
+token passes when
+
+- its signature verifies against the issuer's keys (`<issuer>/.well-known/openid-configuration` and its JWKS), RS256;
+- `iss` is `--app-caller-issuer`;
+- `aud` contains `--app-caller-audience` (muster sends `["forge-devctl", "<principal client>"]`; a token for
+  `forge-pro` alone is refused);
+- `exp` and `nbf` are current, with 30 s of skew;
+- `azp` is one of `--app-caller-clients`, which stand for `--app-organization`;
+- `sub` is Dex's subject of that client acting as itself: base64url, unpadded, of the bytes `0x0a`, the varint length of
+  the client id and the client id (`ChNidW1ibGViZWUtcHJpbmNpcGFs` for `bumblebee-principal`). A person who signed in
+  through the principal client has another subject and is refused.
+
+Anything else is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"` and a JSON `{"message"}`, before
+any tool runs and so before any lane request; an issuer whose discovery document does not answer is `503`. The calling
+organization comes from that token alone, never from an argument, a header or a repository's owner. A call's log line
+and metrics name the principal as `client:<id>` and log its `organization`.
+
+### Tools in App mode
+
+| Tool | Arguments | Read-only |
+|---|---|---|
+| `pr_get` | `repository`, `branch` or `number` | yes |
+| `pr_wait` | `repository`, `number`, `timeout` | yes |
+| `commit_wait` | `repository`, `ref` (default the default branch), `sha`, `timeout` | yes |
+| `main_status` | `owner` (default `--app-owner`) | yes |
+| `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
+
+Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a
+call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with `Writes are off`,
+before any GitHub request. `pr_merge_status`, `release_wait`, `rollout_wait` and `reservation_list` are not served:
+they need a person's token, a cluster or a registry that App mode does not reach.
+
+- `pr_get` reads a pull request without waiting: of `branch` the newest pull request whose head is that branch of the
+  repository's owner, whatever its state (`not_applicable`, exit 3, without one). Verdict `listed`, with `number`,
+  `title`, `url`, `author`, `state`, `merged`, `mergedAt`, `draft`, `headSha`, `headRef`, `baseRef`, `mergeableState`,
+  `reviewDecision` (GitHub's, of an open one), `approvedBy` and `changesRequested` (each reviewer's latest review),
+  `comments`, `createdAt`, `updatedAt` and `claim`. The claim is the standing marker comment
+  `<!-- forge-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->` an App (a bot user)
+  wrote, the lowest comment id winning: `{ours, installation, organization, runner, host, by, commentId, commentUrl,
+  createdAt, claims}`, `ours` when it names `--app-organization`, `claims` the standing markers; `null` without one. A
+  person's comment that copies a marker is ignored.
+- `pr_wait` is the one above; with `timeout` `0s` it is an observation.
+- `commit_wait` is `pr_wait`'s verdict for a commit without a pull request: the head of `ref`, or `sha` on `ref`. No
+  context is required of a commit already on its branch, so every check run, status, Actions run and CircleCI job of it
+  finishes without failing; CircleCI's jobs are the ones its configuration runs on `ref`. A commit younger than the
+  registration grace (a minute after its committer date) without a run of its own is still pending. Its document is
+  `commit wait`'s: `repository`, `ref`, `headSha` and `pr_wait`'s checks, without `number` and `baseRef`. With `timeout`
+  `0s` it is an observation.
+- `main_status` reads main's verdict in every repository of an account the App reads, archived and empty ones left out:
+  GitHub's check rollup of each default branch's head, `green` (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending`
+  (`PENDING`, `EXPECTED`) or `no_checks`, one GraphQL query per 100 repositories. Verdict `listed`, with `owner`,
+  `repositories` (`repository`, `branch`, `sha`, `committedAt`, `verdict`, `state`) and `counts` by verdict.
+  `commit_wait` gives devctl's own verdict for one of them.
+
+### Observations
+
+A call of `pr_get`, `main_status`, or `pr_wait` or `commit_wait` with `timeout` `0s` is one poll of an observation that
+the caller polls again itself. After it, the server reports what it cost to the lane, `GET
+/_forge/lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
+5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
+`nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
+`devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
+`devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
+`devctl.main_status:giantswarm`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
+Every App-mode result's `_meta.forge` is `{rest, graphql}`, the points the call cost.
+
+An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`
+(`X-Forge-Cache: hit`); GraphQL has no conditional request, so `main_status`'s queries and `pr_get`'s review decision
+cost their points every time.
 
 ## What only a laptop has
 

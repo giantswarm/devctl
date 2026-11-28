@@ -20,6 +20,10 @@ import (
 // caller: one without a grant, or one refused as usage.
 const Anonymous = "anonymous"
 
+// principalLogin is the login an App-mode call's logs and metrics name: the
+// organization's principal client, client:<id>.
+func principalLogin(client string) string { return "client:" + client }
+
 // Metrics are the server's call metrics, labelled with the tool, the
 // caller's GitHub login and user id (Anonymous and empty for a call whose
 // grant named none), the repository (owner/repo; empty for a tool that
@@ -55,18 +59,20 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 	return m, nil
 }
 
-// httpContext puts the person's grants and Dex token muster attached into a
-// call's context.
+// httpContext puts the person's grants and Dex token muster attached, and in
+// App mode the principal the verified token names, into a call's context.
 func httpContext(ctx context.Context, r *http.Request) context.Context {
-	return context.WithValue(ctx, requestKey{}, callRequest{grants: grantsOf(r), bearer: bearerOf(r)})
+	principal, _ := principalFrom(r.Context())
+	return context.WithValue(ctx, requestKey{}, callRequest{grants: grantsOf(r), bearer: bearerOf(r), principal: principal})
 }
 
 type requestKey struct{}
 
 // callRequest is what a call's HTTP request carries for it.
 type callRequest struct {
-	grants map[string]string
-	bearer string
+	grants    map[string]string
+	bearer    string
+	principal Principal
 }
 
 // observe follows every tool call: it gives the call its state, answers a
@@ -80,6 +86,11 @@ func (s *Server) observe(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 		c := &call{grants: r.grants, bearer: r.bearer}
 		if owner, _, ok := strings.Cut(repository, "/"); ok {
 			c.owner = owner
+		}
+		if r.principal.Client != "" {
+			// App mode: the organization's principal client, as muster
+			// names it.
+			c.caller = Caller{Login: principalLogin(r.principal.Client)}
 		}
 		started := time.Now()
 		result, err := next(context.WithValue(ctx, callKey{}, c), request)
@@ -99,7 +110,7 @@ func (s *Server) observe(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			s.metrics.calls.WithLabelValues(tool, login, userID, label, verdict).Inc()
 			s.metrics.duration.WithLabelValues(tool, login, userID, label, verdict).Observe(elapsed.Seconds())
 		}
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "tool call",
+		attrs := []slog.Attr{
 			slog.String("tool", tool),
 			slog.String("login", login),
 			slog.String("userId", userID),
@@ -107,7 +118,11 @@ func (s *Server) observe(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 			slog.String("verdict", verdict),
 			slog.Int("exitCode", exitCode),
 			slog.Duration("duration", elapsed),
-		)
+		}
+		if r.principal.Organization != "" {
+			attrs = append(attrs, slog.String("organization", r.principal.Organization))
+		}
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "tool call", attrs...)
 		return result, err
 	}
 }

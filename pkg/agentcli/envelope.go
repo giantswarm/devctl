@@ -60,6 +60,10 @@ const (
 	// VerdictTagPipelineEmpty: the tag pipeline settled without workflows
 	// although its configuration admits the tag; re-trigger the pipeline.
 	VerdictTagPipelineEmpty Verdict = "tag_pipeline_empty"
+	// VerdictPending: a single poll (devctl serve's waits with timeout 0s)
+	// found the subject undecided, or could not read it this time: no
+	// verdict yet, poll again. Its exit code is ExitTimeout's.
+	VerdictPending Verdict = "pending"
 )
 
 // The exit codes of every agent-facing command. 6, 9 and 14 say that devctl pr
