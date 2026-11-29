@@ -215,6 +215,8 @@ func New(config Config) *Server {
 		s.addAppTools(config.ReleasePromote)
 		return s
 	}
+	s.mcp.AddTool(ciRerunTool(), s.ciRerun)
+	s.mcp.AddTool(ciRerunStatusTool(), s.ciRerunStatus)
 	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
 	s.mcp.AddTool(mainHistoryTool(), s.mainHistory)
 	s.mcp.AddTool(prMergeTool(s.noProgressTimeout), s.prMerge)
