@@ -7,6 +7,10 @@
             "type": "object",
             "additionalProperties": true
         },
+        "appInstallation": {
+            "type": "string",
+            "description": "Name of the local installation for App-mode rollout_wait. A nonempty value sets --app-installation, mounts the ServiceAccount token and grants read-only rollout access. Configure App mode with --lane in extraArgs or PRO_LANE_ADDRESS in extraEnv."
+        },
         "baseDomain": {
             "type": "string"
         },

@@ -24,6 +24,11 @@ import (
 // not the raw YAML or the ConfigMap's metadata (which can change without new
 // values).
 func (w *Waiter) staleValues(ctx context.Context, d Deployment, hr *unstructured.Unstructured) (Deployment, bool, error) {
+	// In-cluster observations judge the reported version, generation and
+	// Ready condition. Values may reference Secrets outside the read role.
+	if w.releaseOnly {
+		return d, false, nil
+	}
 	attempted := str(hr, "status", "lastAttemptedConfigDigest")
 	legacy := attempted == ""
 	if legacy {

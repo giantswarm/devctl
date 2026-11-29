@@ -7,7 +7,7 @@ devctl serve [--address :8080] [--progress-interval 10s] [--no-progress-timeout 
 
 devctl serve --lane http://127.0.0.1:8081/ --app-organization <organization>
              --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
-             [--app-caller-audience devctl] [--app-owner <GitHub account>] [--release-promote] …
+             [--app-caller-audience devctl] [--app-owner <GitHub account>] [--app-installation <name>] [--release-promote] …
 ```
 
 Serves the agent-facing commands as MCP tools over streamable HTTP, at `/mcp` (`/healthz` answers 200). A platform runs
@@ -30,11 +30,11 @@ workspace GitHub App, for one organization's principal alone.
 | `reservation_release` | [`devctl reservation release`](reservation.md) | `cluster` and `app`, or `pullRequest`; `repository`, `dryRun` | no |
 | `release_promote` (`--release-promote` only) | [`devctl release promote`](release-promote.md) | `repositories` or `team`, `dryRun`, `version`, `branch`, `noFollow`, `followTimeout` | no |
 
-`timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
-`rollout_wait`'s bounds its release wait and its rollout together. `pr_wait` also takes `0s`: it answers after one
-poll, within `--no-progress-timeout`, with its verdict, or `pending` (exit 2) while the head is undecided or could not
-be read this time (a read that went unanswered, a rate limit). In App mode a refused lane read returns
-`unavailable` (exit 15).
+`timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive.
+The release and rollout share one timeout. Use `timeout: "0s"` on `pr_wait`, `commit_wait`, `release_wait` or `rollout_wait` for one
+poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2), including when a read times out. In App mode a refused lane read returns
+`unavailable` (exit 15); a single poll that the busy lane defers (429) returns `pending` (exit 2), with the lane's
+reason and its retry interval in `_meta.nextPollMs`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
 
@@ -90,7 +90,7 @@ verdict in one call. Without a grant the call is `auth_required` as with a token
 
 ## rollout_wait
 
-`rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
+In person mode, `rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
 release's charts on the installation's management cluster, as the CLI judges them; a `pr` that releases nothing is
 followed as its merge commit. It never asks Flux to reconcile (the CLI's `--reconcile`), so it stays read-only.
 
@@ -167,6 +167,7 @@ token, no grant and no installations file; `--grant-app` and `--installations` a
 | `--app-caller-clients` | | The organization's principal clients at that Dex, comma-separated. Required. |
 | `--app-caller-audience` | `devctl` | devctl's own client at that Dex. |
 | `--app-owner` | `$PRO_APP_OWNER` | The GitHub account of the App's home installation: what `main_status` reads when its call names no `owner`. |
+| `--app-installation` | `$DEVCTL_APP_INSTALLATION` | The local installation served by `rollout_wait`. Empty disables this tool in App mode. |
 
 ### The lane
 
@@ -217,12 +218,24 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `pr_wait` | `repository`, `number`, `timeout` | yes |
 | `commit_wait` | `repository`, `ref` (default the default branch), `sha`, `timeout` | yes |
 | `main_status` | `owner` (default `--app-owner`), `limit` (default 100), `cursor` | yes |
+| `release_wait` | `repository`, `version` or `pr`, `timeout`, `images`, `charts` | yes |
+| `rollout_wait` (with `--app-installation`) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
 Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a
 call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with `Writes are off`,
-before any GitHub request. `pr_merge_status`, `release_wait`, `rollout_wait` and `reservation_list` are not served:
-they need a person's token, a cluster or a registry that App mode does not reach.
+before any GitHub request.
+
+- `release_wait` reads GitHub through the lane and CircleCI through its GitHub statuses. It probes registries
+  anonymously. A private registry denying the read sets the artifact state to `inaccessible` with a `lastProbeError`. Setting
+  `catalog: true` returns `usage`. An available release names its `tag` and each `artifacts[].kind`.
+- `rollout_wait` reads only the configured installation using the server's ServiceAccount. Another name returns
+  `not_applicable`. A PR without a release returns `no_release`. For a chart release it checks the App or
+  HelmRelease and its workloads. For a HelmRelease with a chart reference it takes the chart name from the latest
+  Helm history entry. A HelmRelease that has not reported its chart yet keeps the poll pending only when it is named in
+  `helmreleases` or its chart reference or own name is the chart's. A chart reference's version selector
+  and external Helm values are outside the ServiceAccount's read permissions. Readiness comes from the reported
+  deployed version, current generation, conditions, and workload status.
 
 - `pr_get` reads a pull request without waiting: of `branch` the newest pull request whose head is that branch of the
   repository's owner, whatever its state (`not_applicable`, exit 3, without one). Verdict `listed`, with `number`,
@@ -263,14 +276,15 @@ they need a person's token, a cluster or a registry that App mode does not reach
 
 ### Observations
 
-The server reports one observation per `main_status` sweep, per `pr_get` call, and per `pr_wait` or `commit_wait`
+The server reports one observation per `main_status` sweep, per `pr_get` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
 call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 /_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
 5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
 `nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
 `devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
-`devctl.main_status:giantswarm`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
+`devctl.main_status:giantswarm`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
+and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
 For a fresh `main_status` listing, `_meta.nextPollMs` is the remaining interval, at least 10,000. Every App-mode
 result's `_meta.github` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
 points if it finishes within the budget. A call that joins a sweep or serves a listing from memory costs zero.
@@ -351,7 +365,12 @@ a version (its MCP `serverInfo.version`). One values change registers it with mu
 `providerApps: [<grantApp>]`, `timeout` 30 s and `progress.maxDuration` 3600 s. It runs one replica: a merge lives in
 the memory of the replica that runs it.
 
-`installations`, by name, are what `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
+In App mode, set `appInstallation` to the local installation name and configure the lane and caller flags using
+`extraArgs` or their supported environment variables. This value enables the ServiceAccount token mount and binds
+the chart's ServiceAccount to a read-only ClusterRole for HelmReleases, Apps, Deployments, StatefulSets and
+DaemonSets. When the Cilium policy is enabled it also permits egress to the Kubernetes API.
+
+In person mode, `installations`, by name, are what `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
 and the Dex (`https://dex.<baseDomain>`), and the exchange client is the hub muster's Secret
 `<name>-token-exchange-credentials` in the release namespace, mounted into the pod. With installations, the
 `MCPServer`'s `requiredAudiences` carry `dex-k8s-authenticator`, the audience the installations' Dex connectors accept.

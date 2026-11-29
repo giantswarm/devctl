@@ -113,6 +113,8 @@ type Workload struct {
 // waited for first, and the rollout.
 type Document struct {
 	agentcli.Envelope
+	// Identity names the GitHub identity used for the observation.
+	Identity string `json:"identity,omitempty"`
 	// Release is the release wait's outcome and result.
 	Release prmerge.Release `json:"release"`
 	Result

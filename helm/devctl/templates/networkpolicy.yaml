@@ -35,6 +35,10 @@ spec:
           rules:
             dns:
               - matchPattern: "*"
+    {{- if .Values.appInstallation }}
+    - toEntities:
+        - kube-apiserver
+    {{- end }}
     # API calls, GitOps clones/pushes, registry manifests and catalog indexes.
     # The server reads CircleCI through GitHub's commit statuses.
     - toFQDNs:

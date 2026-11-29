@@ -81,9 +81,10 @@ lane, which sends it with the App installation's token; no person's token
 is taken. Every MCP request needs a bearer token of --app-caller-issuer for
 the audience --app-caller-audience that one of --app-caller-clients got as
 itself; anything else is answered 401 before any lane request. App mode
-serves pr_get, pr_wait, commit_wait and main_status, and lists pr_merge and
-the reservation writes, which refuse while writes are off. pr_wait and
-commit_wait with timeout 0s answer after one poll, and every read answers
+serves pr_get, pr_wait, commit_wait, main_status and release_wait, and lists pr_merge and
+the reservation writes, which refuse while writes are off. --app-installation
+also serves rollout_wait with the local ServiceAccount. The four wait tools
+with timeout 0s answer after one poll. Each observation carries
 _meta.nextPollMs, the lane's pace for polling it again.`
 
 	// shutdownTimeout bounds the drain of running calls on SIGTERM.
@@ -105,6 +106,7 @@ type flag struct {
 	Installations     string
 	// App mode's.
 	Lane            string
+	AppInstallation string
 	AppOrganization string
 	AppOwner        string
 	CallerIssuer    string
@@ -139,6 +141,7 @@ func New(config Config) (*cobra.Command, error) {
 	c.Flags().StringVar(&f.Installations, "installations", "", "A JSON file of the installations rollout_wait reads as the person, through token exchange at each one's Dex; empty: rollout_wait reaches none")
 	c.Flags().StringVar(&f.Lane, "lane", os.Getenv(prolane.EnvAddress), "App mode: pro's lane on loopback (http://127.0.0.1:8081/), which every GitHub request goes to; default $"+prolane.EnvAddress+"; empty: act as the person")
 	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "App mode: the organization the server serves, whose principal (--app-caller-clients) alone may call")
+	c.Flags().StringVar(&f.AppInstallation, "app-installation", os.Getenv("DEVCTL_APP_INSTALLATION"), "App mode: the installation rollout_wait reads with the local ServiceAccount; default $DEVCTL_APP_INSTALLATION; empty disables rollout_wait")
 	c.Flags().StringVar(&f.AppOwner, "app-owner", os.Getenv("PRO_APP_OWNER"), "App mode: the GitHub account of the App's home installation, the one main_status reads when its call names none; default $PRO_APP_OWNER")
 	c.Flags().StringVar(&f.CallerIssuer, "app-caller-issuer", "", "App mode: the Dex issuer of the callers' tokens, whose discovery document and keys verify them")
 	c.Flags().StringVar(&f.CallerAudience, "app-caller-audience", mcpserver.DefaultCallerAudience, "App mode: devctl's own client at the issuer, which a caller's token must name in aud")
@@ -235,6 +238,9 @@ func run(ctx context.Context, stderr io.Writer, f *flag) error {
 // the other App-mode flags then must not be set without.
 func appMode(f *flag) (*mcpserver.AppMode, error) {
 	if f.Lane == "" {
+		if f.AppInstallation != "" {
+			return nil, errors.New("--app-installation requires --lane")
+		}
 		if f.AppOrganization != "" || f.CallerIssuer != "" || len(f.CallerClients) > 0 {
 			return nil, errors.New("--app-organization, --app-caller-issuer and --app-caller-clients are App mode's, which --lane turns on")
 		}
@@ -244,7 +250,7 @@ func appMode(f *flag) (*mcpserver.AppMode, error) {
 	case f.GrantApp != "":
 		return nil, errors.New("--lane acts as the workspace GitHub App, and --grant-app as the person: name one")
 	case f.Installations != "":
-		return nil, errors.New("--installations is rollout_wait's, which reads a cluster as the person: App mode serves no rollout_wait")
+		return nil, errors.New("--installations is rollout_wait's, which reads a cluster as the person: use --app-installation in App mode")
 	}
 	lane, err := prolane.ParseAddress(f.Lane)
 	if err != nil {
@@ -252,6 +258,7 @@ func appMode(f *flag) (*mcpserver.AppMode, error) {
 	}
 	app := &mcpserver.AppMode{
 		Lane:         lane,
+		Installation: f.AppInstallation,
 		Organization: f.AppOrganization,
 		Owner:        f.AppOwner,
 		Callers: &mcpserver.CallerTokens{

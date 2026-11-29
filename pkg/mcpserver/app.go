@@ -10,6 +10,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"k8s.io/client-go/rest"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/prolane"
@@ -31,6 +32,10 @@ type AppMode struct {
 	// when its call names none: the App's home installation. Empty: the
 	// call names one.
 	Owner string
+	// Installation enables rollout_wait for this installation only.
+	Installation string
+	// InClusterConfig supplies its ServiceAccount configuration. Nil uses rest.InClusterConfig.
+	InClusterConfig func() (*rest.Config, error)
 	// Callers verify every MCP request's token. Required.
 	Callers *CallerTokens
 	// LaneClient sends the observations' reports to the lane; nil is a
@@ -41,6 +46,8 @@ type AppMode struct {
 // Check says whether the App mode is complete.
 func (a *AppMode) Check() error {
 	switch {
+	case a.Installation != "" && !installationName.MatchString(a.Installation):
+		return fmt.Errorf("--app-installation %q is not an installation name", a.Installation)
 	case a.Lane == nil:
 		return errors.New("serving App mode needs pro's lane address")
 	case a.Callers == nil:
@@ -194,7 +201,7 @@ func listedWrite(tool mcp.Tool) mcp.Tool {
 
 // listedRead describes the outcome shared by every App-mode read.
 func listedRead(tool mcp.Tool) mcp.Tool {
-	tool.Description += " If pro's lane refuses a read, the verdict is unavailable (exit 15). The reason carries the lane's refusal code and message. Poll again after _meta.nextPollMs."
+	tool.Description += " If pro's lane refuses a read, the verdict is unavailable (exit 15), or pending (exit 2) for a wait's single poll the busy lane defers (429). The reason carries the lane's refusal code and message. Poll again after _meta.nextPollMs."
 	return tool
 }
 
@@ -205,6 +212,10 @@ func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(prWaitTool(s.noProgressTimeout)), s.prWait)
 	s.mcp.AddTool(listedRead(commitWaitTool(s.noProgressTimeout)), s.commitWait)
 	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
+	s.mcp.AddTool(listedRead(releaseWaitTool(s.noProgressTimeout, true)), s.releaseWait)
+	if s.app.Installation != "" {
+		s.mcp.AddTool(listedRead(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations(), true)), s.rolloutWait)
+	}
 
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))

@@ -177,6 +177,10 @@ func (e *RefusedError) Error() string {
 // Answered implements [agentcli.Answered].
 func (e *RefusedError) Answered() bool { return true }
 
+// Deferred implements [agentcli.Deferred]: a busy lane (429) takes the read
+// again later, while any other refusal stands.
+func (e *RefusedError) Deferred() bool { return e.Status == http.StatusTooManyRequests }
+
 // ExitCode implements [agentcli.ExitCoder].
 func (e *RefusedError) ExitCode() int { return agentcli.ExitUnavailable }
 

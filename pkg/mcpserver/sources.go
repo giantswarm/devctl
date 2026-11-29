@@ -107,7 +107,7 @@ func (g GitHubSources) client(token string, transport http.RoundTripper) (*githu
 // ReleaseWait implements [Sources]: no CircleCI client, the wait reads
 // CircleCI through the commit statuses of the tag's commit.
 func (g GitHubSources) ReleaseWait(_ context.Context, token string, transport http.RoundTripper) (*releasewait.Sources, error) {
-	sources, err := releasewait.NewSources(g.Endpoints, transport, releasewait.Credentials{GitHubToken: token})
+	sources, err := releasewait.NewSources(g.Endpoints, transport, releasewait.Credentials{GitHubToken: token, NoAuthorization: g.NoAuthorization})
 	if err != nil {
 		return nil, err
 	}
