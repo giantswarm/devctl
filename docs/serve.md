@@ -19,7 +19,6 @@ workspace GitHub App, for one organization's principal alone.
 
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
-| `main_status` | MCP only | `owner`, `limit`, `cursor` | yes |
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
@@ -30,10 +29,6 @@ workspace GitHub App, for one organization's principal alone.
 | `reservation_extend` | [`devctl reservation extend`](reservation.md) | `pullRequest`, `repository`, `dryRun` | no |
 | `reservation_release` | [`devctl reservation release`](reservation.md) | `cluster` and `app`, or `pullRequest`; `repository`, `dryRun` | no |
 | `release_promote` (`--release-promote` only) | [`devctl release promote`](release-promote.md) | `repositories` or `team`, `dryRun`, `version`, `branch`, `noFollow`, `followTimeout` | no |
-
-`main_status` reads the named owner's default branches synchronously with the person's token on every call.
-Use `limit` (1–1,000, default 100) and the previous page's `nextCursor` as `cursor` to page through the results.
-[App mode](#tools-in-app-mode) shares the listing and bounds the call's wait.
 
 `timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
 `rollout_wait`'s bounds its release wait and its rollout together. `pr_wait` also takes `0s`: it answers after one
@@ -249,19 +244,21 @@ they need a person's token, a cluster or a registry that App mode does not reach
   (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending` (`PENDING`, `EXPECTED`) or `no_checks`. A sweep reads up to
   3,000 repositories in GraphQL pages of 25, skipping archived, disabled and empty repositories. Each page has a
   one-minute deadline and retries HTTP 5xx after one second and then two seconds.
-- In App mode, callers share one sweep per owner in this server. The first call starts it at the call's lane priority.
-  Each call waits up to 20 seconds, within muster's 30-second tool timeout. The sweep continues after the call returns
-  and has its own ten-minute deadline. While the first sweep is running, the call can answer `pending` (exit 2).
-  Poll again after `_meta.nextPollMs` (10,000 for `pending`).
+- Callers share one sweep per owner in this server. The call that starts a sweep sets its lane priority and waits up
+  to 20 seconds, within muster's 30-second tool timeout. Calls that join the first sweep also wait up to 20 seconds.
+  If the first sweep is still running when a call's budget expires, the call returns `pending` (exit 2) with
+  `_meta.nextPollMs` of 10,000. The sweep continues with its own ten-minute deadline.
 - A complete sweep answers `listed`. `sweptAt` is when the server finished reading the account. Once the lane's poll
-  interval has elapsed, the next call starts a refresh. If it is still running at the call's deadline, the previous
-  listing answers with `sweeping: true`. A failed refresh keeps that listing and adds a warning naming the failure.
+  interval has elapsed, the next call starts a refresh. If the refresh exceeds that call's budget, the call returns
+  the previous listing. A call that joins a running refresh returns the previous listing immediately. In both cases,
+  the listing keeps its `sweptAt`, sets `sweeping: true` and asks the caller to poll again in 10 seconds.
+  A failed refresh keeps the previous listing and adds a warning naming the failure.
   Without a complete listing, a refused read answers `unavailable` (exit 15) with the lane's refusal code and message.
   A refusal's retry interval sets the next poll, with a ten-second minimum.
-- In both modes, `repositories` contains up to `limit` rows (default 100, range 1–1,000), sorted by `repository`
+- `repositories` contains up to `limit` rows (default 100, range 1–1,000), sorted by `repository`
   (`owner/repo`). Each row also has `branch`, `sha`, `committedAt`, `verdict` and `state`. Pass `nextCursor` as
   `cursor` to read names strictly after it. The last page omits `nextCursor`. Both `total` and `counts` by verdict cover
-  the whole listing on every page. In person mode, each page reads the account synchronously with the caller's token.
+  the whole listing on every page.
   `commit_wait` gives devctl's own verdict for one repository in App mode.
 
 ### Observations

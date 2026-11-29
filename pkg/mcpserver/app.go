@@ -204,6 +204,7 @@ func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(prGetTool()), s.prGet)
 	s.mcp.AddTool(listedRead(prWaitTool(s.noProgressTimeout)), s.prWait)
 	s.mcp.AddTool(listedRead(commitWaitTool(s.noProgressTimeout)), s.commitWait)
+	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
 
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))

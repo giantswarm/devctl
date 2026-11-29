@@ -28,10 +28,11 @@ func mainStatusTool() mcp.Tool {
 	return mcp.NewTool(ToolMainStatus,
 		mcp.WithDescription("List the check rollup of each default branch's head (green, red, pending or no_checks), skipping archived, disabled and empty repositories. "+
 			"Verdict listed includes repositories in name order, total and counts across the whole account, and nextCursor when another page follows. "+
-			"In App mode a call waits up to 20 seconds for the owner's sweep. The first sweep can return pending (exit 2). "+
-			"A listed answer gives sweptAt and sweeping (true during a refresh). A failed sweep gives unavailable (exit 15) with the lane's refusal reason, or the last complete listing with a warning. "+
-			"Poll again after _meta.nextPollMs. Person mode reads synchronously with your token on every call."),
-		mcp.WithString("owner", mcp.Description("The GitHub organization or user. Required in person mode. Defaults to the App's home account in App mode.")),
+			"A call that starts a sweep or joins the first sweep waits up to 20 seconds. If the first sweep is still running, it returns pending (exit 2). "+
+			"A listed answer gives sweptAt and sweeping. A call that joins a running refresh gets the last complete listing immediately with sweeping true. "+
+			"A failed sweep gives unavailable (exit 15) with the lane's refusal reason, or the last complete listing with a warning. "+
+			"Poll again after _meta.nextPollMs."),
+		mcp.WithString("owner", mcp.Description("The GitHub organization or user. Defaults to the App's home account.")),
 		mcp.WithInteger("limit", mcp.Description("Maximum repositories to return on this page."), mcp.DefaultNumber(mainStatusDefaultLimit), mcp.Min(1), mcp.Max(mainStatusMaxLimit)),
 		mcp.WithString("cursor", mcp.Description("Return repositories strictly after this repository name (owner/repo). Use the previous page's nextCursor.")),
 		readOnly(),
@@ -96,7 +97,7 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	if err := request.BindArguments(&args); err != nil {
 		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "invalid main_status arguments: %v", err)
 	}
-	if args.Owner == "" && s.app != nil {
+	if args.Owner == "" {
 		args.Owner = s.app.Owner
 	}
 	doc.Owner = args.Owner
@@ -105,15 +106,6 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	}
 	if args.Limit < 1 || args.Limit > mainStatusMaxLimit {
 		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "limit must be between 1 and %d", mainStatusMaxLimit)
-	}
-	if s.app == nil {
-		callFrom(ctx).owner = args.Owner
-		var sweep mainStatusSweep
-		if err := s.readMainStatus(ctx, args.Owner, nil, &sweep, doc.Warn); err != nil {
-			return nil, err
-		}
-		sweep.page(doc, args.Cursor, args.Limit)
-		return nil, nil
 	}
 
 	owner := strings.ToLower(args.Owner)
@@ -124,7 +116,9 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	state, points := s.mainStatusWithinBudget(ctx, lane)
 	wait := prolane.MinNextPoll
 	if state.last != nil {
-		wait = max(wait, state.last.nextPoll.Sub(s.clock.Now()))
+		if state.running == nil {
+			wait = max(wait, state.last.nextPoll.Sub(s.clock.Now()))
+		}
 		doc.Warnings = append(doc.Warnings, state.last.warnings...)
 		err = state.last.err
 	}
@@ -151,7 +145,9 @@ func (s *Server) mainStatusWithinBudget(ctx context.Context, lane *laneCall) (ma
 		state = &mainStatusOwner{}
 		s.sweeps[lane.owner] = state
 	}
-	if state.running == nil && state.last != nil && s.clock.Now().Before(state.last.nextPoll) {
+	fresh := state.running == nil && state.last != nil && s.clock.Now().Before(state.last.nextPoll)
+	refreshing := state.running != nil && state.complete != nil
+	if fresh || refreshing {
 		snapshot := *state
 		s.sweepMu.Unlock()
 		return snapshot, prolane.Points{}
@@ -185,7 +181,7 @@ func (s *Server) sweepMainStatus(lane *laneCall, state *mainStatusOwner, sweep *
 	ctx, cancel := s.clock.Timeout(context.Background(), mainStatusSweepTimeout)
 	defer cancel()
 	warn := func(message string) { sweep.warnings = append(sweep.warnings, message) }
-	sweep.err = s.readMainStatus(ctx, lane.owner, lane, sweep, warn)
+	sweep.err = s.readMainStatus(ctx, lane, sweep, warn)
 	sweep.sweptAt = s.clock.Now().UTC()
 	sweep.points = lane.transport.Points()
 	var retryAfter time.Duration
@@ -206,7 +202,7 @@ func (s *Server) sweepMainStatus(lane *laneCall, state *mainStatusOwner, sweep *
 	state.running = nil
 }
 
-func (s *Server) readMainStatus(ctx context.Context, owner string, lane *laneCall, sweep *mainStatusSweep, warn func(string)) error {
+func (s *Server) readMainStatus(ctx context.Context, lane *laneCall, sweep *mainStatusSweep, warn func(string)) error {
 	token, err := s.credentials.GitHubToken(ctx)
 	if err != nil {
 		return err
@@ -218,9 +214,9 @@ func (s *Server) readMainStatus(ctx context.Context, owner string, lane *laneCal
 	if sources.Client == nil {
 		return errors.New("main_status reads with a GitHub client, and the server's sources hold none")
 	}
-	rollups, err := sources.Client.MainRollups(ctx, owner)
+	rollups, err := sources.Client.MainRollups(ctx, lane.owner)
 	if githubclient.IsNotFound(err) {
-		return agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", owner)
+		return agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", lane.owner)
 	}
 	if err != nil {
 		var outcome agentcli.ExitCoder

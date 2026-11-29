@@ -3,7 +3,6 @@ package mcpserver_test
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/mcpserver"
@@ -90,11 +88,14 @@ func TestAppModeMainStatusBudget(t *testing.T) {
 				_ = clock.Sleep(t.Context(), 37*time.Second)
 			}
 			slow.Store(true)
-			type response struct{ doc, meta map[string]any }
+			type response struct {
+				priority  string
+				doc, meta map[string]any
+			}
 			results := make(chan response, 2)
 			poll := func(owner, priority string) {
 				doc, meta := callMeta(t, c, mcpserver.ToolMainStatus, map[string]any{"owner": owner}, map[string]any{prolane.MetaPriority: priority})
-				results <- response{doc, meta}
+				results <- response{priority, doc, meta}
 			}
 			go poll("org-a", "starting")
 			select {
@@ -102,9 +103,22 @@ func TestAppModeMainStatusBudget(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("sweep did not reach the lane")
 			}
+			before := clock.Now()
 			go poll("Org-A", "continuing")
+			var replies []response
+			if tc.warm {
+				select {
+				case got := <-results:
+					if got.priority != "continuing" || !clock.Now().Equal(before) {
+						t.Fatalf("expected the joining caller to return at %v, got %s at %v", before, got.priority, clock.Now())
+					}
+					replies = append(replies, got)
+				case <-time.After(5 * time.Second):
+					t.Fatal("joining caller waited for the running refresh")
+				}
+			}
 
-			// Another owner can finish while both callers wait for org-a.
+			// Another owner can finish while org-a's sweep is running.
 			other, _ := callMeta(t, c, mcpserver.ToolMainStatus, map[string]any{"owner": "org-b"}, nil)
 			if names := repositoryNames(other); !slices.Equal(names, []string{"org-b/other"}) {
 				t.Fatalf("other owner got %v", names)
@@ -117,7 +131,6 @@ func TestAppModeMainStatusBudget(t *testing.T) {
 			}
 			// The initiating call's deadline is exactly 20 virtual seconds.
 			_ = clock.Sleep(t.Context(), time.Second)
-			var replies []response
 			select {
 			case got := <-results:
 				replies = append(replies, got)
@@ -140,7 +153,7 @@ func TestAppModeMainStatusBudget(t *testing.T) {
 				}
 			}
 			for _, got := range replies {
-				checkPoll(t, got.meta, 10*time.Second, 0)
+				checkPoll(t, got.meta, prolane.MinNextPoll, 0)
 				if tc.warm {
 					assertVerdict(t, got.doc, agentcli.VerdictListed, agentcli.ExitOK)
 					if got.doc["sweeping"] != true || got.doc["sweptAt"] != sweptAt || !slices.Equal(repositoryNames(got.doc), []string{"org-a/old"}) {
@@ -152,6 +165,15 @@ func TestAppModeMainStatusBudget(t *testing.T) {
 			}
 			unblock()
 			doc, meta := callMeta(t, c, mcpserver.ToolMainStatus, nil, nil)
+			// A poll can still see the old listing until the refresh publishes.
+			for doc["sweeping"] == true {
+				select {
+				case <-tick.C:
+					doc, meta = callMeta(t, c, mcpserver.ToolMainStatus, nil, nil)
+				case <-deadline:
+					t.Fatal("refresh did not publish the new listing")
+				}
+			}
 			assertVerdict(t, doc, agentcli.VerdictListed, agentcli.ExitOK)
 			checkPoll(t, meta, 37*time.Second, 0)
 			if doc["sweeping"] != false || !slices.Equal(repositoryNames(doc), []string{"org-a/new"}) {
@@ -291,49 +313,5 @@ func TestAppModeMainStatusPaging(t *testing.T) {
 	}
 	if len(lane.reports()) != 1 || len(lane.github()) != 5 {
 		t.Errorf("paging cost %d reads, %d reports", len(lane.github()), len(lane.reports()))
-	}
-}
-
-func TestPersonModeMainStatusPaging(t *testing.T) {
-	clock := virtual()
-	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A synchronous read that exceeds the App-mode call budget.
-		_ = clock.Sleep(t.Context(), time.Minute)
-		person := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		names := []string{"org-a/" + person + "-a", "org-a/" + person + "-b"}
-		(&fakeLane{routes: map[string]route{"POST /graphql": mainStatusPage(names, "")}}).ServeHTTP(w, r)
-	}))
-	t.Cleanup(github.Close)
-	c, _ := connect(t, mcpserver.Config{
-		Credentials: mcpserver.MusterGrant{App: app},
-		Endpoints:   agentcli.Endpoints{GitHubAPIURL: github.URL}, Clock: clock,
-	})
-	for _, tc := range []struct{ person, cursor, want, next string }{
-		{"alice", "", "org-a/alice-a", "org-a/alice-a"},
-		{"bob", "", "org-a/bob-a", "org-a/bob-a"},
-		{"alice", "org-a/alice-a", "org-a/alice-b", ""},
-	} {
-		t.Run(tc.want, func(t *testing.T) {
-			req := mcp.CallToolRequest{Header: http.Header{}}
-			req.Header.Set(mcpserver.GrantHeaderPrefix+app, tc.person)
-			req.Params.Name = mcpserver.ToolMainStatus
-			req.Params.Arguments = map[string]any{"owner": "org-a", "limit": 1, "cursor": tc.cursor}
-			before := clock.Now()
-			result, err := c.CallTool(t.Context(), req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc := result.StructuredContent.(map[string]any)
-			assertVerdict(t, doc, agentcli.VerdictListed, agentcli.ExitOK)
-			if !slices.Equal(repositoryNames(doc), []string{tc.want}) || stringOf(doc["nextCursor"]) != tc.next || doc["total"] != float64(2) {
-				t.Errorf("person's page: %v", doc)
-			}
-			if result.Meta != nil && (result.Meta.AdditionalFields["github"] != nil || result.Meta.AdditionalFields["nextPollMs"] != nil) {
-				t.Error("person mode returned lane metadata")
-			}
-			if doc["sweptAt"] != nil || doc["sweeping"] != nil || clock.Now().Sub(before) != time.Minute {
-				t.Errorf("expected a synchronous read: %v", doc)
-			}
-		})
 	}
 }

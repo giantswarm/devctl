@@ -202,7 +202,6 @@ func New(config Config) *Server {
 		app:               config.App,
 	}
 	s.mcp = server.NewMCPServer(Name, config.Version, server.WithToolCapabilities(false), server.WithIcons(Icon()), server.WithToolHandlerMiddleware(s.observe))
-	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
 	if s.app != nil {
 		s.sweeps = make(map[string]*mainStatusOwner)
 		s.addAppTools(config.ReleasePromote)
