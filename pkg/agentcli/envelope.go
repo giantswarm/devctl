@@ -64,7 +64,7 @@ const (
 	// found the subject undecided, or could not read it this time: no
 	// verdict yet, poll again. Its exit code is ExitTimeout's.
 	VerdictPending Verdict = "pending"
-	// VerdictUnavailable: the forge lane refused a read. Poll again for a CI verdict.
+	// VerdictUnavailable: an App-mode read could not observe its source. Poll again for a verdict.
 	VerdictUnavailable Verdict = "unavailable"
 )
 

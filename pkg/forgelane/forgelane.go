@@ -373,10 +373,10 @@ type State struct {
 	NextPollMs int64 `json:"nextPollMs"`
 	// Installation is the App installation the lane serves.
 	Installation int64 `json:"installation"`
-	// RoundPoints and Observations are the lane's active observations and
-	// what one poll of each costs.
-	RoundPoints  int `json:"roundPoints"`
-	Observations int `json:"observations"`
+	// RoundPoints is the cost of polling every active observation once,
+	// split by API. Observations is the number of active observations.
+	RoundPoints  Points `json:"roundPoints"`
+	Observations int    `json:"observations"`
 	// PausedForMs is how long the lane stays paused.
 	PausedForMs int64 `json:"pausedForMs"`
 	// Queued is how many requests wait in the lane.

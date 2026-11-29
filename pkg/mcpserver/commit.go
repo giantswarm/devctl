@@ -118,7 +118,7 @@ func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest,
 func mainStatusTool() mcp.Tool {
 	return mcp.NewTool(ToolMainStatus,
 		mcp.WithDescription("Read main's verdict in every repository of an account the App reads, without waiting: GitHub's check rollup of the head of each one's default branch, "+
-			"green, red, pending or no_checks, archived and empty repositories left out. It costs one GraphQL query per 100 repositories; commit_wait gives devctl's own verdict for one. "+
+			"green, red, pending or no_checks, archived and empty repositories left out. Each GraphQL query reads up to 25 repositories. If GitHub cannot supply a page, poll again after _meta.nextPollMs (unavailable, exit 15). "+
 			"Answers devctl's document: verdict listed with repositories, each with its head and verdict, and the count of each verdict; in App mode _meta.nextPollMs says when to read it again."),
 		mcp.WithString("owner", mcp.Description("The account, an organization or user; default the App's home installation's account.")),
 		readOnly(),
@@ -186,7 +186,11 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 		return forge, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", owner)
 	}
 	if err != nil {
-		return forge, err
+		var outcome agentcli.ExitCoder
+		if errors.As(err, &outcome) {
+			return forge, err
+		}
+		return forge, agentcli.NewExitError(agentcli.ExitUnavailable, agentcli.VerdictUnavailable, "%v", err)
 	}
 	for _, r := range rollups {
 		if r.Branch == "" {

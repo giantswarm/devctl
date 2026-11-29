@@ -239,8 +239,11 @@ they need a person's token, a cluster or a registry that App mode does not reach
   `0s` it is an observation.
 - `main_status` reads main's verdict in every repository of an account the App reads, archived and empty ones left out:
   GitHub's check rollup of each default branch's head, `green` (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending`
-  (`PENDING`, `EXPECTED`) or `no_checks`, one GraphQL query per 100 repositories. Verdict `listed`, with `owner`,
-  `repositories` (`repository`, `branch`, `sha`, `committedAt`, `verdict`, `state`) and `counts` by verdict.
+  (`PENDING`, `EXPECTED`) or `no_checks`. Each GraphQL query reads up to 25 repositories, up to 3,000 per poll.
+  On HTTP 5xx, devctl retries the same page after one second and then two seconds. Each attempt costs a GraphQL
+  point. If GitHub still cannot supply the page, the verdict is `unavailable` (exit 15). Poll again after
+  `_meta.nextPollMs`. A completed poll returns `listed` with `owner`, `repositories` (`repository`, `branch`,
+  `sha`, `committedAt`, `verdict`, `state`) and `counts` by verdict.
   `commit_wait` gives devctl's own verdict for one of them.
 
 ### Observations

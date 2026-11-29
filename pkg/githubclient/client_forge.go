@@ -2,6 +2,8 @@ package githubclient
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/giantswarm/microerror"
@@ -65,10 +67,10 @@ type MainRollup struct {
 }
 
 // mainRollupsQuery reads one page of an account's repositories with the
-// rollup of their default branch's head, 100 a page: one GraphQL point.
-const mainRollupsQuery = `query($owner: String!, $after: String) {
+// rollup of their default branch's head.
+const mainRollupsQuery = `query($owner: String!, $first: Int!, $after: String) {
   repositoryOwner(login: $owner) {
-    repositories(first: 100, after: $after, orderBy: {field: NAME, direction: ASC}) {
+    repositories(first: $first, after: $after, orderBy: {field: NAME, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         nameWithOwner
@@ -83,16 +85,17 @@ const mainRollupsQuery = `query($owner: String!, $after: String) {
   }
 }`
 
-// mainRollupsPages bounds MainRollups: 3,000 repositories.
-const mainRollupsPages = 30
+// Limit how many status rollups GitHub has to resolve in one query.
+const mainRollupsPageSize = 25
+const mainRollupsPages = 3000 / mainRollupsPageSize
 
 // MainRollups returns the rollup of the default branch's head of every
 // repository of owner the token reads, archived and disabled ones left out,
-// sorted by name: one GraphQL query per 100 repositories. An account GitHub
+// sorted by name, up to 3,000 repositories. An account GitHub
 // does not know is notFoundError.
 func (c *Client) MainRollups(ctx context.Context, owner string) ([]MainRollup, error) {
 	var rollups []MainRollup
-	variables := map[string]any{graphQLOwner: owner}
+	variables := map[string]any{graphQLOwner: owner, "first": mainRollupsPageSize}
 	for page := 0; page < mainRollupsPages; page++ {
 		var data struct {
 			RepositoryOwner *struct {
@@ -119,8 +122,8 @@ func (c *Client) MainRollups(ctx context.Context, owner string) ([]MainRollup, e
 				} `json:"repositories"`
 			} `json:"repositoryOwner"`
 		}
-		if err := c.graphQL(ctx, "mainRollups", mainRollupsQuery, variables, &data); err != nil {
-			return nil, err
+		if err := c.mainRollupsPage(ctx, variables, &data); err != nil {
+			return nil, fmt.Errorf("reading page %d of %s repositories: %w", page+1, owner, err)
 		}
 		if data.RepositoryOwner == nil {
 			return nil, microerror.Maskf(notFoundError, "account %s", owner)
@@ -145,4 +148,25 @@ func (c *Client) MainRollups(ctx context.Context, owner string) ([]MainRollup, e
 		variables["after"] = info.EndCursor
 	}
 	return rollups, nil
+}
+
+// mainRollupsPage retries only this read-only query, at the same cursor.
+// Bound the whole page, including time in the lane and the backoff.
+func (c *Client) mainRollupsPage(ctx context.Context, variables map[string]any, data any) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	const attempts = 3
+	backoff := time.Second
+	for attempt := 1; ; attempt++ {
+		err := c.graphQL(ctx, "mainRollups", mainRollupsQuery, variables, data)
+		if !errors.Is(err, graphQLServerError) || attempt == attempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w after %v", ctx.Err(), err)
+		case <-time.After(backoff):
+			backoff *= 2
+		}
+	}
 }

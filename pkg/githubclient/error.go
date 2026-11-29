@@ -1,14 +1,22 @@
 package githubclient
 
-import "github.com/giantswarm/microerror"
+import (
+	"errors"
+
+	"github.com/giantswarm/microerror"
+)
 
 var executionError = &microerror.Error{
 	Kind: "executionError",
 }
 
-// IsExecution asserts executionError.
+// graphQLServerError is an HTTP 5xx from a GraphQL operation. A read
+// can repeat the same query and variables after a backoff.
+var graphQLServerError = &microerror.Error{Kind: "graphQLServerError"}
+
+// IsExecution reports whether GitHub failed to execute an operation.
 func IsExecution(err error) bool {
-	return microerror.Cause(err) == executionError
+	return errors.Is(err, executionError) || errors.Is(err, graphQLServerError)
 }
 
 var notFoundError = &microerror.Error{

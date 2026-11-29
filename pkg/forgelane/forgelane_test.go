@@ -191,11 +191,15 @@ func TestTransportUpstreamRetried(t *testing.T) {
 // TestObserve: a poll is reported with its points, and the lane's pace is
 // at least MinNextPoll.
 func TestObserve(t *testing.T) {
-	for answer, want := range map[string]int64{
-		`{"nextPollMs": 42000, "roundPoints": 12}`: 42000,
-		`{"nextPollMs": 500}`:                      forgelane.MinNextPoll.Milliseconds(),
+	for _, tc := range []struct {
+		answer      string
+		nextPollMs  int64
+		roundPoints forgelane.Points
+	}{
+		{`{"nextPollMs": 42000, "roundPoints": {"rest": 12, "graphql": 1}}`, 42000, forgelane.Points{REST: 12, GraphQL: 1}},
+		{`{"nextPollMs": 500}`, forgelane.MinNextPoll.Milliseconds(), forgelane.Points{}},
 	} {
-		l := &lane{answer: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }}
+		l := &lane{answer: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.answer) }}
 		u, err := url.Parse(serve(t, l) + "/")
 		if err != nil {
 			t.Fatal(err)
@@ -204,8 +208,8 @@ func TestObserve(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state.NextPollMs != want {
-			t.Errorf("%s: nextPollMs %d, want %d", answer, state.NextPollMs, want)
+		if state.NextPollMs != tc.nextPollMs || state.RoundPoints != tc.roundPoints {
+			t.Errorf("%s: got %d ms and %+v points, want %d ms and %+v points", tc.answer, state.NextPollMs, state.RoundPoints, tc.nextPollMs, tc.roundPoints)
 		}
 		r := l.all()[0]
 		q := r.URL.Query()

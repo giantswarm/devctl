@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -119,7 +120,7 @@ type route struct {
 // nextPollMs, and records every request.
 type fakeLane struct {
 	routes  map[string]route
-	graphql func(query string) route
+	graphql func(query string, variables map[string]any) route
 
 	mu       sync.Mutex
 	requests []*http.Request
@@ -140,13 +141,14 @@ func (l *fakeLane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Unlock()
 	switch {
 	case r.URL.Path == "/_forge/lane" && !ok:
-		answer, ok = route{body: map[string]any{"nextPollMs": 37000, "installation": 4201, "roundPoints": 12}}, true
+		answer, ok = route{body: map[string]any{"nextPollMs": 37000, "installation": 4201, "roundPoints": map[string]int{"rest": 12, "graphql": 1}}}, true
 	case r.URL.Path == "/graphql" && l.graphql != nil && !ok:
 		var document struct {
-			Query string `json:"query"`
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
 		}
 		_ = json.Unmarshal(body, &document)
-		answer, ok = l.graphql(document.Query), true
+		answer, ok = l.graphql(document.Query, document.Variables), true
 	}
 	if !ok {
 		answer = route{status: http.StatusNotFound, body: map[string]string{"message": "Not Found"}}
@@ -437,12 +439,17 @@ func callMeta(t *testing.T, c *client.Client, tool string, args map[string]any, 
 func TestAppModePRWaitSinglePoll(t *testing.T) {
 	i := newIssuer(t)
 	lane := &fakeLane{routes: pendingHead()}
+	observation, err := os.ReadFile("testdata/lane-observation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane.set("GET /_forge/lane", route{body: json.RawMessage(observation)})
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 
 	doc, meta := callMeta(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}, nil)
 	assertVerdict(t, doc, agentcli.VerdictPending, agentcli.ExitTimeout)
-	if meta["nextPollMs"] != float64(37000) {
-		t.Errorf("_meta %v, want nextPollMs 37000", meta)
+	if meta["nextPollMs"] != float64(10000) {
+		t.Errorf("_meta %v, want nextPollMs 10000", meta)
 	}
 	github := lane.github()
 	if len(github) == 0 {
@@ -608,7 +615,7 @@ func TestAppModePRGet(t *testing.T) {
 		map[string]any{"id": 1003, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "graveler-forge[bot]", "type": "Bot"}},
 		map[string]any{"id": 1002, "body": marker(organization), "created_at": created, "html_url": "https://github.com/giantswarm/devctl/pull/7#issuecomment-1002", "user": map[string]any{"login": "bumblebee-forge[bot]", "type": "Bot"}},
 	}}
-	lane := &fakeLane{routes: routes, graphql: func(string) route {
+	lane := &fakeLane{routes: routes, graphql: func(string, map[string]any) route {
 		return route{body: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewDecision": "CHANGES_REQUESTED"}}}}}
 	}}
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
@@ -694,7 +701,7 @@ func TestAppModeCommitWait(t *testing.T) {
 }
 
 // TestAppModeMainStatus: main_status answers each repository's verdict of
-// its default branch's head from one GraphQL query per 100 repositories.
+// its default branch's head.
 func TestAppModeMainStatus(t *testing.T) {
 	i := newIssuer(t)
 	repo := func(name, state string) map[string]any {
@@ -708,7 +715,7 @@ func TestAppModeMainStatus(t *testing.T) {
 	}
 	archived := repo("old", "FAILURE")
 	archived["isArchived"] = true
-	lane := &fakeLane{graphql: func(query string) route {
+	lane := &fakeLane{graphql: func(query string, _ map[string]any) route {
 		if !strings.Contains(query, "repositoryOwner") {
 			return route{status: 400, body: map[string]any{"message": "unexpected query"}}
 		}
@@ -744,6 +751,77 @@ func TestAppModeMainStatus(t *testing.T) {
 	}
 	if meta["nextPollMs"] != float64(37000) {
 		t.Errorf("_meta %v", meta)
+	}
+}
+
+// A 502 on a later page retries only that cursor. If the page stays
+// unavailable, the caller gets the lane's poll interval and no partial list.
+func TestAppModeMainStatusPageRetries(t *testing.T) {
+	i := newIssuer(t)
+	for _, tc := range []struct {
+		name        string
+		persistent  bool
+		wantCursors []string
+		verdict     agentcli.Verdict
+		exit        int
+	}{
+		{"recovers", false, []string{"", "page2", "page2"}, agentcli.VerdictListed, agentcli.ExitOK},
+		{"stays unavailable", true, []string{"", "page2", "page2", "page2"}, agentcli.VerdictUnavailable, agentcli.ExitUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var cursors []string
+			var attempts []time.Time
+			lane := &fakeLane{graphql: func(query string, variables map[string]any) route {
+				mu.Lock()
+				defer mu.Unlock()
+				if !strings.Contains(query, "first: $first") || variables["first"] != float64(25) {
+					t.Errorf("unexpected page size: query %q, variables %v", query, variables)
+				}
+				cursor, _ := variables["after"].(string)
+				cursors = append(cursors, cursor)
+				attempts = append(attempts, time.Now())
+				if cursor == "page2" && (tc.persistent || len(cursors) == 2) {
+					return route{status: http.StatusBadGateway, body: map[string]string{"message": "upstream timed out"}}
+				}
+				name := "giantswarm/first"
+				if cursor != "" {
+					name = "giantswarm/second"
+				}
+				return route{body: map[string]any{"data": map[string]any{"repositoryOwner": map[string]any{"repositories": map[string]any{
+					"pageInfo": map[string]any{"hasNextPage": cursor == "", "endCursor": "page2"},
+					"nodes":    []any{map[string]any{"nameWithOwner": name, "defaultBranchRef": map[string]string{"name": "main"}}},
+				}}}}}
+			}}
+			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
+			doc, meta := callMeta(t, c, mcpserver.ToolMainStatus, map[string]any{"owner": "giantswarm"}, nil)
+			assertVerdict(t, doc, tc.verdict, tc.exit)
+			mu.Lock()
+			defer mu.Unlock()
+			if diff := cmp.Diff(tc.wantCursors, cursors); diff != "" {
+				t.Fatalf("page requests (-want +got):\n%s", diff)
+			}
+			for retry := 2; retry < len(attempts); retry++ {
+				want := time.Duration(retry-1) * time.Second
+				if delay := attempts[retry].Sub(attempts[retry-1]); delay < want {
+					t.Errorf("retry %d after %s, want at least %s", retry-1, delay, want)
+				}
+			}
+			if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != fmt.Sprint(len(tc.wantCursors)) || meta["nextPollMs"] != float64(37000) {
+				t.Errorf("observation reports %v, _meta %v", got, meta)
+			}
+			var names []string
+			for _, row := range doc["repositories"].([]any) {
+				names = append(names, stringOf(row.(map[string]any)["repository"]))
+			}
+			if tc.exit == agentcli.ExitOK {
+				if diff := cmp.Diff([]string{"giantswarm/first", "giantswarm/second"}, names); diff != "" {
+					t.Errorf("repositories (-want +got):\n%s", diff)
+				}
+			} else if len(names) != 0 || !strings.Contains(stringOf(doc["reason"]), "502") {
+				t.Errorf("persistent 502: repositories %v, reason %v", names, doc["reason"])
+			}
+		})
 	}
 }
 
