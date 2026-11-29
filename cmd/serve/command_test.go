@@ -12,10 +12,10 @@ func TestAppMode(t *testing.T) {
 	complete := func() *flag {
 		return &flag{
 			Lane:            "127.0.0.1:8081",
-			AppOrganization: "bumblebee",
+			AppOrganization: "org-a",
 			CallerIssuer:    "https://dex.example",
 			CallerAudience:  "devctl",
-			CallerClients:   []string{"bumblebee-principal"},
+			CallerClients:   []string{"org-a-principal"},
 		}
 	}
 	app, err := appMode(complete())

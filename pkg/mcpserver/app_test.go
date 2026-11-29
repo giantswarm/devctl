@@ -33,8 +33,8 @@ import (
 )
 
 const (
-	principal    = "bumblebee-principal"
-	organization = "bumblebee"
+	principal    = "org-a-principal"
+	organization = "org-a"
 	headSHA      = "abc1234"
 )
 
@@ -260,7 +260,7 @@ func connectApp(t *testing.T, serverURL, token string) *client.Client {
 // TestDexClientSubject: the subject Dex gives a client acting as itself,
 // its length a varint.
 func TestDexClientSubject(t *testing.T) {
-	if got := mcpserver.DexClientSubject("bumblebee-principal"); got != "ChNidW1ibGViZWUtcHJpbmNpcGFs" {
+	if got := mcpserver.DexClientSubject("org-a-principal"); got != "Cg9vcmctYS1wcmluY2lwYWw" {
 		t.Errorf("got %s", got)
 	}
 	long := strings.Repeat("c", 300)
@@ -300,7 +300,7 @@ func TestAppModeRefusesCallers(t *testing.T) {
 			c["azp"], c["sub"] = "someone-else", mcpserver.DexClientSubject("someone-else")
 		})),
 		"another organization's principal": sign(t, i.key, with(func(c map[string]any) {
-			c["azp"], c["sub"] = "graveler-principal", mcpserver.DexClientSubject("graveler-principal")
+			c["azp"], c["sub"] = "org-b-principal", mcpserver.DexClientSubject("org-b-principal")
 		})),
 		"a person through the principal client": sign(t, i.key, with(func(c map[string]any) { c["sub"] = "CgVhbGljZRIGZ2l0aHVi" })),
 		"not a token":                           "not-a-jwt",
@@ -611,9 +611,9 @@ func TestAppModePRGet(t *testing.T) {
 		map[string]any{"id": 3, "state": "COMMENTED", "user": map[string]any{"login": "carol"}},
 	}}
 	routes["GET /repos/giantswarm/devctl/issues/7/comments"] = route{body: []any{
-		map[string]any{"id": 1001, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "mallory", "type": "User"}},
-		map[string]any{"id": 1003, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "graveler-app[bot]", "type": "Bot"}},
-		map[string]any{"id": 1002, "body": marker(organization), "created_at": created, "html_url": "https://github.com/giantswarm/devctl/pull/7#issuecomment-1002", "user": map[string]any{"login": "bumblebee-app[bot]", "type": "Bot"}},
+		map[string]any{"id": 1001, "body": marker("org-b"), "created_at": created, "user": map[string]any{"login": "mallory", "type": "User"}},
+		map[string]any{"id": 1003, "body": marker("org-b"), "created_at": created, "user": map[string]any{"login": "org-b-app[bot]", "type": "Bot"}},
+		map[string]any{"id": 1002, "body": marker(organization), "created_at": created, "html_url": "https://github.com/giantswarm/devctl/pull/7#issuecomment-1002", "user": map[string]any{"login": "org-a-app[bot]", "type": "Bot"}},
 	}}
 	lane := &fakeLane{routes: routes, graphql: func(string, map[string]any) route {
 		return route{body: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewDecision": "CHANGES_REQUESTED"}}}}}
@@ -631,8 +631,8 @@ func TestAppModePRGet(t *testing.T) {
 		}
 	}
 	claim, _ := doc["claim"].(map[string]any)
-	if claim["commentId"] != float64(1002) || claim["ours"] != true || claim["claims"] != float64(2) || claim["by"] != "bumblebee-app[bot]" || claim["runner"] != "r9" {
-		t.Errorf("claim %v, want the bumblebee App's marker 1002 of 2, ours", claim)
+	if claim["commentId"] != float64(1002) || claim["ours"] != true || claim["claims"] != float64(2) || claim["by"] != "org-a-app[bot]" || claim["runner"] != "r9" {
+		t.Errorf("claim %v, want the org-a App's marker 1002 of 2, ours", claim)
 	}
 	if meta["nextPollMs"] != float64(37000) {
 		t.Errorf("_meta %v", meta)
@@ -835,7 +835,7 @@ func TestAppModeCheck(t *testing.T) {
 	for name, callers := range map[string]*mcpserver.CallerTokens{
 		"no clients":      {Issuer: "https://dex.example", Organization: organization},
 		"no issuer":       {Clients: []string{principal}, Organization: organization},
-		"another org":     {Issuer: "https://dex.example", Clients: []string{principal}, Organization: "graveler"},
+		"another org":     {Issuer: "https://dex.example", Clients: []string{principal}, Organization: "org-b"},
 		"an empty client": {Issuer: "https://dex.example", Clients: []string{""}, Organization: organization},
 	} {
 		app := &mcpserver.AppMode{Lane: lane, Organization: organization, Callers: callers}

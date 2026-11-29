@@ -200,7 +200,7 @@ token passes when
 - `exp` and `nbf` are current, with 30 s of skew;
 - `azp` is one of `--app-caller-clients`, which stand for `--app-organization`;
 - `sub` is Dex's subject of that client acting as itself: base64url, unpadded, of the bytes `0x0a`, the varint length of
-  the client id and the client id (`ChNidW1ibGViZWUtcHJpbmNpcGFs` for `bumblebee-principal`). A person who signed in
+  the client id and the client id (`Cg9vcmctYS1wcmluY2lwYWw` for `org-a-principal`). A person who signed in
   through the principal client has another subject and is refused.
 
 Anything else is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"` and a JSON `{"message"}`, before
