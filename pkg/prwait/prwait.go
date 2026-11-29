@@ -65,6 +65,19 @@ type RateSource interface {
 	Rate() githubclient.RateLimit
 }
 
+// Commits are what a commit's wait reads besides GitHub:
+// *githubclient.Client is one.
+type Commits interface {
+	// Repository is the repository: its default branch, and whether it is
+	// a template.
+	Repository(ctx context.Context, owner, repo string) (*github.Repository, error)
+	// BranchHead is the commit at the head of branch and its committer
+	// date.
+	BranchHead(ctx context.Context, owner, repo, branch string) (string, time.Time, error)
+	// CommitTime is the committer date of the commit sha.
+	CommitTime(ctx context.Context, owner, repo, sha string) (time.Time, error)
+}
+
 // EntryFinder finds a repository's declaration in the team files; found
 // false when no team file declares it.
 type EntryFinder interface {
@@ -95,12 +108,22 @@ type Config struct {
 	// CircleCIConfigPath: GitHub alone judges it while its entry declares
 	// gen.ci.templateContent. nil means no repository declares it.
 	Entries EntryFinder
+	// Commits are required by WaitCommit alone.
+	Commits Commits
 	// Clock defaults to the wall clock at scale 1.
 	Clock agentcli.Clock
 	// Progress may be nil.
 	Progress *agentcli.Progress
-	// Timeout defaults to DefaultTimeout.
+	// Timeout defaults to DefaultTimeout. With SinglePoll it bounds the one
+	// evaluation's reads instead, and zero leaves that to the caller's
+	// context.
 	Timeout time.Duration
+	// SinglePoll answers after one evaluation of the head: its verdict, or
+	// [agentcli.VerdictPending] (exit 2) while it is undecided or could not
+	// be read this time, instead of polling until the timeout. It is the
+	// observation a caller polls itself (devctl serve's waits with timeout
+	// 0s).
+	SinglePoll bool
 	// FailedLogLines, when positive, makes a red verdict read the log of
 	// each failed job once and keep that many of its last lines in
 	// Result.FailedJobs. A green or pending head reads no log.
@@ -123,9 +146,11 @@ type Waiter struct {
 	// fromStatuses is Config.CircleCIFromStatuses.
 	fromStatuses bool
 	entries      EntryFinder
+	commits      Commits
 	clock        agentcli.Clock
 	progress     *agentcli.Progress
 	timeout      time.Duration
+	singlePoll   bool
 	// failedLogLines is Config.FailedLogLines.
 	failedLogLines int
 	// acceptRed is Config.AcceptRed as a set; nil without it.
@@ -140,7 +165,10 @@ func New(config Config) (*Waiter, error) {
 	if config.CircleCI != nil && config.CircleCIFromStatuses {
 		return nil, fmt.Errorf("%T.CircleCI and CircleCIFromStatuses exclude each other", config)
 	}
-	if config.Timeout <= 0 {
+	switch {
+	case config.Timeout < 0:
+		return nil, fmt.Errorf("%T.Timeout must not be negative, got %s", config, config.Timeout)
+	case config.Timeout == 0 && !config.SinglePoll:
 		config.Timeout = DefaultTimeout
 	}
 	if config.Progress == nil {
@@ -159,9 +187,11 @@ func New(config Config) (*Waiter, error) {
 		circleci:     config.CircleCI,
 		fromStatuses: config.CircleCIFromStatuses,
 		entries:      config.Entries,
+		commits:      config.Commits,
 		clock:        config.Clock,
 		progress:     config.Progress,
 		timeout:      config.Timeout,
+		singlePoll:   config.SinglePoll,
 		// The tail is read only after a red verdict.
 		failedLogLines: config.FailedLogLines,
 		acceptRed:      acceptRed,
@@ -171,9 +201,14 @@ func New(config Config) (*Waiter, error) {
 // Result is the command's part of the document.
 type Result struct {
 	Repository string `json:"repository"`
-	Number     int    `json:"number"`
-	HeadSHA    string `json:"headSha"`
-	BaseRef    string `json:"baseRef"`
+	// Number and BaseRef are the pull request's; a [CommitDocument] leaves
+	// them out.
+	Number  int    `json:"number"`
+	HeadSHA string `json:"headSha"`
+	BaseRef string `json:"baseRef"`
+	// Ref is the branch a commit's wait judges the commit on; absent for a
+	// pull request's.
+	Ref string `json:"ref,omitempty"`
 	// Draft is true when the pull request was a draft at the latest poll. A green
 	// draft has passed CI but still cannot be merged by pr merge.
 	Draft bool `json:"draft,omitempty"`
@@ -244,25 +279,50 @@ var errHeadChanged = errors.New("head changed while reading checks")
 // approval; while anything else is still pending, the timeout is 2 whatever is
 // absent. A failure the base does not require is red once the required
 // contexts have finished. The Result is always returned, as far as it was filled; a
-// tooling failure is any other error.
+// tooling failure is any other error. With Config.SinglePoll it answers
+// after one evaluation: its verdict, or [agentcli.VerdictPending].
 func (w *Waiter) Wait(ctx context.Context, owner, repo string, number int) (*Result, error) {
-	result := &Result{
+	result := newResult(owner, repo)
+	result.Number = number
+	h := &head{}
+	err := w.loop(ctx, h, result,
+		func(ctx context.Context) (*evaluation, error) { return w.poll(ctx, owner, repo, number, h, result) },
+		func(ctx context.Context, e *evaluation) error {
+			return w.blocking(ctx, owner, repo, number, h, e, result)
+		})
+	return result, err
+}
+
+func newResult(owner, repo string) *Result {
+	return &Result{
 		Repository: owner + "/" + repo,
-		Number:     number,
 		Checks:     []Check{},
 		Actions:    []ActionRun{},
 	}
-	ctx, cancel := w.clock.Timeout(ctx, w.timeout)
-	defer cancel()
+}
 
-	h := &head{}
+// loop polls with poll until its evaluation is decided or the timeout
+// passes, and calls green on a green one. With Config.SinglePoll the first
+// evaluation is the answer, pending while undecided, and every outcome of
+// exit 2 (the deadline, a read that went unanswered, a rate limit) is
+// pending too: no verdict yet.
+func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(context.Context) (*evaluation, error), green func(context.Context, *evaluation) error) error {
+	if w.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = w.clock.Timeout(ctx, w.timeout)
+		defer cancel()
+	}
+
 	var last *evaluation
 	// unanswered is the last poll's read that went unanswered, empty once a
 	// poll completes again.
 	var unanswered string
-	for poll := 1; ; poll++ {
-		e, err := w.poll(ctx, owner, repo, number, h, result)
+	for n := 1; ; n++ {
+		e, err := poll(ctx)
 		if errors.Is(err, errHeadChanged) {
+			if w.singlePoll {
+				return agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "the head changed from %s while it was read: poll again", h.sha)
+			}
 			last, unanswered = nil, ""
 			continue
 		}
@@ -274,7 +334,7 @@ func (w *Waiter) Wait(ctx context.Context, owner, repo string, number int) (*Res
 				if last != nil && last.missingContinuation != "" {
 					reason = err.Error()
 				}
-				return result, w.timedOut(result, last, reason)
+				return w.single(w.timedOut(result, last, reason))
 			}
 			// A rate limit resetting after the deadline is a timeout ahead
 			// of it: the document names what was unfinished all the same.
@@ -286,15 +346,15 @@ func (w *Waiter) Wait(ctx context.Context, owner, repo string, number int) (*Res
 			// nothing about the head: the wait polls again until its
 			// deadline instead of ending as a tooling failure.
 			var exhausted *agentcli.RetriesExhaustedError
-			if !errors.As(err, &exhausted) {
-				return result, err
+			if !errors.As(err, &exhausted) || w.singlePoll {
+				return w.single(err)
 			}
 			unanswered = err.Error()
-			result.Warnings = append(result.Warnings, fmt.Sprintf("poll %d went unanswered: %s", poll, unanswered))
+			result.Warnings = append(result.Warnings, fmt.Sprintf("poll %d went unanswered: %s", n, unanswered))
 			interval := w.interval()
-			w.progress.Printf("poll %d: unanswered (%s); next poll in %s", poll, unanswered, interval)
+			w.progress.Printf("poll %d: unanswered (%s); next poll in %s", n, unanswered, interval)
 			if err := w.clock.Sleep(ctx, interval); err != nil {
-				return result, w.timedOut(result, last, unanswered)
+				return w.timedOut(result, last, unanswered)
 			}
 			continue
 		}
@@ -302,59 +362,95 @@ func (w *Waiter) Wait(ctx context.Context, owner, repo string, number int) (*Res
 		switch {
 		case e.green():
 			if unseen := e.unseen(w.acceptRed); len(unseen) > 0 {
-				w.progress.Printf("poll %d: green, and no check of the head is named %s", poll, strings.Join(unseen, ", "))
-				return result, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable,
+				w.progress.Printf("poll %d: green, and no check of the head is named %s", n, strings.Join(unseen, ", "))
+				return agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable,
 					"--accept-red names %s, and no check, status or CircleCI workflow of the head %s carries that name", strings.Join(unseen, ", "), h.sha)
 			}
 			for _, a := range e.acceptedRed {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("accepted red: %s %s concluded %s (%s), named by --accept-red", a.Source, a.Name, a.Conclusion, a.URL))
 			}
-			w.blocking(ctx, owner, repo, number, h, e, result)
-			w.progress.Printf("poll %d: green (head %s)", poll, h.sha)
-			return result, nil
+			if green != nil {
+				if err := green(ctx, e); err != nil {
+					return err
+				}
+			}
+			w.progress.Printf("poll %d: green (head %s)", n, h.sha)
+			return nil
 		case e.redDecided():
-			w.progress.Printf("poll %d: red: head %s: %s", poll, h.sha, e.redReason())
+			w.progress.Printf("poll %d: red: head %s: %s", n, h.sha, e.redReason())
 			if w.failedLogLines > 0 || w.failedLogLines == FullFailedLogLines {
+				owner, repo, _ := strings.Cut(result.Repository, "/")
 				result.FailedJobs = w.failedJobs(ctx, owner, repo, h, e)
 			}
-			return result, agentcli.NewExitError(agentcli.ExitRed, agentcli.VerdictRed, "head %s: %s", h.sha, e.redReason())
+			return agentcli.NewExitError(agentcli.ExitRed, agentcli.VerdictRed, "head %s: %s", h.sha, e.redReason())
 		case e.neverReported():
-			w.progress.Printf("poll %d: required missing: %s", poll, strings.Join(e.requiredMissing, ", "))
-			return result, w.neverReported(result, e)
+			w.progress.Printf("poll %d: required missing: %s", n, strings.Join(e.requiredMissing, ", "))
+			return w.neverReported(result, e)
 		case e.approvalOnly:
-			w.progress.Printf("poll %d: waiting for approval: %s", poll, strings.Join(e.unfinished, ", "))
+			w.progress.Printf("poll %d: waiting for approval: %s", n, strings.Join(e.unfinished, ", "))
 			result.Unfinished = e.unfinished
-			return result, agentcli.NewExitError(agentcli.ExitRequiredMissing, agentcli.VerdictApprovalRequired, "%s", e.approvalReason())
+			return agentcli.NewExitError(agentcli.ExitRequiredMissing, agentcli.VerdictApprovalRequired, "%s", e.approvalReason())
 		case w.noChecks(e):
-			w.progress.Printf("poll %d: no checks: %s", poll, strings.Join(e.unfinished, ", "))
+			w.progress.Printf("poll %d: no checks: %s", n, strings.Join(e.unfinished, ", "))
 			result.Unfinished = e.unfinished
-			return result, noChecksError(h.sha, e.expectedRuns)
+			return noChecksError(h.sha, e.expectedRuns)
+		}
+		if w.singlePoll {
+			w.progress.Printf("poll %d: pending: waiting for %s", n, strings.Join(e.unfinished, ", "))
+			result.Unfinished = e.unfinished
+			return agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "head %s is pending: waiting for %s", h.sha, strings.Join(e.unfinished, ", "))
 		}
 		interval := w.interval()
-		w.progress.Printf("poll %d: waiting for %s; next poll in %s", poll, strings.Join(e.unfinished, ", "), interval)
+		w.progress.Printf("poll %d: waiting for %s; next poll in %s", n, strings.Join(e.unfinished, ", "), interval)
 		w.progress.Waiting(w.clock.Now(), strings.Join(e.unfinished, ", "))
 		if err := w.clock.Sleep(ctx, interval); err != nil {
-			return result, w.timedOut(result, last, "")
+			return w.timedOut(result, last, "")
 		}
 	}
 }
 
+// single is err as a single poll answers it: an outcome of exit 2 is
+// pending, err kept in the chain; any other err is unchanged. A wait that
+// polls on answers err itself.
+func (w *Waiter) single(err error) error {
+	if !w.singlePoll || err == nil || agentcli.Exit(err) != agentcli.ExitTimeout {
+		return err
+	}
+	return &pendingError{err: err}
+}
+
+// pendingError is an outcome of exit 2 a single poll answers as pending.
+type pendingError struct{ err error }
+
+func (e *pendingError) Error() string { return e.err.Error() }
+
+func (e *pendingError) Unwrap() error { return e.err }
+
+// ExitCode implements [agentcli.ExitCoder].
+func (e *pendingError) ExitCode() int { return agentcli.ExitTimeout }
+
+// ExitVerdict implements [agentcli.ExitCoder].
+func (e *pendingError) ExitVerdict() agentcli.Verdict { return agentcli.VerdictPending }
+
 // blocking fills Result.Blocking of a green head: the pending checks the
 // base does not require, which the wait did not wait for, and, while GitHub
 // blocks the merge, a missing review or one that requests changes. A review
-// decision that cannot be read is a warning, never the verdict.
-func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h *head, e *evaluation, result *Result) {
+// decision that cannot be read is a warning unless the source is unavailable.
+func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h *head, e *evaluation, result *Result) error {
 	result.Blocking = append([]string(nil), e.notRequired...)
 	if len(e.notRequired) > 0 {
 		result.Warnings = append(result.Warnings, "pending: "+strings.Join(e.notRequired, ", "))
 	}
 	if h.mergeableState != mergeableBlocked {
-		return
+		return nil
 	}
 	decision, err := w.github.ReviewDecision(ctx, owner, repo, number)
+	if agentcli.Exit(err) == agentcli.ExitUnavailable {
+		return err
+	}
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("GitHub blocks the merge, and the review decision could not be read: %v", err))
-		return
+		return nil
 	}
 	review := ""
 	switch decision {
@@ -363,11 +459,12 @@ func (w *Waiter) blocking(ctx context.Context, owner, repo string, number int, h
 	case "CHANGES_REQUESTED":
 		review = "review: a reviewer requested changes"
 	default:
-		return
+		return nil
 	}
 	result.Blocking = append(result.Blocking, review)
 	result.Warnings = append(result.Warnings, "GitHub blocks the merge: "+strings.TrimPrefix(review, "review: "))
 	w.progress.Printf("blocked: %s", review)
+	return nil
 }
 
 // mergeableBlocked is GitHub's mergeable state of a pull request a rule of
@@ -469,41 +566,16 @@ func (w *Waiter) poll(ctx context.Context, owner, repo string, number int, h *he
 		w.progress.Printf("base %s requires %d context(s)", baseRef, len(required))
 	}
 	if !h.decided {
-		if err := w.decideCircleCI(ctx, owner, repo, number, pr.GetHead().GetRef(), isFork(pr), pr.GetBase().GetRepo().GetIsTemplate(), h, result); err != nil {
+		branch := circleciclient.PullRequestBranch(pr.GetHead().GetRef(), isFork(pr), number)
+		if err := w.decideCircleCI(ctx, owner, repo, branch, pr.GetBase().GetRepo().GetIsTemplate(), h, result); err != nil {
 			return nil, err
 		}
 	}
 
-	s := snapshot{now: w.clock.Now(), headSHA: sha, required: h.required, accepted: w.acceptRed, circleJobs: h.circleJobs}
-	if err := w.readChecks(ctx, owner, repo, sha, &s, result); err != nil {
+	s, err := w.readHead(ctx, owner, repo, h, result)
+	if err != nil {
 		return nil, err
 	}
-	if s.runs, err = w.github.WorkflowRunsForSHA(ctx, owner, repo, sha); err != nil {
-		return nil, err
-	}
-	if h.circleci != nil {
-		if s.circleci, err = w.readCircleCI(ctx, owner, repo, h, s.statuses); err != nil {
-			return nil, err
-		}
-		if s.circleci.pipeline == nil && circleStatuses(s.statuses) == 0 {
-			// A project lookup also succeeds for repositories never set up
-			// on CircleCI. Any listed pipeline, even on another branch, is
-			// enough evidence to keep waiting for this head's pipeline.
-			page, err := h.circleci.ListPipelines(ctx, owner, repo, "")
-			if err != nil {
-				return nil, err
-			}
-			if len(page.Items) == 0 && page.NextPageToken == "" {
-				s.circleci = nil
-				warning := fmt.Sprintf("circleci pipeline for %s is absent; %s/%s has %s but no listed CircleCI pipelines: GitHub alone", sha, owner, repo, CircleCIConfigPath)
-				if !slices.Contains(result.Warnings, warning) {
-					result.Warnings = append(result.Warnings, warning)
-					w.progress.Printf("%s", warning)
-				}
-			}
-		}
-	}
-
 	e := evaluate(s)
 	e.quietFor = w.clock.Now().Sub(pr.GetUpdatedAt().Time)
 	if err := w.expectPullRequestRuns(ctx, owner, repo, h, e); err != nil {
@@ -512,7 +584,7 @@ func (w *Waiter) poll(ctx context.Context, owner, repo string, number int, h *he
 	w.awaitRegistration(e)
 	// Checks can take several requests to read. A verdict is only valid if
 	// the PR still names the revision whose checks were evaluated.
-	if e.green() || e.redDecided() || e.neverReported() || e.approvalOnly || w.noChecks(e) {
+	if e.decided(w) {
 		current, err := w.github.PullRequest(ctx, owner, repo, number)
 		if err != nil {
 			return nil, err
@@ -525,6 +597,48 @@ func (w *Waiter) poll(ctx context.Context, owner, repo string, number int, h *he
 	return e, nil
 }
 
+// decided: the evaluation is a verdict, not pending.
+func (e *evaluation) decided(w *Waiter) bool {
+	return e.green() || e.redDecided() || e.neverReported() || e.approvalOnly || w.noChecks(e)
+}
+
+// readHead reads everything of the head h names: its check runs, statuses
+// and Actions runs, and CircleCI's pipeline when CircleCI is read.
+func (w *Waiter) readHead(ctx context.Context, owner, repo string, h *head, result *Result) (snapshot, error) {
+	sha := h.sha
+	s := snapshot{now: w.clock.Now(), headSHA: sha, required: h.required, accepted: w.acceptRed, circleJobs: h.circleJobs}
+	if err := w.readChecks(ctx, owner, repo, sha, &s, result); err != nil {
+		return s, err
+	}
+	var err error
+	if s.runs, err = w.github.WorkflowRunsForSHA(ctx, owner, repo, sha); err != nil {
+		return s, err
+	}
+	if h.circleci != nil {
+		if s.circleci, err = w.readCircleCI(ctx, owner, repo, h, s.statuses); err != nil {
+			return s, err
+		}
+		if s.circleci.pipeline == nil && circleStatuses(s.statuses) == 0 {
+			// A project lookup also succeeds for repositories never set up
+			// on CircleCI. Any listed pipeline, even on another branch, is
+			// enough evidence to keep waiting for this head's pipeline.
+			page, err := h.circleci.ListPipelines(ctx, owner, repo, "")
+			if err != nil {
+				return s, err
+			}
+			if len(page.Items) == 0 && page.NextPageToken == "" {
+				s.circleci = nil
+				warning := fmt.Sprintf("circleci pipeline for %s is absent; %s/%s has %s but no listed CircleCI pipelines: GitHub alone", sha, owner, repo, CircleCIConfigPath)
+				if !slices.Contains(result.Warnings, warning) {
+					result.Warnings = append(result.Warnings, warning)
+					w.progress.Printf("%s", warning)
+				}
+			}
+		}
+	}
+	return s, nil
+}
+
 // readChecks reads the head's check runs and statuses from REST's check-runs
 // and combined-status endpoints. When those fail every try while GraphQL
 // answers, it reads them from the head commit's statusCheckRollup instead,
@@ -535,8 +649,9 @@ func (w *Waiter) poll(ctx context.Context, owner, repo string, number int, h *he
 func (w *Waiter) readChecks(ctx context.Context, owner, repo, sha string, s *snapshot, result *Result) error {
 	var graphQLErr error
 	if result.ChecksVia == ChecksViaGraphQL {
-		if s.checkRuns, s.statuses, graphQLErr = w.github.CheckRollup(ctx, owner, repo, sha); graphQLErr == nil {
-			return nil
+		s.checkRuns, s.statuses, graphQLErr = w.github.CheckRollup(ctx, owner, repo, sha)
+		if graphQLErr == nil || agentcli.Exit(graphQLErr) == agentcli.ExitUnavailable {
+			return graphQLErr
 		}
 		result.ChecksVia = ""
 		w.progress.Printf("reading the checks through GraphQL failed (%v): REST again", graphQLErr)
@@ -553,6 +668,9 @@ func (w *Waiter) readChecks(ctx context.Context, owner, repo, sha string, s *sna
 			w.progress.Printf("REST check endpoints unanswered: reading the head's checks through GraphQL (statusCheckRollup)")
 			return nil
 		}
+	}
+	if agentcli.Exit(graphQLErr) == agentcli.ExitUnavailable {
+		return graphQLErr
 	}
 	return fmt.Errorf("%w; reading them through GraphQL (statusCheckRollup) failed too: %v", err, graphQLErr)
 }
@@ -578,7 +696,7 @@ func (w *Waiter) readChecksREST(ctx context.Context, owner, repo, sha string, s 
 // the poll also checks the project-wide pipeline listing when the head
 // has no pipeline or CircleCI status. The token is required only past the
 // first condition, so a repository without CircleCI needs GitHub alone.
-func (w *Waiter) decideCircleCI(ctx context.Context, owner, repo string, number int, headRef string, fork, template bool, h *head, result *Result) error {
+func (w *Waiter) decideCircleCI(ctx context.Context, owner, repo, branch string, template bool, h *head, result *Result) error {
 	h.decided = true
 	if w.circleci == nil && !w.fromStatuses {
 		return nil
@@ -604,14 +722,14 @@ func (w *Waiter) decideCircleCI(ctx context.Context, owner, repo string, number 
 		w.progress.Printf("%s/%s is a template repository with its own pipeline (no gen.ci.templateContent)", owner, repo)
 	}
 	if w.fromStatuses {
-		return w.listCircleJobs(ctx, owner, repo, circleciclient.PullRequestBranch(headRef, fork, number), h, result)
+		return w.listCircleJobs(ctx, owner, repo, branch, h, result)
 	}
 	client, err := w.circleci(ctx)
 	if errors.Is(err, circleciclient.ErrFromStatuses) {
 		if !slices.Contains(result.Warnings, err.Error()) {
 			result.Warnings = append(result.Warnings, err.Error())
 		}
-		return w.listCircleJobs(ctx, owner, repo, circleciclient.PullRequestBranch(headRef, fork, number), h, result)
+		return w.listCircleJobs(ctx, owner, repo, branch, h, result)
 	}
 	if err != nil {
 		return err
@@ -626,7 +744,7 @@ func (w *Waiter) decideCircleCI(ctx context.Context, owner, repo string, number 
 	}
 	h.circleci = client
 	h.project = fmt.Sprintf("github/%s/%s", owner, repo)
-	h.branch = circleciclient.PullRequestBranch(headRef, fork, number)
+	h.branch = branch
 	w.progress.Printf("CircleCI project %s, branch %s", h.project, h.branch)
 	return nil
 }

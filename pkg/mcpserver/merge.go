@@ -142,7 +142,7 @@ func (s *Server) runPRMerge(ctx context.Context, request mcp.CallToolRequest, do
 	if err != nil {
 		return nil, err
 	}
-	doc.Identity = "app"
+	doc.Identity = identityApp
 	what := fmt.Sprintf("%s/%s#%d", c.owner, c.repo, c.number)
 
 	var job *mergejob.Status

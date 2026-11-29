@@ -60,6 +60,12 @@ const (
 	// VerdictTagPipelineEmpty: the tag pipeline settled without workflows
 	// although its configuration admits the tag; re-trigger the pipeline.
 	VerdictTagPipelineEmpty Verdict = "tag_pipeline_empty"
+	// VerdictPending: a single poll (devctl serve's waits with timeout 0s)
+	// found the subject undecided, or could not read it this time: no
+	// verdict yet, poll again. Its exit code is ExitTimeout's.
+	VerdictPending Verdict = "pending"
+	// VerdictUnavailable: an App-mode read could not observe its source. Poll again for a verdict.
+	VerdictUnavailable Verdict = "unavailable"
 )
 
 // The exit codes of every agent-facing command. 6, 9 and 14 say that devctl pr
@@ -112,6 +118,8 @@ const (
 	// although its configuration admits the tag. After pr merge, the merge
 	// already happened: re-trigger the tag pipeline, never merge again.
 	ExitTagPipelineEmpty = 14
+	// ExitUnavailable: an App-mode read could not observe its source.
+	ExitUnavailable = 15
 )
 
 // Envelope is the head of every command's JSON document. A command's document

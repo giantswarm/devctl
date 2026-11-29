@@ -184,10 +184,22 @@ func (e *RetriesExhaustedError) Error() string {
 	return fmt.Sprintf("failed %d times in a row: %s; transient API or network failure after %s", e.Attempts, e.Last, e.Elapsed.Round(time.Second))
 }
 
+// Answered is the error a transport under [Retrying] returns for an answer
+// that another try would get again, a proxy's refusal: Retrying passes it on
+// at once instead of retrying it as a failure of the network.
+type Answered interface {
+	error
+	Answered() bool
+}
+
 // transient says whether a transport error is worth another try: every
-// failure of the network is, a certificate the client refuses and a host
-// that does not exist are not.
+// failure of the network is, a certificate the client refuses, a host that
+// does not exist and an [Answered] error are not.
 func transient(err error) bool {
+	var answered Answered
+	if errors.As(err, &answered) && answered.Answered() {
+		return false
+	}
 	var (
 		certificate  *tls.CertificateVerificationError
 		unknownCA    x509.UnknownAuthorityError
