@@ -29,10 +29,10 @@ func TestParseInstallation(t *testing.T) {
 
 func TestSlug(t *testing.T) {
 	for name, want := range map[string]string{
-		"giantswarm-devctl":  "giantswarm-devctl",
-		"Giant Swarm Bot":    "giant-swarm-bot",
-		"  a__b..c  ":        "a-b-c",
-		"bumblebee-forge-01": "bumblebee-forge-01",
+		"giantswarm-devctl": "giantswarm-devctl",
+		"Giant Swarm Bot":   "giant-swarm-bot",
+		"  a__b..c  ":       "a-b-c",
+		"team-a-app-01":     "team-a-app-01",
 	} {
 		if got := Slug(name); got != want {
 			t.Errorf("Slug(%q) = %q, want %q", name, got, want)
