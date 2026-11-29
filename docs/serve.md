@@ -19,6 +19,7 @@ workspace GitHub App, for one organization's principal alone.
 
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
+| `main_history` | MCP read | `repository` (owner/repo), `since`, `through` | yes |
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
@@ -37,6 +38,34 @@ poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2
 reason and its retry interval in `_meta.nextPollMs`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
+
+## main_history
+
+`main_history` lists commits on the default branch in landing order, oldest first. Use the first red item's
+`sha` to identify the failing merge. If any item has `landedDuringPrevious: true`, the pipelines overlapped
+and the returned SHAs are candidates for a bisect.
+
+Pass `repository` as `owner/repo`. The walk starts at `through` (inclusive, defaulting to the branch head)
+and stops at `since` (exclusive). The default `last-green` stops at the first green commit encountered walking
+backwards. A SHA stops the walk at that commit regardless of its verdict. One GraphQL request reads a
+30-commit history page and follows first-parent links within it. A named `through` must be on the default
+branch's first-parent path within the head page, or the answer is `not_applicable` (exit 3).
+
+A successful read returns `listed` (exit 0) with `repository`, the resolved `through` SHA, `since`,
+`lastGreen` (the newest green SHA encountered, or null), `truncated` (the stop was outside the walk), and
+`items`. Each item has the following fields.
+
+- `sha` and its own GitHub check rollup `verdict`, as in `main_status`: `green`, `red`, `pending` or `no_checks`.
+- `pr` with the pull request's `number` and `url`, and `issue` with its first closing issue URL. An absent
+  pull request or issue is null. Direct pushes are included.
+- `landedAt` from the PR's merge time, or the committer date for a direct push.
+- `landedDuringPrevious`, true if the first parent ran no checks, its checks are still pending, or a check
+  completed after `landedAt`: the item's own pipeline was then the first to test the parent's change. The
+  comparison includes the parent at the excluded boundary. A parent with more than 100 check contexts and no
+  overlap among the first 100 counts as overlapping, with a warning.
+
+A red item names the culprit only when no item has `landedDuringPrevious` and `truncated` is false; otherwise
+the items are candidates for a bisect.
 
 ## pr_merge
 
@@ -217,6 +246,7 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `pr_get` | `repository`, `branch` or `number` | yes |
 | `pr_wait` | `repository`, `number`, `timeout` | yes |
 | `commit_wait` | `repository`, `ref` (default the default branch), `sha`, `timeout` | yes |
+| [`main_history`](#main_history) | `repository`, `since`, `through` | yes |
 | `main_status` | `owner` (default `--app-owner`), `limit` (default 100), `cursor` | yes |
 | `release_wait` | `repository`, `version` or `pr`, `timeout`, `images`, `charts` | yes |
 | `rollout_wait` (with `--app-installation`) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
@@ -276,14 +306,14 @@ before any GitHub request.
 
 ### Observations
 
-The server reports one observation per `main_status` sweep, per `pr_get` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
+The server reports one observation per `main_status` sweep, per `pr_get` or `main_history` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
 call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 /_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
 5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
 `nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
 `devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
-`devctl.main_status:giantswarm`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
+`devctl.main_status:giantswarm`, `devctl.main_history:org-a/repo-a`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
 and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
 For a fresh `main_status` listing, `_meta.nextPollMs` is the remaining interval, at least 10,000. Every App-mode
 result's `_meta.github` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its

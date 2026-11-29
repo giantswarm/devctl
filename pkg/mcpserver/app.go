@@ -212,6 +212,7 @@ func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(prWaitTool(s.noProgressTimeout)), s.prWait)
 	s.mcp.AddTool(listedRead(commitWaitTool(s.noProgressTimeout)), s.commitWait)
 	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
+	s.mcp.AddTool(listedRead(mainHistoryTool()), s.mainHistory)
 	s.mcp.AddTool(listedRead(releaseWaitTool(s.noProgressTimeout, true)), s.releaseWait)
 	if s.app.Installation != "" {
 		s.mcp.AddTool(listedRead(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations(), true)), s.rolloutWait)

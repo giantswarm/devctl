@@ -216,6 +216,7 @@ func New(config Config) *Server {
 		return s
 	}
 	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
+	s.mcp.AddTool(mainHistoryTool(), s.mainHistory)
 	s.mcp.AddTool(prMergeTool(s.noProgressTimeout), s.prMerge)
 	s.mcp.AddTool(prMergeStatusTool(), s.prMergeStatus)
 	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout, false), s.releaseWait)
