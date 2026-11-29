@@ -365,11 +365,11 @@ func TestAppModeToolAnnotations(t *testing.T) {
 		want           map[string]bool
 	}{
 		"default": {want: map[string]bool{
-			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolReleaseWait: true,
+			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 		}},
 		"with release_promote": {releasePromote: true, want: map[string]bool{
-			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolReleaseWait: true,
+			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 			mcpserver.ToolReleasePromote: false,
 		}},
