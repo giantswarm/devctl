@@ -19,6 +19,7 @@ workspace GitHub App, for one organization's principal alone.
 
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
+| `main_status` | MCP only | `owner`, `limit`, `cursor` | yes |
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
@@ -29,6 +30,10 @@ workspace GitHub App, for one organization's principal alone.
 | `reservation_extend` | [`devctl reservation extend`](reservation.md) | `pullRequest`, `repository`, `dryRun` | no |
 | `reservation_release` | [`devctl reservation release`](reservation.md) | `cluster` and `app`, or `pullRequest`; `repository`, `dryRun` | no |
 | `release_promote` (`--release-promote` only) | [`devctl release promote`](release-promote.md) | `repositories` or `team`, `dryRun`, `version`, `branch`, `noFollow`, `followTimeout` | no |
+
+`main_status` reads the named owner's default branches synchronously with the person's token on every call.
+Use `limit` (1–1,000, default 100) and the previous page's `nextCursor` as `cursor` to page through the results.
+[App mode](#tools-in-app-mode) shares the listing and bounds the call's wait.
 
 `timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
 `rollout_wait`'s bounds its release wait and its rollout together. `pr_wait` also takes `0s`: it answers after one
@@ -177,10 +182,11 @@ request. A request whose path names no account (GraphQL, and REST paths outside 
 `/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Lane-Owner`, which picks the App
 installation's lane. `X-Lane-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
 
-When a read receives `X-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. This is a non-final
-observation for `pr_wait`, `pr_get`, `commit_wait` and `main_status`. The document's `reason` includes the header
-value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's message. Keep the observation open
-and poll again after `_meta.nextPollMs`. A read must establish that no CI applies before it can return `not_applicable`.
+When a read receives `X-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. A `main_status` refresh
+with a previous complete listing returns `listed` with the refusal in its warnings. An `unavailable` observation's
+`reason` includes the header value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's
+message. Keep the observation open and poll again after `_meta.nextPollMs`. A read must establish that no CI applies
+before it can return `not_applicable`.
 
 A 429 with a retry interval supplies `_meta.nextPollMs` directly, with a minimum of 10 seconds. For other refusals,
 including during a blocking wait, devctl reports the observation to the lane for its interval. If the report fails,
@@ -215,7 +221,7 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `pr_get` | `repository`, `branch` or `number` | yes |
 | `pr_wait` | `repository`, `number`, `timeout` | yes |
 | `commit_wait` | `repository`, `ref` (default the default branch), `sha`, `timeout` | yes |
-| `main_status` | `owner` (default `--app-owner`) | yes |
+| `main_status` | `owner` (default `--app-owner`), `limit` (default 100), `cursor` | yes |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
 Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a
@@ -239,30 +245,42 @@ they need a person's token, a cluster or a registry that App mode does not reach
   registration grace (a minute after its committer date) without a run of its own is still pending. Its document is
   `commit wait`'s: `repository`, `ref`, `headSha` and `pr_wait`'s checks, without `number` and `baseRef`. With `timeout`
   `0s` it is an observation.
-- `main_status` reads main's verdict in every repository of an account the App reads, archived and empty ones left out:
-  GitHub's check rollup of each default branch's head, `green` (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending`
-  (`PENDING`, `EXPECTED`) or `no_checks`. Each GraphQL query reads up to 25 repositories, up to 3,000 per poll.
-  On HTTP 5xx, devctl retries the same page after one second and then two seconds. Each attempt costs a GraphQL
-  point. If GitHub still cannot supply the page, the verdict is `unavailable` (exit 15). Poll again after
-  `_meta.nextPollMs`. A completed poll returns `listed` with `owner`, `repositories` (`repository`, `branch`,
-  `sha`, `committedAt`, `verdict`, `state`) and `counts` by verdict.
-  `commit_wait` gives devctl's own verdict for one of them.
+- `main_status` reads GitHub's check rollup for each default branch's head. Each repository's verdict is `green`
+  (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending` (`PENDING`, `EXPECTED`) or `no_checks`. A sweep reads up to
+  3,000 repositories in GraphQL pages of 25, skipping archived, disabled and empty repositories. Each page has a
+  one-minute deadline and retries HTTP 5xx after one second and then two seconds.
+- In App mode, callers share one sweep per owner in this server. The first call starts it at the call's lane priority.
+  Each call waits up to 20 seconds, within muster's 30-second tool timeout. The sweep continues after the call returns
+  and has its own ten-minute deadline. While the first sweep is running, the call can answer `pending` (exit 2).
+  Poll again after `_meta.nextPollMs` (10,000 for `pending`).
+- A complete sweep answers `listed`. `sweptAt` is when the server finished reading the account. Once the lane's poll
+  interval has elapsed, the next call starts a refresh. If it is still running at the call's deadline, the previous
+  listing answers with `sweeping: true`. A failed refresh keeps that listing and adds a warning naming the failure.
+  Without a complete listing, a refused read answers `unavailable` (exit 15) with the lane's refusal code and message.
+  A refusal's retry interval sets the next poll, with a ten-second minimum.
+- In both modes, `repositories` contains up to `limit` rows (default 100, range 1–1,000), sorted by `repository`
+  (`owner/repo`). Each row also has `branch`, `sha`, `committedAt`, `verdict` and `state`. Pass `nextCursor` as
+  `cursor` to read names strictly after it. The last page omits `nextCursor`. Both `total` and `counts` by verdict cover
+  the whole listing on every page. In person mode, each page reads the account synchronously with the caller's token.
+  `commit_wait` gives devctl's own verdict for one repository in App mode.
 
 ### Observations
 
-A call of `pr_get`, `main_status`, or `pr_wait` or `commit_wait` with `timeout` `0s` is one poll of an observation that
-the caller polls again itself. After it, the server reports what it cost to the lane, `GET
+The server reports one observation per `main_status` sweep, per `pr_get` call, and per `pr_wait` or `commit_wait`
+call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 /_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
 5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
 `nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
 `devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
 `devctl.main_status:giantswarm`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
-Every App-mode result's `_meta.github` is `{rest, graphql}`, the points the call cost.
+For a fresh `main_status` listing, `_meta.nextPollMs` is the remaining interval, at least 10,000. Every App-mode
+result's `_meta.github` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
+points if it finishes within the budget. A call that joins a sweep or serves a listing from memory costs zero.
 
 An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`
 (`X-Lane-Cache: hit`); GraphQL has no conditional request, so `main_status`'s queries and `pr_get`'s review decision
-cost their points every time.
+cost points each time they reach GitHub.
 
 ## What only a laptop has
 

@@ -14,14 +14,11 @@ import (
 	"github.com/giantswarm/devctl/v8/pkg/prwait"
 )
 
-// The names of the commit tools, served in App mode.
+// The names of the commit tools.
 const (
 	ToolCommitWait = "commit_wait"
 	ToolMainStatus = "main_status"
 )
-
-// mainStatusCommand is the command main_status's document names.
-const mainStatusCommand = "main status"
 
 func commitWaitTool(noProgress time.Duration) mcp.Tool {
 	return mcp.NewTool(ToolCommitWait,
@@ -113,105 +110,4 @@ func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest,
 		doc.Take(result)
 		return err
 	})
-}
-
-func mainStatusTool() mcp.Tool {
-	return mcp.NewTool(ToolMainStatus,
-		mcp.WithDescription("Read main's verdict in every repository of an account the App reads, without waiting: GitHub's check rollup of the head of each one's default branch, "+
-			"green, red, pending or no_checks, archived and empty repositories left out. Each GraphQL query reads up to 25 repositories. If GitHub cannot supply a page, poll again after _meta.nextPollMs (unavailable, exit 15). "+
-			"Answers devctl's document: verdict listed with repositories, each with its head and verdict, and the count of each verdict; in App mode _meta.nextPollMs says when to read it again."),
-		mcp.WithString("owner", mcp.Description("The account, an organization or user; default the App's home installation's account.")),
-		readOnly(),
-	)
-}
-
-// mainStatusDocument is main_status's JSON.
-type mainStatusDocument struct {
-	agentcli.Envelope
-	Owner        string         `json:"owner"`
-	Repositories []MainStatus   `json:"repositories"`
-	Counts       map[string]int `json:"counts"`
-}
-
-// MainStatus is main's verdict in one repository.
-type MainStatus struct {
-	Repository  string    `json:"repository"`
-	Branch      string    `json:"branch"`
-	SHA         string    `json:"sha"`
-	CommittedAt time.Time `json:"committedAt"`
-	// Verdict is green, red, pending or no_checks.
-	Verdict string `json:"verdict"`
-	// State is GitHub's rollup state the verdict comes from: SUCCESS,
-	// FAILURE, ERROR, PENDING or EXPECTED; empty when nothing reported.
-	State string `json:"state"`
-}
-
-// accountPattern is a GitHub account's login.
-var accountPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-
-func (s *Server) mainStatus(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	doc := mainStatusDocument{Envelope: agentcli.NewEnvelope(mainStatusCommand, time.Now()), Repositories: []MainStatus{}, Counts: map[string]int{}}
-	lane, err := s.runMainStatus(ctx, request, &doc)
-	meta := s.meta(ctx, lane, err, doc.Warn)
-	result, err := answer(&doc, agentcli.VerdictListed, err)
-	return withMeta(result, meta), err
-}
-
-func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest, doc *mainStatusDocument) (*laneCall, error) {
-	owner := request.GetString("owner", "")
-	if owner == "" && s.app != nil {
-		owner = s.app.Owner
-	}
-	doc.Owner = owner
-	if !accountPattern.MatchString(owner) {
-		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "%q is not a GitHub account: name one as owner", owner)
-	}
-	lane, err := s.laneCall(request, owner, owner, true)
-	if err != nil {
-		return nil, err
-	}
-	githubToken, err := s.credentials.GitHubToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sources, err := s.sources.PRWait(ctx, githubToken, lane.retrying(s.clock, nil, doc.Warn))
-	if err != nil {
-		return lane, err
-	}
-	if sources.Client == nil {
-		return lane, errors.New("main_status reads with a GitHub client, and the server's sources hold none")
-	}
-	rollups, err := sources.Client.MainRollups(ctx, owner)
-	if githubclient.IsNotFound(err) {
-		return lane, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", owner)
-	}
-	if err != nil {
-		var outcome agentcli.ExitCoder
-		if errors.As(err, &outcome) {
-			return lane, err
-		}
-		return lane, agentcli.NewExitError(agentcli.ExitUnavailable, agentcli.VerdictUnavailable, "%v", err)
-	}
-	for _, r := range rollups {
-		if r.Branch == "" {
-			continue
-		}
-		status := MainStatus{Repository: r.Repository, Branch: r.Branch, SHA: r.SHA, CommittedAt: r.CommittedAt, Verdict: rollupVerdict(r.State), State: r.State}
-		doc.Repositories = append(doc.Repositories, status)
-		doc.Counts[status.Verdict]++
-	}
-	return lane, nil
-}
-
-// rollupVerdict is main_status's verdict of a rollup state.
-func rollupVerdict(state string) string {
-	switch state {
-	case "SUCCESS":
-		return string(agentcli.VerdictGreen)
-	case "FAILURE", "ERROR":
-		return string(agentcli.VerdictRed)
-	case "PENDING", "EXPECTED":
-		return string(agentcli.VerdictPending)
-	}
-	return string(agentcli.VerdictNoChecks)
 }

@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -139,6 +140,9 @@ type Server struct {
 	logger            *slog.Logger
 	// app is App mode's; nil in person mode.
 	app *AppMode
+	// sweepMu guards the per-owner main_status state in App mode.
+	sweepMu sync.Mutex
+	sweeps  map[string]*mainStatusOwner
 	// pulls serialize the merges of one pull request, by owner/repo#number.
 	pulls pulls
 }
@@ -198,7 +202,9 @@ func New(config Config) *Server {
 		app:               config.App,
 	}
 	s.mcp = server.NewMCPServer(Name, config.Version, server.WithToolCapabilities(false), server.WithIcons(Icon()), server.WithToolHandlerMiddleware(s.observe))
+	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
 	if s.app != nil {
+		s.sweeps = make(map[string]*mainStatusOwner)
 		s.addAppTools(config.ReleasePromote)
 		return s
 	}
