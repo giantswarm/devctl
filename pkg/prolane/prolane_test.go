@@ -1,4 +1,4 @@
-package forgelane_test
+package prolane_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
-	"github.com/giantswarm/devctl/v8/pkg/forgelane"
+	"github.com/giantswarm/devctl/v8/pkg/prolane"
 )
 
 func TestParseAddress(t *testing.T) {
@@ -23,13 +23,13 @@ func TestParseAddress(t *testing.T) {
 		"http://localhost:8081":  "http://localhost:8081/",
 		"http://[::1]:8081":      "http://[::1]:8081/",
 	} {
-		got, err := forgelane.ParseAddress(address)
+		got, err := prolane.ParseAddress(address)
 		if err != nil || got.String() != want {
 			t.Errorf("%s: got %v, %v, want %s", address, got, err, want)
 		}
 	}
 	for _, address := range []string{"https://127.0.0.1:8081/", "http://10.0.0.1:8081/", "http://lane.example:8081/", "http://user@127.0.0.1:8081/", ""} {
-		if got, err := forgelane.ParseAddress(address); err == nil {
+		if got, err := prolane.ParseAddress(address); err == nil {
 			t.Errorf("%q was accepted as %s", address, got)
 		}
 	}
@@ -72,7 +72,7 @@ func serve(t *testing.T, l *lane) string {
 func TestTransportHeaders(t *testing.T) {
 	l := &lane{}
 	base := serve(t, l)
-	transport := &forgelane.Transport{Owner: "giantswarm", Priority: forgelane.PriorityStarting}
+	transport := &prolane.Transport{Owner: "giantswarm", Priority: prolane.PriorityStarting}
 	client := &http.Client{Transport: transport}
 	send := func(method, path, body string) {
 		t.Helper()
@@ -99,14 +99,14 @@ func TestTransportHeaders(t *testing.T) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			t.Errorf("%s %s carried a credential to the lane", r.Method, r.URL.Path)
 		}
-		if got := r.Header.Get(forgelane.HeaderPriority); got != "starting" {
+		if got := r.Header.Get(prolane.HeaderPriority); got != "starting" {
 			t.Errorf("%s %s: priority %q, want starting", r.Method, r.URL.Path, got)
 		}
-		if got := r.Header.Get(forgelane.HeaderOwner); got != wantOwner[i] {
+		if got := r.Header.Get(prolane.HeaderOwner); got != wantOwner[i] {
 			t.Errorf("%s %s: owner %q, want %q", r.Method, r.URL.Path, got, wantOwner[i])
 		}
 	}
-	if got, want := transport.Points(), (forgelane.Points{REST: 1 + 1 + 5, GraphQL: 1 + 5}); got != want {
+	if got, want := transport.Points(), (prolane.Points{REST: 1 + 1 + 5, GraphQL: 1 + 5}); got != want {
 		t.Errorf("points %+v, want %+v", got, want)
 	}
 }
@@ -120,7 +120,7 @@ func TestTransportRefusals(t *testing.T) {
 		headers    map[string]string
 		retryAfter time.Duration
 	}{
-		{reason: "saturated", status: 429, headers: map[string]string{"Retry-After": "13", forgelane.HeaderRetryAfterMs: "12500"}, retryAfter: 12500 * time.Millisecond},
+		{reason: "saturated", status: 429, headers: map[string]string{"Retry-After": "13", prolane.HeaderRetryAfterMs: "12500"}, retryAfter: 12500 * time.Millisecond},
 		{reason: "paused", status: 429, headers: map[string]string{"Retry-After": "60"}, retryAfter: time.Minute},
 		{reason: "reserve", status: 429, headers: map[string]string{"Retry-After": "30"}, retryAfter: 30 * time.Second},
 		{reason: "writes-off", status: 403},
@@ -136,20 +136,20 @@ func TestTransportRefusals(t *testing.T) {
 				for k, v := range tt.headers {
 					w.Header().Set(k, v)
 				}
-				w.Header().Set(forgelane.HeaderRefused, tt.reason)
+				w.Header().Set(prolane.HeaderRefused, tt.reason)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"message":"refused by the lane"}`)
 			}}
 			base := serve(t, l)
 			clock := agentcli.NewVirtualClock(time.Now())
-			client := &http.Client{Transport: &agentcli.Retrying{Base: &forgelane.Transport{Owner: "o"}, Clock: clock}}
+			client := &http.Client{Transport: &agentcli.Retrying{Base: &prolane.Transport{Owner: "o"}, Clock: clock}}
 			resp, err := client.Get(base + "/repos/o/r/pulls/1")
 			if err == nil {
 				_ = resp.Body.Close()
 				t.Fatal("the refusal reached the caller as an answer")
 			}
-			var refused *forgelane.RefusedError
+			var refused *prolane.RefusedError
 			if !errors.As(err, &refused) {
 				t.Fatalf("got %v, want a RefusedError", err)
 			}
@@ -177,7 +177,7 @@ func TestTransportUpstreamRetried(t *testing.T) {
 	}}
 	base := serve(t, l)
 	clock := agentcli.NewVirtualClock(time.Now())
-	client := &http.Client{Transport: &agentcli.Retrying{Base: &forgelane.Transport{}, Clock: clock}}
+	client := &http.Client{Transport: &agentcli.Retrying{Base: &prolane.Transport{}, Clock: clock}}
 	resp, err := client.Get(base + "/repos/o/r")
 	if err != nil {
 		t.Fatal(err)
@@ -194,17 +194,17 @@ func TestObserve(t *testing.T) {
 	for _, tc := range []struct {
 		answer      string
 		nextPollMs  int64
-		roundPoints forgelane.Points
+		roundPoints prolane.Points
 	}{
-		{`{"nextPollMs": 42000, "roundPoints": {"rest": 12, "graphql": 1}}`, 42000, forgelane.Points{REST: 12, GraphQL: 1}},
-		{`{"nextPollMs": 500}`, forgelane.MinNextPoll.Milliseconds(), forgelane.Points{}},
+		{`{"nextPollMs": 42000, "roundPoints": {"rest": 12, "graphql": 1}}`, 42000, prolane.Points{REST: 12, GraphQL: 1}},
+		{`{"nextPollMs": 500}`, prolane.MinNextPoll.Milliseconds(), prolane.Points{}},
 	} {
 		l := &lane{answer: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.answer) }}
 		u, err := url.Parse(serve(t, l) + "/")
 		if err != nil {
 			t.Fatal(err)
 		}
-		state, err := forgelane.Lane{URL: u}.Observe(context.Background(), "giantswarm", "devctl.pr_wait:giantswarm/devctl#7", forgelane.Points{REST: 9, GraphQL: 1})
+		state, err := prolane.Lane{URL: u}.Observe(context.Background(), "giantswarm", "devctl.pr_wait:giantswarm/devctl#7", prolane.Points{REST: 9, GraphQL: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,17 +213,17 @@ func TestObserve(t *testing.T) {
 		}
 		r := l.all()[0]
 		q := r.URL.Query()
-		if r.URL.Path != "/_forge/lane" || q.Get("owner") != "giantswarm" || q.Get("observation") != "devctl.pr_wait:giantswarm/devctl#7" || q.Get("restPoints") != "9" || q.Get("graphqlPoints") != "1" {
+		if r.URL.Path != "/_lane" || q.Get("owner") != "giantswarm" || q.Get("observation") != "devctl.pr_wait:giantswarm/devctl#7" || q.Get("restPoints") != "9" || q.Get("graphqlPoints") != "1" {
 			t.Errorf("report %s", r.URL)
 		}
 	}
 }
 
 func TestParsePriority(t *testing.T) {
-	if p, err := forgelane.ParsePriority(""); err != nil || p != forgelane.PriorityContinuing {
+	if p, err := prolane.ParsePriority(""); err != nil || p != prolane.PriorityContinuing {
 		t.Errorf("empty: %s, %v", p, err)
 	}
-	if _, err := forgelane.ParsePriority("urgent"); agentcli.Exit(err) != agentcli.ExitUsage {
+	if _, err := prolane.ParsePriority("urgent"); agentcli.Exit(err) != agentcli.ExitUsage {
 		t.Errorf("urgent: %v", err)
 	}
 }
@@ -242,7 +242,7 @@ func TestTransportWaitsOutA429(t *testing.T) {
 	}}
 	base := serve(t, l)
 	clock := agentcli.NewVirtualClock(time.Now())
-	transport := &forgelane.Transport{}
+	transport := &prolane.Transport{}
 	client := &http.Client{Transport: &agentcli.Retrying{Base: transport, Clock: clock}}
 	resp, err := client.Get(base + "/repos/o/r")
 	if err != nil {

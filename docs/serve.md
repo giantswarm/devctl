@@ -5,15 +5,15 @@ devctl serve [--address :8080] [--progress-interval 10s] [--no-progress-timeout 
              [--grant-app <app>] [--github-app <name>] [--installations <file>]
              [--metrics-address :9090]
 
-devctl serve --forge-lane http://127.0.0.1:8081/ --app-organization <organization>
+devctl serve --lane http://127.0.0.1:8081/ --app-organization <organization>
              --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
-             [--app-caller-audience forge-devctl] [--app-owner <GitHub account>] [--release-promote] …
+             [--app-caller-audience devctl] [--app-owner <GitHub account>] [--release-promote] …
 ```
 
 Serves the agent-facing commands as MCP tools over streamable HTTP, at `/mcp` (`/healthz` answers 200). A platform runs
 it behind its MCP gateway (muster), and an agent calls the tools as the person who invoked it. The laptop keeps the CLI;
-the server speaks no stdio. With `--forge-lane` it runs in [App mode](#app-mode) instead: it acts as one organization's
-GitHub App, for that organization's principal alone.
+the server speaks no stdio. With `--lane` it runs in [App mode](#app-mode) instead: it acts as the installation's
+workspace GitHub App, for one organization's principal alone.
 
 ## Tools
 
@@ -151,31 +151,33 @@ enabled, an app it does not serve, a release of what is not reserved or an exten
 
 ## App mode
 
-`--forge-lane` serves App mode: the server acts on GitHub as one organization's GitHub App and holds no GitHub
-credential at all. It runs as the second container of the organization's forge pod, next to pro, which holds the App's
-key and owns one lane per App installation: a loopback HTTP stand-in for `https://api.github.com` that sends every
-request with the installation's token, one at a time, paced, with a conditional cache. App mode takes no person's
+`--lane` serves App mode: the server acts on GitHub as the installation's workspace GitHub App and holds no GitHub
+credential at all. pro and `devctl serve` run once per platform installation, in their own namespace and in one pod:
+devctl is the second container, next to pro, which holds the App's key and owns one lane per App installation, a
+loopback HTTP stand-in for `https://api.github.com` that sends every request with the installation's token, one at a
+time, paced, with a conditional cache. pro's [GitHub lane](https://github.com/giantswarm/pro/blob/main/docs/github-lane.md)
+document is the contract between the two. App mode takes no person's
 token, no grant and no installations file; `--grant-app` and `--installations` are refused with it.
 
 | Flag | Default | |
 |---|---|---|
-| `--forge-lane` | `$PRO_FORGE_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Turns App mode on. |
-| `--app-organization` | | The organization whose App the server acts as. Required. |
+| `--lane` | `$PRO_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Turns App mode on. |
+| `--app-organization` | | The organization the server serves, which `--app-caller-clients` stand for. Required. |
 | `--app-caller-issuer` | | The Dex issuer of the callers' tokens. Required. |
 | `--app-caller-clients` | | The organization's principal clients at that Dex, comma-separated. Required. |
-| `--app-caller-audience` | `forge-devctl` | devctl's own client at that Dex. |
+| `--app-caller-audience` | `devctl` | devctl's own client at that Dex. |
 | `--app-owner` | `$PRO_APP_OWNER` | The GitHub account of the App's home installation: what `main_status` reads when its call names no `owner`. |
 
 ### The lane
 
 The GitHub REST root is the lane, GraphQL `<lane>graphql`. No request carries `Authorization` or a cookie (the lane drops
-them too). Every request names its priority class in `X-Forge-Priority`, the call's `_meta["giantswarm.io/priority"]`:
+them too). Every request names its priority class in `X-Lane-Priority`, the call's `_meta["giantswarm.io/priority"]`:
 `merge`, `write`, `continuing` (the default), `starting` or `metrics`; any other value is `usage` (exit 7) before any
 request. A request whose path names no account (GraphQL, and REST paths outside `/repos/{owner}`, `/orgs/{org}` and
-`/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Forge-Owner`, which picks the App
-installation's lane. `X-Forge-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
+`/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Lane-Owner`, which picks the App
+installation's lane. `X-Lane-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
 
-When a read receives `X-Forge-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. This is a non-final
+When a read receives `X-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. This is a non-final
 observation for `pr_wait`, `pr_get`, `commit_wait` and `main_status`. The document's `reason` includes the header
 value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's message. Keep the observation open
 and poll again after `_meta.nextPollMs`. A read must establish that no CI applies before it can return `not_applicable`.
@@ -193,8 +195,8 @@ token passes when
 
 - its signature verifies against the issuer's keys (`<issuer>/.well-known/openid-configuration` and its JWKS), RS256;
 - `iss` is `--app-caller-issuer`;
-- `aud` contains `--app-caller-audience` (muster sends `["forge-devctl", "<principal client>"]`; a token for
-  `forge-pro` alone is refused);
+- `aud` contains `--app-caller-audience` (muster sends `["devctl", "<principal client>"]`; a token for
+  `pro` alone is refused);
 - `exp` and `nbf` are current, with 30 s of skew;
 - `azp` is one of `--app-caller-clients`, which stand for `--app-organization`;
 - `sub` is Dex's subject of that client acting as itself: base64url, unpadded, of the bytes `0x0a`, the varint length of
@@ -226,7 +228,7 @@ they need a person's token, a cluster or a registry that App mode does not reach
   `title`, `url`, `author`, `state`, `merged`, `mergedAt`, `draft`, `headSha`, `headRef`, `baseRef`, `mergeableState`,
   `reviewDecision` (GitHub's, of an open one), `approvedBy` and `changesRequested` (each reviewer's latest review),
   `comments`, `createdAt`, `updatedAt` and `claim`. The claim is the standing marker comment
-  `<!-- forge-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->` an App (a bot user)
+  `<!-- pro-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->` an App (a bot user)
   wrote, the lowest comment id winning: `{ours, installation, organization, runner, host, by, commentId, commentUrl,
   createdAt, claims}`, `ours` when it names `--app-organization`, `claims` the standing markers; `null` without one. A
   person's comment that copies a marker is ignored.
@@ -250,16 +252,16 @@ they need a person's token, a cluster or a registry that App mode does not reach
 
 A call of `pr_get`, `main_status`, or `pr_wait` or `commit_wait` with `timeout` `0s` is one poll of an observation that
 the caller polls again itself. After it, the server reports what it cost to the lane, `GET
-/_forge/lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
+/_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
 5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
 `nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
 `devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
 `devctl.main_status:giantswarm`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
-Every App-mode result's `_meta.forge` is `{rest, graphql}`, the points the call cost.
+Every App-mode result's `_meta.github` is `{rest, graphql}`, the points the call cost.
 
 An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`
-(`X-Forge-Cache: hit`); GraphQL has no conditional request, so `main_status`'s queries and `pr_get`'s review decision
+(`X-Lane-Cache: hit`); GraphQL has no conditional request, so `main_status`'s queries and `pr_get`'s review decision
 cost their points every time.
 
 ## What only a laptop has

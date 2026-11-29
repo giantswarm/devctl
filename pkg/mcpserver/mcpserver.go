@@ -1,7 +1,7 @@
 // Package mcpserver is devctl serve: the agent-facing commands as MCP tools
 // over streamable HTTP, acting on GitHub as the person who calls them, or,
-// in App mode ([AppMode]), as one organization's GitHub App through pro's
-// forge lane, for the organization's principal alone.
+// in App mode ([AppMode]), as the installation's workspace GitHub App through
+// pro's lane, for one organization's principal alone.
 //
 // A tool answers with the command's JSON document, devctl's envelope
 // included, as structured content: the exit code is a field, and the call is

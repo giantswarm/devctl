@@ -83,8 +83,8 @@ func (g GitHubSources) ReleasePromote(_ context.Context, token string, transport
 }
 
 // identityApp is a wait's and a merge's identity on the server: a GitHub
-// App's token, the person's of their grant or, in App mode, the
-// organization's App installation's.
+// App's token, the person's of their grant or, in App mode, the workspace
+// App installation's.
 const identityApp = "app"
 
 // IdentitySource is a promotion's identity source on the server: the token

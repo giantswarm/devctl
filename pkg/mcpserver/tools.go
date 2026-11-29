@@ -52,15 +52,15 @@ func prWaitTool(noProgress time.Duration) mcp.Tool {
 
 func (s *Server) prWait(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	doc := prwait.NewDocument(time.Now())
-	forge, err := s.runPRWait(ctx, request, &doc)
-	meta := s.meta(ctx, forge, err, doc.Warn)
+	lane, err := s.runPRWait(ctx, request, &doc)
+	meta := s.meta(ctx, lane, err, doc.Warn)
 	result, err := answer(&doc, agentcli.VerdictGreen, err)
 	return withMeta(result, meta), err
 }
 
 // runPRWait waits as request asks into doc, and returns the call's lane in
 // App mode.
-func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.Document) (*forgeCall, error) {
+func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.Document) (*laneCall, error) {
 	owner, repo, err := repository(request)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 		return nil, err
 	}
 	subject := fmt.Sprintf("%s/%s#%d", owner, repo, number)
-	forge, err := s.forgeCall(request, owner, subject, single)
+	lane, err := s.laneCall(request, owner, subject, single)
 	if err != nil {
 		return nil, err
 	}
@@ -84,8 +84,8 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 		return nil, err
 	}
 	doc.Identity = identityApp
-	return forge, s.keepAlive(ctx, progressToken(request), subject, func(progress *agentcli.Progress) error {
-		sources, err := s.sources.PRWait(ctx, githubToken, forge.retrying(s.clock, progress, doc.Warn))
+	return lane, s.keepAlive(ctx, progressToken(request), subject, func(progress *agentcli.Progress) error {
+		sources, err := s.sources.PRWait(ctx, githubToken, lane.retrying(s.clock, progress, doc.Warn))
 		if err != nil {
 			return err
 		}

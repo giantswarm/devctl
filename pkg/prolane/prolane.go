@@ -1,6 +1,6 @@
-// Package forgelane is devctl serve's side of pro's forge lane: the loopback
+// Package prolane is devctl serve's side of pro's lane: the loopback
 // HTTP stand-in for https://api.github.com through which every GitHub
-// request of one organization's App installation goes, one serial queue with
+// request of the workspace App's installations goes: one serial queue with
 // pacing, a conditional cache and the installation's token per installation.
 //
 // devctl holds no GitHub credential in App mode. [Transport] sends its
@@ -9,7 +9,7 @@
 // points they cost, and turns the lane's refusals into a [*RefusedError].
 // [Lane.Observe] reports what one observation's poll cost and answers when
 // to poll it next.
-package forgelane
+package prolane
 
 import (
 	"bytes"
@@ -30,25 +30,25 @@ import (
 
 // EnvAddress is the environment variable pro reads the lane's address from;
 // devctl serve reads the same one.
-const EnvAddress = "PRO_FORGE_LANE_ADDRESS"
+const EnvAddress = "PRO_LANE_ADDRESS"
 
 // The headers of the lane.
 const (
 	// HeaderOwner names the account whose installation's lane a request
 	// takes when its path names none: GraphQL, and REST paths outside
 	// /repos/{owner}, /orgs/{org} and /users/{user}.
-	HeaderOwner = "X-Forge-Owner"
+	HeaderOwner = "X-Lane-Owner"
 	// HeaderPriority is the request's priority class.
-	HeaderPriority = "X-Forge-Priority"
+	HeaderPriority = "X-Lane-Priority"
 	// HeaderMaxWait bounds how long the request may wait in its lane, in
 	// milliseconds; the lane's default is 20,000.
-	HeaderMaxWait = "X-Forge-Max-Wait-Ms"
+	HeaderMaxWait = "X-Lane-Max-Wait-Ms"
 	// HeaderCache says whether the lane answered from its cache: hit or miss.
-	HeaderCache = "X-Forge-Cache"
+	HeaderCache = "X-Lane-Cache"
 	// HeaderRefused names why the lane refused a request.
-	HeaderRefused = "X-Forge-Lane-Refused"
+	HeaderRefused = "X-Lane-Refused"
 	// HeaderRetryAfterMs is a 429's Retry-After in milliseconds.
-	HeaderRetryAfterMs = "X-Forge-Retry-After-Ms"
+	HeaderRetryAfterMs = "X-Lane-Retry-After-Ms"
 )
 
 // DefaultMaxWait is the lane's own bound on a request's wait in its lane;
@@ -68,13 +68,13 @@ func ParseAddress(address string) (*url.URL, error) {
 	}
 	u, err := url.Parse(address)
 	if err != nil {
-		return nil, fmt.Errorf("the forge lane address %q: %w", address, err)
+		return nil, fmt.Errorf("pro's lane address %q: %w", address, err)
 	}
 	if u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("the forge lane address %q is not http://<loopback host>:<port>/", address)
+		return nil, fmt.Errorf("pro's lane address %q is not http://<loopback host>:<port>/", address)
 	}
 	if !loopback(u.Hostname()) {
-		return nil, fmt.Errorf("the forge lane address %q is not on loopback: the lane listens on the pod's loopback only", address)
+		return nil, fmt.Errorf("pro's lane address %q is not on loopback: the lane listens on the pod's loopback only", address)
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/"
 	return u, nil
@@ -164,7 +164,7 @@ type RefusedError struct {
 }
 
 func (e *RefusedError) Error() string {
-	s := fmt.Sprintf("the forge lane refused %s %s (%s)", e.Method, e.Path, e.Reason)
+	s := fmt.Sprintf("pro's lane refused %s %s (%s)", e.Method, e.Path, e.Reason)
 	if e.Message != "" {
 		s += ": " + e.Message
 	}
@@ -400,7 +400,7 @@ func (l Lane) Observe(ctx context.Context, owner, key string, points Points) (St
 		"restPoints":    {strconv.Itoa(points.REST)},
 		"graphqlPoints": {strconv.Itoa(points.GraphQL)},
 	}
-	endpoint := l.URL.JoinPath("_forge", "lane")
+	endpoint := l.URL.JoinPath("_lane")
 	endpoint.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
@@ -413,19 +413,19 @@ func (l Lane) Observe(ctx context.Context, owner, key string, points Points) (St
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return State{}, fmt.Errorf("reporting the observation %s to the forge lane: %w", key, err)
+		return State{}, fmt.Errorf("reporting the observation %s to pro's lane: %w", key, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return State{}, fmt.Errorf("reporting the observation %s to the forge lane: %w", key, err)
+		return State{}, fmt.Errorf("reporting the observation %s to pro's lane: %w", key, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return State{}, fmt.Errorf("reporting the observation %s to the forge lane: %s: %s", key, resp.Status, strings.TrimSpace(string(raw)))
+		return State{}, fmt.Errorf("reporting the observation %s to pro's lane: %s: %s", key, resp.Status, strings.TrimSpace(string(raw)))
 	}
 	var state State
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return State{}, fmt.Errorf("reporting the observation %s to the forge lane: %w", key, err)
+		return State{}, fmt.Errorf("reporting the observation %s to pro's lane: %w", key, err)
 	}
 	state.NextPollMs = max(state.NextPollMs, MinNextPoll.Milliseconds())
 	return state, nil

@@ -19,7 +19,7 @@ import (
 
 // DefaultCallerAudience is devctl's own client at the issuer, the audience
 // a caller's token must name.
-const DefaultCallerAudience = "forge-devctl"
+const DefaultCallerAudience = "devctl"
 
 // DefaultCallerSkew is how far a token's exp and nbf may be off the
 // server's clock.

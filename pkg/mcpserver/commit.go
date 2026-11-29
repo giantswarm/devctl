@@ -43,13 +43,13 @@ var shaPattern = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 func (s *Server) commitWait(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	doc := prwait.NewCommitDocument(time.Now())
-	forge, err := s.runCommitWait(ctx, request, &doc)
-	meta := s.meta(ctx, forge, err, doc.Warn)
+	lane, err := s.runCommitWait(ctx, request, &doc)
+	meta := s.meta(ctx, lane, err, doc.Warn)
 	result, err := answer(&doc, agentcli.VerdictGreen, err)
 	return withMeta(result, meta), err
 }
 
-func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.CommitDocument) (*forgeCall, error) {
+func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.CommitDocument) (*laneCall, error) {
 	owner, repo, err := repository(request)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest,
 	case ref != "":
 		subject += "@" + ref
 	}
-	forge, err := s.forgeCall(request, owner, subject, single)
+	lane, err := s.laneCall(request, owner, subject, single)
 	if err != nil {
 		return nil, err
 	}
@@ -83,8 +83,8 @@ func (s *Server) runCommitWait(ctx context.Context, request mcp.CallToolRequest,
 		return nil, err
 	}
 	doc.Identity = identityApp
-	return forge, s.keepAlive(ctx, progressToken(request), subject, func(progress *agentcli.Progress) error {
-		sources, err := s.sources.PRWait(ctx, githubToken, forge.retrying(s.clock, progress, doc.Warn))
+	return lane, s.keepAlive(ctx, progressToken(request), subject, func(progress *agentcli.Progress) error {
+		sources, err := s.sources.PRWait(ctx, githubToken, lane.retrying(s.clock, progress, doc.Warn))
 		if err != nil {
 			return err
 		}
@@ -151,13 +151,13 @@ var accountPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 func (s *Server) mainStatus(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	doc := mainStatusDocument{Envelope: agentcli.NewEnvelope(mainStatusCommand, time.Now()), Repositories: []MainStatus{}, Counts: map[string]int{}}
-	forge, err := s.runMainStatus(ctx, request, &doc)
-	meta := s.meta(ctx, forge, err, doc.Warn)
+	lane, err := s.runMainStatus(ctx, request, &doc)
+	meta := s.meta(ctx, lane, err, doc.Warn)
 	result, err := answer(&doc, agentcli.VerdictListed, err)
 	return withMeta(result, meta), err
 }
 
-func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest, doc *mainStatusDocument) (*forgeCall, error) {
+func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest, doc *mainStatusDocument) (*laneCall, error) {
 	owner := request.GetString("owner", "")
 	if owner == "" && s.app != nil {
 		owner = s.app.Owner
@@ -166,7 +166,7 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	if !accountPattern.MatchString(owner) {
 		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "%q is not a GitHub account: name one as owner", owner)
 	}
-	forge, err := s.forgeCall(request, owner, owner, true)
+	lane, err := s.laneCall(request, owner, owner, true)
 	if err != nil {
 		return nil, err
 	}
@@ -174,23 +174,23 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.sources.PRWait(ctx, githubToken, forge.retrying(s.clock, nil, doc.Warn))
+	sources, err := s.sources.PRWait(ctx, githubToken, lane.retrying(s.clock, nil, doc.Warn))
 	if err != nil {
-		return forge, err
+		return lane, err
 	}
 	if sources.Client == nil {
-		return forge, errors.New("main_status reads with a GitHub client, and the server's sources hold none")
+		return lane, errors.New("main_status reads with a GitHub client, and the server's sources hold none")
 	}
 	rollups, err := sources.Client.MainRollups(ctx, owner)
 	if githubclient.IsNotFound(err) {
-		return forge, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", owner)
+		return lane, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "GitHub knows no account %s the App reads", owner)
 	}
 	if err != nil {
 		var outcome agentcli.ExitCoder
 		if errors.As(err, &outcome) {
-			return forge, err
+			return lane, err
 		}
-		return forge, agentcli.NewExitError(agentcli.ExitUnavailable, agentcli.VerdictUnavailable, "%v", err)
+		return lane, agentcli.NewExitError(agentcli.ExitUnavailable, agentcli.VerdictUnavailable, "%v", err)
 	}
 	for _, r := range rollups {
 		if r.Branch == "" {
@@ -200,7 +200,7 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 		doc.Repositories = append(doc.Repositories, status)
 		doc.Counts[status.Verdict]++
 	}
-	return forge, nil
+	return lane, nil
 }
 
 // rollupVerdict is main_status's verdict of a rollup state.

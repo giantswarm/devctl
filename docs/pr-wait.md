@@ -356,7 +356,7 @@ reset`). Any other `403` is an answer: a permission the token lacks.
 | 7 | `usage` | Wrong arguments or flags, a newer devctl released (the reason names `devctl version update`), or a tooling failure: GitHub answered with an error other than a 5xx. A read that fails every try is no tooling failure: the wait polls again (Polling). |
 | 8 | `auth_required` | No usable token; `reason` names the `devctl auth login` to run. |
 | 13 | `remote_error` | A CircleCI request failed. The command line was valid; the reason preserves the service error. Existing timeout and post-merge outcomes take precedence. |
-| 15 | `unavailable` | In `devctl serve` App mode, the forge lane refused a read. The reason includes the lane's refusal code and message. Poll again after `_meta.nextPollMs`. |
+| 15 | `unavailable` | In `devctl serve` App mode, pro's lane refused a read. The reason includes the lane's refusal code and message. Poll again after `_meta.nextPollMs`. |
 
 ## Environment
 

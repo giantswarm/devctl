@@ -28,8 +28,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
-	"github.com/giantswarm/devctl/v8/pkg/forgelane"
 	"github.com/giantswarm/devctl/v8/pkg/mcpserver"
+	"github.com/giantswarm/devctl/v8/pkg/prolane"
 )
 
 const (
@@ -140,7 +140,7 @@ func (l *fakeLane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	answer, ok := l.routes[r.Method+" "+r.URL.Path]
 	l.mu.Unlock()
 	switch {
-	case r.URL.Path == "/_forge/lane" && !ok:
+	case r.URL.Path == "/_lane" && !ok:
 		answer, ok = route{body: map[string]any{"nextPollMs": 37000, "installation": 4201, "roundPoints": map[string]int{"rest": 12, "graphql": 1}}}, true
 	case r.URL.Path == "/graphql" && l.graphql != nil && !ok:
 		var document struct {
@@ -173,7 +173,7 @@ func (l *fakeLane) all() []*http.Request {
 func (l *fakeLane) github() []*http.Request {
 	var github []*http.Request
 	for _, r := range l.all() {
-		if r.URL.Path != "/_forge/lane" {
+		if r.URL.Path != "/_lane" {
 			github = append(github, r)
 		}
 	}
@@ -183,7 +183,7 @@ func (l *fakeLane) github() []*http.Request {
 func (l *fakeLane) reports() []url.Values {
 	var reports []url.Values
 	for _, r := range l.all() {
-		if r.URL.Path == "/_forge/lane" {
+		if r.URL.Path == "/_lane" {
 			reports = append(reports, r.URL.Query())
 		}
 	}
@@ -217,7 +217,7 @@ func appServer(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool)
 	t.Helper()
 	laneServer := httptest.NewServer(lane)
 	t.Cleanup(laneServer.Close)
-	laneURL, err := forgelane.ParseAddress(laneServer.URL)
+	laneURL, err := prolane.ParseAddress(laneServer.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestAppModeRefusesCallers(t *testing.T) {
 		"no token":                 "",
 		"another key":              sign(t, other, i.claims()),
 		"a wrong issuer":           sign(t, i.key, with(func(c map[string]any) { c["iss"] = "https://dex.other.example" })),
-		"an audience of pro alone": sign(t, i.key, with(func(c map[string]any) { c["aud"] = []string{"forge-pro"} })),
+		"an audience of pro alone": sign(t, i.key, with(func(c map[string]any) { c["aud"] = []string{"pro"} })),
 		"an expired token":         sign(t, i.key, with(func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() })),
 		"no exp":                   sign(t, i.key, with(func(c map[string]any) { delete(c, "exp") })),
 		"a token not valid yet":    sign(t, i.key, with(func(c map[string]any) { c["nbf"] = time.Now().Add(5 * time.Minute).Unix() })),
@@ -443,7 +443,7 @@ func TestAppModePRWaitSinglePoll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lane.set("GET /_forge/lane", route{body: json.RawMessage(observation)})
+	lane.set("GET /_lane", route{body: json.RawMessage(observation)})
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 
 	doc, meta := callMeta(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}, nil)
@@ -459,8 +459,8 @@ func TestAppModePRWaitSinglePoll(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			t.Errorf("%s %s carried a credential", r.Method, r.URL.Path)
 		}
-		if r.Header.Get(forgelane.HeaderPriority) != "continuing" {
-			t.Errorf("%s %s: priority %q", r.Method, r.URL.Path, r.Header.Get(forgelane.HeaderPriority))
+		if r.Header.Get(prolane.HeaderPriority) != "continuing" {
+			t.Errorf("%s %s: priority %q", r.Method, r.URL.Path, r.Header.Get(prolane.HeaderPriority))
 		}
 	}
 	if checkRuns := countPath(github, "/repos/giantswarm/devctl/commits/"+headSHA+"/check-runs"); checkRuns != 1 {
@@ -471,9 +471,9 @@ func TestAppModePRWaitSinglePoll(t *testing.T) {
 	if len(reports) != 1 || !cmp.Equal(reports[0], want) {
 		t.Errorf("reports %v, want %v", reports, want)
 	}
-	forge, _ := meta["forge"].(map[string]any)
-	if forge["rest"] != float64(len(github)) {
-		t.Errorf("_meta.forge %v, want rest %d", forge, len(github))
+	cost, _ := meta["github"].(map[string]any)
+	if cost["rest"] != float64(len(github)) {
+		t.Errorf("_meta.github %v, want rest %d", cost, len(github))
 	}
 }
 
@@ -518,13 +518,13 @@ func TestAppModeLaneRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			refusal := route{status: tt.status, headers: map[string]string{forgelane.HeaderRefused: tt.reason}, body: map[string]string{"message": message}}
+			refusal := route{status: tt.status, headers: map[string]string{prolane.HeaderRefused: tt.reason}, body: map[string]string{"message": message}}
 			if tt.retryAfter != "" {
 				refusal.headers["Retry-After"] = tt.retryAfter
 			}
 			lane := &fakeLane{routes: map[string]route{tt.path: refusal}}
 			if tt.refuseReport {
-				lane.set("GET /_forge/lane", refusal)
+				lane.set("GET /_lane", refusal)
 			}
 			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 			doc, meta := callMeta(t, c, tt.tool, tt.args, nil)
@@ -560,7 +560,7 @@ func TestAppModeLaneRefusesGraphQLDuringPRWait(t *testing.T) {
 			routes := pendingHead()
 			routes["GET /repos/giantswarm/devctl/pulls/7"].body.(map[string]any)["mergeable_state"] = "blocked"
 			routes[runs] = tc.checks
-			routes["POST /graphql"] = route{status: http.StatusForbidden, headers: map[string]string{forgelane.HeaderRefused: "not-installed"}, body: map[string]string{"message": "cannot read reviews or checks"}}
+			routes["POST /graphql"] = route{status: http.StatusForbidden, headers: map[string]string{prolane.HeaderRefused: "not-installed"}, body: map[string]string{"message": "cannot read reviews or checks"}}
 			lane := &fakeLane{routes: routes}
 			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 			_, doc := call(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "30m"}, "wait-1")
@@ -580,15 +580,15 @@ func TestAppModePriority(t *testing.T) {
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 	args := map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}
 
-	doc, _ := callMeta(t, c, mcpserver.ToolPRWait, args, map[string]any{forgelane.MetaPriority: "urgent"})
+	doc, _ := callMeta(t, c, mcpserver.ToolPRWait, args, map[string]any{prolane.MetaPriority: "urgent"})
 	assertVerdict(t, doc, agentcli.VerdictUsage, agentcli.ExitUsage)
 	if n := len(lane.all()); n != 0 {
 		t.Fatalf("the lane got %d requests for an unknown class", n)
 	}
-	_, _ = callMeta(t, c, mcpserver.ToolPRWait, args, map[string]any{forgelane.MetaPriority: "starting"})
+	_, _ = callMeta(t, c, mcpserver.ToolPRWait, args, map[string]any{prolane.MetaPriority: "starting"})
 	for _, r := range lane.github() {
-		if r.Header.Get(forgelane.HeaderPriority) != "starting" {
-			t.Errorf("%s %s: priority %q, want starting", r.Method, r.URL.Path, r.Header.Get(forgelane.HeaderPriority))
+		if r.Header.Get(prolane.HeaderPriority) != "starting" {
+			t.Errorf("%s %s: priority %q, want starting", r.Method, r.URL.Path, r.Header.Get(prolane.HeaderPriority))
 		}
 	}
 }
@@ -601,7 +601,7 @@ func TestAppModePRGet(t *testing.T) {
 	pr := routes["GET /repos/giantswarm/devctl/pulls/7"].body.(map[string]any)
 	pr["comments"] = 3
 	marker := func(org string) string {
-		return fmt.Sprintf("Claimed.\n<!-- forge-claim {\"installation\":4201,\"organization\":%q,\"runner\":\"r9\",\"host\":\"h9\",\"key\":\"k\"} -->", org)
+		return fmt.Sprintf("Claimed.\n<!-- pro-claim {\"installation\":4201,\"organization\":%q,\"runner\":\"r9\",\"host\":\"h9\",\"key\":\"k\"} -->", org)
 	}
 	created := "2026-11-28T10:00:00Z"
 	routes["GET /repos/giantswarm/devctl/pulls"] = route{body: []any{pr}}
@@ -612,8 +612,8 @@ func TestAppModePRGet(t *testing.T) {
 	}}
 	routes["GET /repos/giantswarm/devctl/issues/7/comments"] = route{body: []any{
 		map[string]any{"id": 1001, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "mallory", "type": "User"}},
-		map[string]any{"id": 1003, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "graveler-forge[bot]", "type": "Bot"}},
-		map[string]any{"id": 1002, "body": marker(organization), "created_at": created, "html_url": "https://github.com/giantswarm/devctl/pull/7#issuecomment-1002", "user": map[string]any{"login": "bumblebee-forge[bot]", "type": "Bot"}},
+		map[string]any{"id": 1003, "body": marker("graveler"), "created_at": created, "user": map[string]any{"login": "graveler-app[bot]", "type": "Bot"}},
+		map[string]any{"id": 1002, "body": marker(organization), "created_at": created, "html_url": "https://github.com/giantswarm/devctl/pull/7#issuecomment-1002", "user": map[string]any{"login": "bumblebee-app[bot]", "type": "Bot"}},
 	}}
 	lane := &fakeLane{routes: routes, graphql: func(string, map[string]any) route {
 		return route{body: map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewDecision": "CHANGES_REQUESTED"}}}}}
@@ -631,15 +631,15 @@ func TestAppModePRGet(t *testing.T) {
 		}
 	}
 	claim, _ := doc["claim"].(map[string]any)
-	if claim["commentId"] != float64(1002) || claim["ours"] != true || claim["claims"] != float64(2) || claim["by"] != "bumblebee-forge[bot]" || claim["runner"] != "r9" {
+	if claim["commentId"] != float64(1002) || claim["ours"] != true || claim["claims"] != float64(2) || claim["by"] != "bumblebee-app[bot]" || claim["runner"] != "r9" {
 		t.Errorf("claim %v, want the bumblebee App's marker 1002 of 2, ours", claim)
 	}
 	if meta["nextPollMs"] != float64(37000) {
 		t.Errorf("_meta %v", meta)
 	}
 	for _, r := range lane.github() {
-		if r.URL.Path == "/graphql" && r.Header.Get(forgelane.HeaderOwner) != "giantswarm" {
-			t.Errorf("the GraphQL request names owner %q", r.Header.Get(forgelane.HeaderOwner))
+		if r.URL.Path == "/graphql" && r.Header.Get(prolane.HeaderOwner) != "giantswarm" {
+			t.Errorf("the GraphQL request names owner %q", r.Header.Get(prolane.HeaderOwner))
 		}
 		if r.URL.Path == "/repos/giantswarm/devctl/pulls" && r.URL.Query().Get("head") != "giantswarm:feature" {
 			t.Errorf("the branch's pull requests were listed with %s", r.URL.RawQuery)
@@ -743,7 +743,7 @@ func TestAppModeMainStatus(t *testing.T) {
 		t.Errorf("owner %v, counts %v", doc["owner"], doc["counts"])
 	}
 	github := lane.github()
-	if len(github) != 1 || github[0].URL.Path != "/graphql" || github[0].Header.Get(forgelane.HeaderOwner) != "giantswarm" {
+	if len(github) != 1 || github[0].URL.Path != "/graphql" || github[0].Header.Get(prolane.HeaderOwner) != "giantswarm" {
 		t.Errorf("GitHub requests %v", github)
 	}
 	if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != "1" || got[0].Get("observation") != "devctl.main_status:giantswarm" {
@@ -828,7 +828,7 @@ func TestAppModeMainStatusPageRetries(t *testing.T) {
 // TestAppModeCheck: App mode refuses to start without the principal
 // clients, the issuer or the organization.
 func TestAppModeCheck(t *testing.T) {
-	lane, err := forgelane.ParseAddress("127.0.0.1:8081")
+	lane, err := prolane.ParseAddress("127.0.0.1:8081")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -71,7 +71,7 @@ type PullRequest struct {
 }
 
 // Claim is the standing claim on a pull request: the marker comment
-// <!-- forge-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->
+// <!-- pro-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->
 // an App wrote. A person's comment that copies a marker is ignored, and of
 // several the lowest comment id wins.
 type Claim struct {
@@ -91,13 +91,13 @@ type Claim struct {
 
 func (s *Server) prGet(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	doc := prGetDocument{Envelope: agentcli.NewEnvelope(prGetCommand, time.Now()), PullRequest: PullRequest{ApprovedBy: []string{}, ChangesRequested: []string{}}}
-	forge, err := s.runPRGet(ctx, request, &doc)
-	meta := s.meta(ctx, forge, err, doc.Warn)
+	lane, err := s.runPRGet(ctx, request, &doc)
+	meta := s.meta(ctx, lane, err, doc.Warn)
 	result, err := answer(&doc, agentcli.VerdictListed, err)
 	return withMeta(result, meta), err
 }
 
-func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc *prGetDocument) (*forgeCall, error) {
+func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc *prGetDocument) (*laneCall, error) {
 	owner, repo, err := repository(request)
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc 
 	if branch != "" {
 		subject = fmt.Sprintf("%s/%s:%s", owner, repo, branch)
 	}
-	forge, err := s.forgeCall(request, owner, subject, true)
+	lane, err := s.laneCall(request, owner, subject, true)
 	if err != nil {
 		return nil, err
 	}
@@ -119,14 +119,14 @@ func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc 
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.sources.PRWait(ctx, githubToken, forge.retrying(s.clock, nil, doc.Warn))
+	sources, err := s.sources.PRWait(ctx, githubToken, lane.retrying(s.clock, nil, doc.Warn))
 	if err != nil {
-		return forge, err
+		return lane, err
 	}
 	if sources.Client == nil {
-		return forge, errors.New("pr_get reads with a GitHub client, and the server's sources hold none")
+		return lane, errors.New("pr_get reads with a GitHub client, and the server's sources hold none")
 	}
-	return forge, readPullRequest(ctx, sources.Client, owner, repo, branch, number, s.organization(), &doc.PullRequest)
+	return lane, readPullRequest(ctx, sources.Client, owner, repo, branch, number, s.organization(), &doc.PullRequest)
 }
 
 // organization is the App's organization; empty in person mode.
@@ -213,7 +213,7 @@ func latestReviews(reviews []*github.PullRequestReview) ([]string, []string) {
 }
 
 // claimMarker is a claim marker comment's JSON.
-var claimMarker = regexp.MustCompile(`(?s)<!--\s*forge-claim\s+(\{.*?\})\s*-->`)
+var claimMarker = regexp.MustCompile(`(?s)<!--\s*pro-claim\s+(\{.*?\})\s*-->`)
 
 // claimOf is the winning claim among comments: the lowest id of the
 // markers an App (a bot user) wrote; nil without one. ours: it names

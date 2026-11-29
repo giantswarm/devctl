@@ -22,9 +22,9 @@ import (
 
 	"github.com/giantswarm/devctl/v8/internal/versiongate"
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
-	"github.com/giantswarm/devctl/v8/pkg/forgelane"
 	"github.com/giantswarm/devctl/v8/pkg/mcpserver"
 	"github.com/giantswarm/devctl/v8/pkg/project"
+	"github.com/giantswarm/devctl/v8/pkg/prolane"
 )
 
 const (
@@ -74,9 +74,9 @@ server reads no kubeconfig and holds no credential of a cluster. Without a
 forwarded token the call is auth_required; an installation not in the file
 is not_applicable. It never asks Flux to reconcile.
 
-With --forge-lane the server runs in App mode instead: it acts on GitHub as
-one organization's GitHub App, through pro's forge lane in the same pod,
-and holds no GitHub credential at all. Every GitHub request goes to the
+With --lane the server runs in App mode instead: it acts on GitHub as
+the installation's workspace GitHub App, through pro's lane in the same
+pod, and holds no GitHub credential at all. Every GitHub request goes to the
 lane, which sends it with the App installation's token; no person's token
 is taken. Every MCP request needs a bearer token of --app-caller-issuer for
 the audience --app-caller-audience that one of --app-caller-clients got as
@@ -104,7 +104,7 @@ type flag struct {
 	GitHubApp         string
 	Installations     string
 	// App mode's.
-	ForgeLane       string
+	Lane            string
 	AppOrganization string
 	AppOwner        string
 	CallerIssuer    string
@@ -137,8 +137,8 @@ func New(config Config) (*cobra.Command, error) {
 	c.Flags().StringVar(&f.GrantApp, "grant-app", "", "The provider App in muster whose grant carries the person's GitHub token (X-Muster-Grant-<app>); empty: every call is auth_required")
 	c.Flags().StringVar(&f.GitHubApp, "github-app", "", "The GitHub App behind --grant-app, as refusals name it; empty is --grant-app")
 	c.Flags().StringVar(&f.Installations, "installations", "", "A JSON file of the installations rollout_wait reads as the person, through token exchange at each one's Dex; empty: rollout_wait reaches none")
-	c.Flags().StringVar(&f.ForgeLane, "forge-lane", os.Getenv(forgelane.EnvAddress), "App mode: pro's forge lane on loopback (http://127.0.0.1:8081/), which every GitHub request goes to; default $"+forgelane.EnvAddress+"; empty: act as the person")
-	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "App mode: the organization whose GitHub App the server acts as, and whose principal alone may call")
+	c.Flags().StringVar(&f.Lane, "lane", os.Getenv(prolane.EnvAddress), "App mode: pro's lane on loopback (http://127.0.0.1:8081/), which every GitHub request goes to; default $"+prolane.EnvAddress+"; empty: act as the person")
+	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "App mode: the organization the server serves, whose principal (--app-caller-clients) alone may call")
 	c.Flags().StringVar(&f.AppOwner, "app-owner", os.Getenv("PRO_APP_OWNER"), "App mode: the GitHub account of the App's home installation, the one main_status reads when its call names none; default $PRO_APP_OWNER")
 	c.Flags().StringVar(&f.CallerIssuer, "app-caller-issuer", "", "App mode: the Dex issuer of the callers' tokens, whose discovery document and keys verify them")
 	c.Flags().StringVar(&f.CallerAudience, "app-caller-audience", mcpserver.DefaultCallerAudience, "App mode: devctl's own client at the issuer, which a caller's token must name in aud")
@@ -209,7 +209,7 @@ func run(ctx context.Context, stderr io.Writer, f *flag) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(stderr, "devctl %s serves MCP at http://%s/mcp\n", project.Version(), listener.Addr())
 	if app != nil {
-		fmt.Fprintf(stderr, "App mode: acting as the GitHub App of %s through the forge lane at %s, for the principal clients %s of %s\n",
+		fmt.Fprintf(stderr, "App mode: acting as the GitHub App of %s through pro's lane at %s, for the principal clients %s of %s\n",
 			app.Organization, app.Lane, strings.Join(app.Callers.Clients, ", "), app.Callers.Issuer)
 	}
 
@@ -231,22 +231,22 @@ func run(ctx context.Context, stderr io.Writer, f *flag) error {
 	return nil
 }
 
-// appMode is the App mode the flags name; nil without --forge-lane, which
+// appMode is the App mode the flags name; nil without --lane, which
 // the other App-mode flags then must not be set without.
 func appMode(f *flag) (*mcpserver.AppMode, error) {
-	if f.ForgeLane == "" {
+	if f.Lane == "" {
 		if f.AppOrganization != "" || f.CallerIssuer != "" || len(f.CallerClients) > 0 {
-			return nil, errors.New("--app-organization, --app-caller-issuer and --app-caller-clients are App mode's, which --forge-lane turns on")
+			return nil, errors.New("--app-organization, --app-caller-issuer and --app-caller-clients are App mode's, which --lane turns on")
 		}
 		return nil, nil
 	}
 	switch {
 	case f.GrantApp != "":
-		return nil, errors.New("--forge-lane acts as the organization's GitHub App, and --grant-app as the person: name one")
+		return nil, errors.New("--lane acts as the workspace GitHub App, and --grant-app as the person: name one")
 	case f.Installations != "":
 		return nil, errors.New("--installations is rollout_wait's, which reads a cluster as the person: App mode serves no rollout_wait")
 	}
-	lane, err := forgelane.ParseAddress(f.ForgeLane)
+	lane, err := prolane.ParseAddress(f.Lane)
 	if err != nil {
 		return nil, err
 	}
