@@ -215,6 +215,11 @@ func pendingHead() map[string]route {
 // issuer.
 func appServer(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool) string {
 	t.Helper()
+	return appServerWithClock(t, i, lane, releasePromote, virtual())
+}
+
+func appServerWithClock(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool, clock *agentcli.Clock) string {
+	t.Helper()
 	laneServer := httptest.NewServer(lane)
 	t.Cleanup(laneServer.Close)
 	laneURL, err := prolane.ParseAddress(laneServer.URL)
@@ -224,13 +229,13 @@ func appServer(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool)
 	app := &mcpserver.AppMode{
 		Lane:         laneURL,
 		Organization: organization,
-		Owner:        "giantswarm",
+		Owner:        organization,
 		Callers:      &mcpserver.CallerTokens{Issuer: i.url, Clients: []string{principal}, Organization: organization},
 	}
 	if err := app.Check(); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(mcpserver.New(mcpserver.Config{App: app, Clock: virtual(), ReleasePromote: releasePromote}).Handler())
+	srv := httptest.NewServer(mcpserver.New(mcpserver.Config{App: app, Clock: clock, ReleasePromote: releasePromote}).Handler())
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -709,7 +714,7 @@ func TestAppModeMainStatus(t *testing.T) {
 		if state != "" {
 			rollup = map[string]any{"state": state}
 		}
-		return map[string]any{"nameWithOwner": "giantswarm/" + name, "defaultBranchRef": map[string]any{
+		return map[string]any{"nameWithOwner": "org-a/" + name, "defaultBranchRef": map[string]any{
 			"name": "main", "target": map[string]any{"oid": name + "-sha", "committedDate": "2026-11-28T10:00:00Z", "statusCheckRollup": rollup},
 		}}
 	}
@@ -723,7 +728,7 @@ func TestAppModeMainStatus(t *testing.T) {
 			"pageInfo": map[string]any{"hasNextPage": false},
 			"nodes": []any{
 				repo("devctl", "SUCCESS"), repo("roadmap", "FAILURE"), repo("pro", "PENDING"), repo("quiet", ""), archived,
-				map[string]any{"nameWithOwner": "giantswarm/empty", "defaultBranchRef": nil},
+				map[string]any{"nameWithOwner": "org-a/empty", "defaultBranchRef": nil},
 			},
 		}}}}}
 	}}
@@ -735,18 +740,18 @@ func TestAppModeMainStatus(t *testing.T) {
 		entry := r.(map[string]any)
 		verdicts[stringOf(entry["repository"])] = entry["verdict"]
 	}
-	want := map[string]any{"giantswarm/devctl": "green", "giantswarm/roadmap": "red", "giantswarm/pro": "pending", "giantswarm/quiet": "no_checks"}
+	want := map[string]any{"org-a/devctl": "green", "org-a/roadmap": "red", "org-a/pro": "pending", "org-a/quiet": "no_checks"}
 	if diff := cmp.Diff(want, verdicts); diff != "" {
 		t.Errorf("verdicts (-want +got):\n%s", diff)
 	}
-	if doc["owner"] != "giantswarm" || !cmp.Equal(doc["counts"], map[string]any{"green": float64(1), "red": float64(1), "pending": float64(1), "no_checks": float64(1)}) {
+	if doc["owner"] != "org-a" || !cmp.Equal(doc["counts"], map[string]any{"green": float64(1), "red": float64(1), "pending": float64(1), "no_checks": float64(1)}) {
 		t.Errorf("owner %v, counts %v", doc["owner"], doc["counts"])
 	}
 	github := lane.github()
-	if len(github) != 1 || github[0].URL.Path != "/graphql" || github[0].Header.Get(prolane.HeaderOwner) != "giantswarm" {
+	if len(github) != 1 || github[0].URL.Path != "/graphql" || github[0].Header.Get(prolane.HeaderOwner) != "org-a" {
 		t.Errorf("GitHub requests %v", github)
 	}
-	if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != "1" || got[0].Get("observation") != "devctl.main_status:giantswarm" {
+	if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != "1" || got[0].Get("observation") != "devctl.main_status:org-a" {
 		t.Errorf("reports %v", got)
 	}
 	if meta["nextPollMs"] != float64(37000) {
@@ -784,9 +789,9 @@ func TestAppModeMainStatusPageRetries(t *testing.T) {
 				if cursor == "page2" && (tc.persistent || len(cursors) == 2) {
 					return route{status: http.StatusBadGateway, body: map[string]string{"message": "upstream timed out"}}
 				}
-				name := "giantswarm/first"
+				name := "org-a/first"
 				if cursor != "" {
-					name = "giantswarm/second"
+					name = "org-a/second"
 				}
 				return route{body: map[string]any{"data": map[string]any{"repositoryOwner": map[string]any{"repositories": map[string]any{
 					"pageInfo": map[string]any{"hasNextPage": cursor == "", "endCursor": "page2"},
@@ -794,7 +799,7 @@ func TestAppModeMainStatusPageRetries(t *testing.T) {
 				}}}}}
 			}}
 			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
-			doc, meta := callMeta(t, c, mcpserver.ToolMainStatus, map[string]any{"owner": "giantswarm"}, nil)
+			doc, meta := callMeta(t, c, mcpserver.ToolMainStatus, map[string]any{"owner": "org-a"}, nil)
 			assertVerdict(t, doc, tc.verdict, tc.exit)
 			mu.Lock()
 			defer mu.Unlock()
@@ -815,7 +820,7 @@ func TestAppModeMainStatusPageRetries(t *testing.T) {
 				names = append(names, stringOf(row.(map[string]any)["repository"]))
 			}
 			if tc.exit == agentcli.ExitOK {
-				if diff := cmp.Diff([]string{"giantswarm/first", "giantswarm/second"}, names); diff != "" {
+				if diff := cmp.Diff([]string{"org-a/first", "org-a/second"}, names); diff != "" {
 					t.Errorf("repositories (-want +got):\n%s", diff)
 				}
 			} else if len(names) != 0 || !strings.Contains(stringOf(doc["reason"]), "502") {

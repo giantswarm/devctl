@@ -139,14 +139,24 @@ func (s *Server) meta(ctx context.Context, f *laneCall, outcome error, warn func
 		meta["nextPollMs"] = max(refused.RetryAfter, prolane.MinNextPoll).Milliseconds()
 		return meta
 	}
-	state, err := s.app.lane().Observe(ctx, f.owner, f.key, points)
-	if err != nil {
-		warn(fmt.Sprintf("%v; the next poll is in %s", err, FallbackNextPoll))
-		meta["nextPollMs"] = FallbackNextPoll.Milliseconds()
-		return meta
-	}
-	meta["nextPollMs"] = state.NextPollMs
+	meta["nextPollMs"] = s.reportPoll(ctx, f, points, 0, warn).Milliseconds()
 	return meta
+}
+
+// reportPoll reports the full poll cost even when a refused page names
+// its own retry interval.
+func (s *Server) reportPoll(ctx context.Context, f *laneCall, points prolane.Points, retryAfter time.Duration, warn func(string)) time.Duration {
+	state, err := s.app.lane().Observe(ctx, f.owner, f.key, points)
+	interval := time.Duration(state.NextPollMs) * time.Millisecond
+	if retryAfter > 0 {
+		interval = max(retryAfter, prolane.MinNextPoll)
+	} else if err != nil {
+		interval = FallbackNextPoll
+	}
+	if err != nil {
+		warn(fmt.Sprintf("%v; the next poll is in %s", err, interval))
+	}
+	return interval
 }
 
 // withMeta puts meta into result's _meta.
@@ -194,7 +204,7 @@ func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(prGetTool()), s.prGet)
 	s.mcp.AddTool(listedRead(prWaitTool(s.noProgressTimeout)), s.prWait)
 	s.mcp.AddTool(listedRead(commitWaitTool(s.noProgressTimeout)), s.commitWait)
-	s.mcp.AddTool(listedRead(mainStatusTool()), s.mainStatus)
+	s.mcp.AddTool(mainStatusTool(), s.mainStatus)
 
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))
