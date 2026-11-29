@@ -159,7 +159,8 @@ func (c *Client) mainRollupsPage(ctx context.Context, variables map[string]any, 
 	backoff := time.Second
 	for attempt := 1; ; attempt++ {
 		err := c.graphQL(ctx, "mainRollups", mainRollupsQuery, variables, data)
-		if !errors.Is(err, graphQLServerError) || attempt == attempts {
+		var serverError *graphQLServerError
+		if !errors.As(err, &serverError) || attempt == attempts {
 			return err
 		}
 		select {
