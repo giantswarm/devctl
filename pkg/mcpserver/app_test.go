@@ -213,12 +213,12 @@ func pendingHead() map[string]route {
 
 // appServer serves App mode in front of lane, its callers verified at
 // issuer.
-func appServer(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool) string {
+func appServer(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool, options ...func(*mcpserver.Config)) string {
 	t.Helper()
-	return appServerWithClock(t, i, lane, releasePromote, virtual())
+	return appServerWithClock(t, i, lane, releasePromote, virtual(), options...)
 }
 
-func appServerWithClock(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool, clock *agentcli.Clock) string {
+func appServerWithClock(t *testing.T, i *oidcIssuer, lane *fakeLane, releasePromote bool, clock *agentcli.Clock, options ...func(*mcpserver.Config)) string {
 	t.Helper()
 	laneServer := httptest.NewServer(lane)
 	t.Cleanup(laneServer.Close)
@@ -235,7 +235,11 @@ func appServerWithClock(t *testing.T, i *oidcIssuer, lane *fakeLane, releaseProm
 	if err := app.Check(); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(mcpserver.New(mcpserver.Config{App: app, Clock: clock, ReleasePromote: releasePromote}).Handler())
+	config := mcpserver.Config{App: app, Clock: clock, ReleasePromote: releasePromote}
+	for _, option := range options {
+		option(&config)
+	}
+	srv := httptest.NewServer(mcpserver.New(config).Handler())
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -361,11 +365,11 @@ func TestAppModeToolAnnotations(t *testing.T) {
 		want           map[string]bool
 	}{
 		"default": {want: map[string]bool{
-			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true,
+			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 		}},
 		"with release_promote": {releasePromote: true, want: map[string]bool{
-			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true,
+			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 			mcpserver.ToolReleasePromote: false,
 		}},
@@ -533,7 +537,12 @@ func TestAppModeLaneRefusals(t *testing.T) {
 			}
 			c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 			doc, meta := callMeta(t, c, tt.tool, tt.args, nil)
-			assertVerdict(t, doc, agentcli.VerdictUnavailable, agentcli.ExitUnavailable)
+			// A busy lane defers a single poll: pending, polled again later.
+			verdict, exit := agentcli.VerdictUnavailable, agentcli.ExitUnavailable
+			if tt.status == http.StatusTooManyRequests {
+				verdict, exit = agentcli.VerdictPending, agentcli.ExitTimeout
+			}
+			assertVerdict(t, doc, verdict, exit)
 			if reason := stringOf(doc["reason"]); !strings.Contains(reason, tt.reason) || !strings.Contains(reason, message) {
 				t.Errorf("reason %q, want lane reason %q and message %q", reason, tt.reason, message)
 			}

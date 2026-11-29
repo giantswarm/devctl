@@ -28,12 +28,10 @@ func progressDescription(noProgress time.Duration) string {
 		fmt.Sprintf("Without one it answers within %s with the verdict reached by then, timeout (exit 2) while still pending: call it again to go on. ", noProgress)
 }
 
-const timeoutDescription = "How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m."
-
 // singlePollDescription is what a wait's timeout of 0s does.
 func singlePollDescription(noProgress time.Duration) string {
 	return fmt.Sprintf("How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m. "+
-		"0s answers after one poll, within %s: the verdict, or pending (exit 2) while the head is undecided or could not be read this time; "+
+		"0s answers after one poll, within %s: the verdict, or pending (exit 2) while the outcome is undecided or could not be read this time; "+
 		"in App mode _meta.nextPollMs says when to poll again.", noProgress)
 }
 
@@ -145,16 +143,20 @@ func (s *Server) prMergeStatus(ctx context.Context, request mcp.CallToolRequest)
 	return answer(&doc, ok, err)
 }
 
-func releaseWaitTool(noProgress time.Duration) mcp.Tool {
+func releaseWaitTool(noProgress time.Duration, app bool) mcp.Tool {
+	catalog := "Also wait for the chart in its catalog's index."
+	if app {
+		catalog = "App mode does not serve catalog indexes. Leave false."
+	}
 	return mcp.NewTool(ToolReleaseWait,
 		mcp.WithDescription("Wait until a release's images and charts are pullable and its tag pipeline is green, in one call: devctl release wait. "+
 			"Name exactly one of version and pr. "+progressDescription(noProgress)+
-			"Answers devctl's document: verdict available, ci_failed, timeout, not_applicable, no_release, ambiguous_release, status_failed or auth_required, and its exitCode."),
+			"Answers devctl's document: verdict available, ci_failed, pending, timeout, not_applicable, no_release, ambiguous_release, status_failed or auth_required, and its exitCode."),
 		mcp.WithString("repository", mcp.Required(), mcp.Description("The repository, owner/repo.")),
 		mcp.WithString("version", mcp.Description("The release's version, vX.Y.Z or X.Y.Z.")),
 		mcp.WithInteger("pr", mcp.Description("The merged pull request whose release to wait for.")),
-		mcp.WithString("timeout", mcp.Description(timeoutDescription)),
-		mcp.WithBoolean("catalog", mcp.Description("Also wait for the chart in its catalog's index.")),
+		mcp.WithString("timeout", mcp.Description(singlePollDescription(noProgress))),
+		mcp.WithBoolean("catalog", mcp.Description(catalog)),
 		mcp.WithArray("images", mcp.WithStringItems(), mcp.Description("Images to wait for besides the ones the repository declares.")),
 		mcp.WithArray("charts", mcp.WithStringItems(), mcp.Description("Charts to wait for besides the ones the repository declares.")),
 		readOnly(),
@@ -166,62 +168,35 @@ func (s *Server) releaseWait(ctx context.Context, request mcp.CallToolRequest) (
 		Envelope: agentcli.NewEnvelope(releasewait.Command, time.Now()),
 		Result:   releasewait.NewResult(request.GetString("repository", "")),
 	}
-	err := s.runReleaseWait(ctx, request, &doc)
-	return answer(&doc, agentcli.VerdictAvailable, err)
-}
-
-func (s *Server) runReleaseWait(ctx context.Context, request mcp.CallToolRequest, doc *releasewait.Document) error {
-	owner, repo, err := repository(request)
-	if err != nil {
-		return err
-	}
-	version, pr := request.GetString("version", ""), request.GetInt("pr", 0)
-	if (version == "") == (pr == 0) {
-		return agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "name exactly one of version (vX.Y.Z or X.Y.Z) and pr")
-	}
-	if version != "" {
-		if _, err := releasewait.ParseVersion(version); err != nil {
-			return err
+	if s.app != nil {
+		doc.Identity = identityApp
+		if request.GetBool("catalog", false) {
+			return answer(&doc, agentcli.VerdictAvailable, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "catalog is unavailable in App mode"))
 		}
 	}
-	timeout, err := timeoutOf(request, DefaultTimeout)
-	if err != nil {
-		return err
-	}
-	token := progressToken(request)
-	timeout = s.bound(token, ToolReleaseWait, timeout, doc.Warn)
-	githubToken, err := s.credentials.GitHubToken(ctx)
-	if err != nil {
-		return err
-	}
-	what := fmt.Sprintf("the release of %s/%s %s", owner, repo, version)
-	if version == "" {
-		what = fmt.Sprintf("the release of %s/%s#%d", owner, repo, pr)
-	}
-	return s.keepAlive(ctx, token, what, func(progress *agentcli.Progress) error {
-		retrying := &agentcli.Retrying{Clock: s.clock, Progress: progress, Warn: doc.Warn}
-		sources, err := s.sources.ReleaseWait(ctx, githubToken, retrying)
+	meta, err := s.observeRelease(ctx, request, "", doc.Warn, func(ctx context.Context, w releaseObservation, progress *agentcli.Progress) error {
+		sources, err := s.sources.ReleaseWait(ctx, w.token, w.lane.retrying(s.clock, progress, doc.Warn))
 		if err != nil {
 			return err
 		}
 		waiter, err := releasewait.New(releasewait.Config{
-			Owner:   owner,
-			Repo:    repo,
-			Version: version,
-			PR:      pr,
-			Timeout: timeout,
-			Catalog: request.GetBool("catalog", false),
-			Images:  request.GetStringSlice("images", nil),
-			Charts:  request.GetStringSlice("charts", nil),
-			GitHub:  sources.GitHub,
-			Entries: sources.Entries,
-			// The server holds no CircleCI credential.
+			Owner:                w.owner,
+			Repo:                 w.repo,
+			Version:              w.version,
+			PR:                   w.pr,
+			Timeout:              w.timeout,
+			SinglePoll:           w.single,
+			Catalog:              request.GetBool("catalog", false),
+			Images:               request.GetStringSlice("images", nil),
+			Charts:               request.GetStringSlice("charts", nil),
+			GitHub:               sources.GitHub,
+			Entries:              sources.Entries,
+			Rate:                 sources.Rate,
 			CircleCIFromStatuses: true,
 			Registry:             sources.Registry,
 			CatalogIndex:         sources.CatalogIndex,
 			Endpoints:            s.endpoints,
 			Clock:                s.clock,
-			Rate:                 sources.Rate,
 			Progress:             progress,
 			Warn:                 doc.Warn,
 		})
@@ -230,6 +205,67 @@ func (s *Server) runReleaseWait(ctx context.Context, request mcp.CallToolRequest
 		}
 		return waiter.Wait(ctx, &doc.Result)
 	})
+	result, err := answer(&doc, agentcli.VerdictAvailable, err)
+	return withMeta(result, meta), err
+}
+
+// releaseObservation is the release and poll budget shared by both waits.
+type releaseObservation struct {
+	owner, repo, version, token string
+	pr                          int
+	timeout                     time.Duration
+	single                      bool
+	lane                        *laneCall
+}
+
+func (s *Server) observeRelease(ctx context.Context, request mcp.CallToolRequest, installation string, warn func(string), poll func(context.Context, releaseObservation, *agentcli.Progress) error) (map[string]any, error) {
+	owner, repo, err := repository(request)
+	if err != nil {
+		return nil, err
+	}
+	version, pr := request.GetString("version", ""), request.GetInt("pr", 0)
+	if (version == "") == (pr == 0) || pr < 0 {
+		return nil, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "name exactly one of version (vX.Y.Z or X.Y.Z) and a positive pr")
+	}
+	subject := fmt.Sprintf("%s/%s#%d", owner, repo, pr)
+	if version != "" {
+		if _, err := releasewait.ParseVersion(version); err != nil {
+			return nil, err
+		}
+		subject = owner + "/" + repo + "@" + version
+	}
+	if installation != "" {
+		subject = installation + "/" + subject
+	}
+	timeout, single, err := s.waitTimeoutOf(request, request.Params.Name, warn)
+	if err != nil {
+		return nil, err
+	}
+	lane, err := s.laneCall(request, owner, subject, single)
+	if err != nil {
+		return nil, err
+	}
+	pollCtx := ctx
+	if single {
+		// The credential lookup and both phases of a rollout share the same
+		// deadline, even with a progress token.
+		var cancel context.CancelFunc
+		pollCtx, cancel = s.clock.Timeout(ctx, timeout)
+		defer cancel()
+	}
+	token, err := s.credentials.GitHubToken(pollCtx)
+	if err == nil {
+		observation := releaseObservation{owner: owner, repo: repo, version: version, pr: pr, token: token, timeout: timeout, single: single, lane: lane}
+		err = s.keepAlive(pollCtx, progressToken(request), subject, func(progress *agentcli.Progress) error {
+			return poll(pollCtx, observation, progress)
+		})
+	}
+	if single {
+		err = agentcli.SinglePollOutcome(pollCtx, err)
+	}
+	// The report outlives a poll that used up its deadline, as pr_wait's
+	// does: the lane learns its cost and answers the next poll's pace.
+	return s.meta(ctx, lane, err, warn), err
 }
 
 // repository is the call's owner/repo.

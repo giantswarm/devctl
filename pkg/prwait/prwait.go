@@ -334,7 +334,7 @@ func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(co
 				if last != nil && last.missingContinuation != "" {
 					reason = err.Error()
 				}
-				return w.single(w.timedOut(result, last, reason))
+				return w.single(ctx, w.timedOut(result, last, reason))
 			}
 			// A rate limit resetting after the deadline is a timeout ahead
 			// of it: the document names what was unfinished all the same.
@@ -347,7 +347,7 @@ func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(co
 			// deadline instead of ending as a tooling failure.
 			var exhausted *agentcli.RetriesExhaustedError
 			if !errors.As(err, &exhausted) || w.singlePoll {
-				return w.single(err)
+				return w.single(ctx, err)
 			}
 			unanswered = err.Error()
 			result.Warnings = append(result.Warnings, fmt.Sprintf("poll %d went unanswered: %s", n, unanswered))
@@ -412,25 +412,12 @@ func (w *Waiter) loop(ctx context.Context, h *head, result *Result, poll func(co
 // single is err as a single poll answers it: an outcome of exit 2 is
 // pending, err kept in the chain; any other err is unchanged. A wait that
 // polls on answers err itself.
-func (w *Waiter) single(err error) error {
-	if !w.singlePoll || err == nil || agentcli.Exit(err) != agentcli.ExitTimeout {
+func (w *Waiter) single(ctx context.Context, err error) error {
+	if !w.singlePoll {
 		return err
 	}
-	return &pendingError{err: err}
+	return agentcli.SinglePollOutcome(ctx, err)
 }
-
-// pendingError is an outcome of exit 2 a single poll answers as pending.
-type pendingError struct{ err error }
-
-func (e *pendingError) Error() string { return e.err.Error() }
-
-func (e *pendingError) Unwrap() error { return e.err }
-
-// ExitCode implements [agentcli.ExitCoder].
-func (e *pendingError) ExitCode() int { return agentcli.ExitTimeout }
-
-// ExitVerdict implements [agentcli.ExitCoder].
-func (e *pendingError) ExitVerdict() agentcli.Verdict { return agentcli.VerdictPending }
 
 // blocking fills Result.Blocking of a green head: the pending checks the
 // base does not require, which the wait did not wait for, and, while GitHub

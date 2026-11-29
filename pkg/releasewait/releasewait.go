@@ -141,6 +141,8 @@ type Config struct {
 	// Timeout bounds the wait; zero means DefaultTimeout. With Catalog,
 	// repository publication evidence permits one CatalogPublishGrace extension.
 	Timeout time.Duration
+	// SinglePoll returns pending (exit 2) instead of waiting for another poll.
+	SinglePoll bool
 	// Catalog also waits for the catalog index to list every chart.
 	Catalog bool
 	// Images name the images a tag pipeline pushes outside the
@@ -303,6 +305,9 @@ func (w *Waiter) Wait(ctx context.Context, result *Result) error {
 	if errors.As(err, &ambiguous) {
 		result.ConflictingTags = ambiguous.Tags
 	}
+	if w.config.SinglePoll {
+		return agentcli.SinglePollOutcome(ctx, err)
+	}
 	if err != nil && ctx.Err() != nil && !isOutcome(err) {
 		return w.timeout(result)
 	}
@@ -449,7 +454,7 @@ func (w *Waiter) wait(ctx, parent context.Context, result *Result) error {
 		w.progress.Printf("expecting %s %s", a.Kind, a.Reference)
 	}
 	err = w.loop(ctx, result, plan)
-	if err == nil || !w.config.Catalog || !plan.catalogReady || ctx.Err() == nil || parent.Err() != nil {
+	if err == nil || w.config.SinglePoll || !w.config.Catalog || !plan.catalogReady || ctx.Err() == nil || parent.Err() != nil {
 		return err
 	}
 	if isOutcome(err) && agentcli.Exit(err) != agentcli.ExitTimeout {
@@ -639,6 +644,9 @@ func (w *Waiter) loop(ctx context.Context, result *Result, p *plan) error {
 					return err
 				}
 			}
+			if w.config.SinglePoll {
+				return agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "the tag's CI went unanswered: %s", w.unanswered)
+			}
 			w.progress.Printf("the tag's CI went unanswered (%s); reading again in %s", err, w.interval())
 			w.progress.Waiting(w.clock.Now(), "an answer from the tag's CI: "+err.Error())
 			if err := w.clock.Sleep(ctx, w.interval()); err != nil {
@@ -715,7 +723,11 @@ func (w *Waiter) loop(ctx context.Context, result *Result, p *plan) error {
 			return nil
 		}
 
-		w.progress.Waiting(w.clock.Now(), w.pending(result, p, state))
+		pending := w.pending(result, p, state)
+		if w.config.SinglePoll {
+			return agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "waiting for %s", pending)
+		}
+		w.progress.Waiting(w.clock.Now(), pending)
 		if err := w.clock.Sleep(ctx, w.interval()); err != nil {
 			return w.timeout(result)
 		}
@@ -812,6 +824,9 @@ func (w *Waiter) probe(ctx context.Context, result *Result, p *plan) error {
 			}
 			var answer *RegistryAnswerError
 			if errors.As(err, &answer) {
+				if answer.anonymousDenied {
+					a.State = StateInaccessible
+				}
 				return usageErr("%s: %v", a.Reference, err)
 			}
 			p.failures[a.Reference]++
@@ -919,6 +934,9 @@ func (w *Waiter) awaitTag(ctx context.Context, version Version) (tag, sha string
 			}
 			return candidate, sha, nil
 		}
+		if w.config.SinglePoll {
+			return "", "", agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "waiting for tag %s in %s/%s", version.Tags()[0], w.config.Owner, w.config.Repo)
+		}
 		w.progress.Printf("tag %s does not exist yet", version.Tags()[0])
 		w.progress.Waiting(w.clock.Now(), fmt.Sprintf("tag %s to exist", version.Tags()[0]))
 		if err := w.clock.Sleep(ctx, w.interval()); err != nil {
@@ -992,6 +1010,9 @@ func (w *Waiter) awaitTagForCommit(ctx context.Context, sha string, content *Tag
 		w.untagged = "no auto-release run of it has started"
 		if run != nil {
 			w.untagged = fmt.Sprintf("the %s run %s is %s", run.Name, run.URL, run.Status)
+		}
+		if w.config.SinglePoll {
+			return "", "", agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "no tag on %s yet: %s", short(sha), w.untagged)
 		}
 		w.progress.Printf("no tag on %s yet; %s", short(sha), w.untagged)
 		w.progress.Waiting(w.clock.Now(), fmt.Sprintf("a tag on the merge commit %s; %s", short(sha), w.untagged))

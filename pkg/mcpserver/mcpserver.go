@@ -28,6 +28,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"k8s.io/client-go/rest"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/mergejob"
@@ -162,9 +163,16 @@ func New(config Config) *Server {
 		config.Endpoints = agentcli.DefaultEndpoints()
 	}
 	if config.App != nil {
-		// No person's token and no cluster: the lane is GitHub, and it
+		// No person's token: the lane is GitHub, and it
 		// authorizes every request with the App installation's token.
 		config.Credentials, config.Clusters = appCredentials{}, NoClusters{}
+		if config.App.Installation != "" {
+			inCluster := config.App.InClusterConfig
+			if inCluster == nil {
+				inCluster = rest.InClusterConfig
+			}
+			config.Clusters = localCluster{name: config.App.Installation, config: inCluster}
+		}
 		config.Endpoints.GitHubAPIURL = strings.TrimRight(config.App.Lane.String(), "/")
 		config.Sources = GitHubSources{Endpoints: config.Endpoints, NoAuthorization: true}
 	}
@@ -210,8 +218,8 @@ func New(config Config) *Server {
 	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
 	s.mcp.AddTool(prMergeTool(s.noProgressTimeout), s.prMerge)
 	s.mcp.AddTool(prMergeStatusTool(), s.prMergeStatus)
-	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout), s.releaseWait)
-	s.mcp.AddTool(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations()), s.rolloutWait)
+	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout, false), s.releaseWait)
+	s.mcp.AddTool(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations(), false), s.rolloutWait)
 	s.mcp.AddTool(reservationReserveTool(), s.reservationReserve)
 	s.mcp.AddTool(reservationListTool(), s.reservationList)
 	s.mcp.AddTool(reservationExtendTool(), s.reservationExtend)
