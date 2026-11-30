@@ -145,8 +145,7 @@ func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
 
 // TestReserveBundleChecksTheNewestVersionTheRefAllows: with a semver ref, the
 // check reads the highest version of the range that the semverFilter lets
-// through, as Flux does, not the first or the last one the registry lists, and
-// not one outside them.
+// through, as Flux does, not the first or the last one the registry lists.
 func TestReserveBundleChecksTheNewestVersionTheRefAllows(t *testing.T) {
 	unlabelled := bundleChart(bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"))
 	const stableOnly = `semver: ">=0.0.0-0"
@@ -159,7 +158,9 @@ func TestReserveBundleChecksTheNewestVersionTheRefAllows(t *testing.T) {
 	}{
 		{"newest in range is labelled", `semver: ">=1.0.0 <2.0.0"`, map[string]*chart.Chart{"1.2.3": unlabelled, "1.10.0": labelledBundle(), "2.0.0": unlabelled}, ""},
 		{"newest in range is not", `semver: ">=1.0.0 <2.0.0"`, map[string]*chart.Chart{"1.2.3": labelledBundle(), "1.10.0": unlabelled, "2.0.0": labelledBundle()}, "1.10.0"},
-		{"newest the filter lets through is not", stableOnly, map[string]*chart.Chart{"1.10.0": unlabelled, "1.10.1-dev": labelledBundle()}, "1.10.0"},
+		{"semver wins over tag, as in Flux", "tag: 1.2.3\n    semver: \">=1.0.0 <2.0.0\"", map[string]*chart.Chart{"1.2.3": labelledBundle(), "1.10.0": unlabelled}, "1.10.0"},
+		{"the filter reads the OCI tag, with _ for +", "semver: \">=0.0.0-0\"\n    semverFilter: _abc$", map[string]*chart.Chart{"1.10.0": unlabelled, "1.10.0+abc": labelledBundle()}, ""},
+		{"newest tag the filter lets through is not labelled", stableOnly, map[string]*chart.Chart{"1.10.0": unlabelled, "1.10.1-dev": labelledBundle()}, "1.10.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := bundleOptions(reservation.GitOpsSourceCollections, "")
@@ -196,6 +197,36 @@ func TestReserveBundleRefusesARangeNoVersionSatisfies(t *testing.T) {
 
 	_, err := reservation.Reserve(req)
 	assertRefused(t, dir, head, err, reservation.IsInvalidConfig, ">=3.0.0", bundleRef)
+}
+
+// TestReserveBundleRefusesARefItCannotFollow: a ref that pins a digest, or a
+// semverFilter that is not a regular expression, is a bundle source devctl cannot
+// map to the version Flux deploys; a filter that lets no version through is a
+// configuration problem, like an empty range.
+func TestReserveBundleRefusesARefItCannotFollow(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		ref      string
+		is       func(error) bool
+		mentions []string
+	}{
+		{"digest", "tag: 1.2.3\n    digest: sha256:0123", reservation.IsAppNotSupported, []string{"digest"}},
+		{"filter not a regexp", "semver: \">=1.0.0\"\n    semverFilter: \"(\"", reservation.IsAppNotSupported, []string{"semverFilter", "("}},
+		{"filter lets nothing through", "semver: \">=1.0.0\"\n    semverFilter: ^9", reservation.IsInvalidConfig, []string{">=1.0.0", "^9"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := bundleOptions(reservation.GitOpsSourceCollections, "")
+			const path = "bases/collections/demo/bundle.yaml"
+			opts.extraFiles[path] = strings.Replace(opts.extraFiles[path], "tag: 1.2.3", tc.ref, 1)
+			dir := newGitOpsFixture(t, opts)
+			head, _ := headFiles(t, dir)
+			req := bundleRequest(dir)
+			bundleAt(labelledBundle()).serve(&req)
+
+			_, err := reservation.Reserve(req)
+			assertRefused(t, dir, head, err, tc.is, tc.mentions...)
+		})
+	}
 }
 
 // TestReserveBundleRefusesAChartThatCannotBePulled: a registry that has no such
