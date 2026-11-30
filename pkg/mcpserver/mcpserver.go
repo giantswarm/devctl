@@ -32,6 +32,7 @@ import (
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/mergejob"
+	"github.com/giantswarm/devctl/v8/pkg/prlifecycle"
 )
 
 // Name is the server's name in its MCP implementation info.
@@ -144,7 +145,7 @@ type Server struct {
 	// sweepMu guards the per-owner main_status state in App mode.
 	sweepMu sync.Mutex
 	sweeps  map[string]*mainStatusOwner
-	// pulls serialize the merges of one pull request, by owner/repo#number.
+	// pulls serialize writes to one pull request or head branch.
 	pulls pulls
 }
 
@@ -219,6 +220,10 @@ func New(config Config) *Server {
 	s.mcp.AddTool(ciRerunStatusTool(), s.ciRerunStatus)
 	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
 	s.mcp.AddTool(mainHistoryTool(), s.mainHistory)
+	s.mcp.AddTool(prOpenTool(), s.prLifecycle(prlifecycle.Open))
+	s.mcp.AddTool(prReadyTool(), s.prLifecycle(prlifecycle.Ready))
+	s.mcp.AddTool(prCloseTool(), s.prLifecycle(prlifecycle.Close))
+	s.mcp.AddTool(prRevertTool(), s.prLifecycle(prlifecycle.Revert))
 	s.mcp.AddTool(prMergeTool(s.noProgressTimeout), s.prMerge)
 	s.mcp.AddTool(prMergeStatusTool(), s.prMergeStatus)
 	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout, false), s.releaseWait)

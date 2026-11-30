@@ -367,12 +367,12 @@ func TestAppModeToolAnnotations(t *testing.T) {
 		"default": {want: map[string]bool{
 			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true,
-			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
+			mcpserver.ToolPROpen: false, mcpserver.ToolPRReady: false, mcpserver.ToolPRClose: false, mcpserver.ToolPRRevert: false, mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 		}},
 		"with release_promote": {releasePromote: true, want: map[string]bool{
 			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
 			mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true,
-			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
+			mcpserver.ToolPROpen: false, mcpserver.ToolPRReady: false, mcpserver.ToolPRClose: false, mcpserver.ToolPRRevert: false, mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 			mcpserver.ToolReleasePromote: false,
 		}},
 	} {
@@ -407,6 +407,10 @@ func TestAppModeWritesOff(t *testing.T) {
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 	for tool, args := range map[string]map[string]any{
 		mcpserver.ToolCIRerun:            {"repository": "org-a/repo-a", "sha": headSHA},
+		mcpserver.ToolPROpen:             {"repository": "org-a/repo-a", "branch": "change"},
+		mcpserver.ToolPRReady:            {"repository": "org-a/repo-a", "number": 7},
+		mcpserver.ToolPRClose:            {"repository": "org-a/repo-a", "number": 7},
+		mcpserver.ToolPRRevert:           {"repository": "org-a/repo-a", "commit": "abcdef1", "branch": "revert"},
 		mcpserver.ToolPRMerge:            {"repository": "giantswarm/devctl", "number": 7},
 		mcpserver.ToolReservationReserve: {"cluster": "graveler", "app": "devctl", "branch": "feature"},
 	} {

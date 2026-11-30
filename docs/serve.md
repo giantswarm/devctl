@@ -20,6 +20,10 @@ workspace GitHub App, for one organization's principal alone.
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
 | `main_history` | MCP read | `repository` (owner/repo), `since`, `through` | yes |
+| `pr_open` | [`devctl pr open`](pr-lifecycle.md) | `repository`, `branch`, `draft`, `issue`, `assignee` | no |
+| `pr_ready` | [`devctl pr ready`](pr-lifecycle.md) | `repository`, `number` | no |
+| `pr_close` | [`devctl pr close`](pr-lifecycle.md) | `repository`, `number`, `keepBranch`, `comment` | no |
+| `pr_revert` | [`devctl pr revert`](pr-lifecycle.md) | `repository`, `commit`, `branch` | no |
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
@@ -261,6 +265,7 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `rollout_wait` (with `--app-installation`) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
 | `ci_rerun` | `repository`, `sha`, `fromFailed` (default true) | no |
 | `ci_rerun_status` | `repository`, `handle` | yes |
+| `pr_open`, `pr_ready`, `pr_close`, `pr_revert` | as above | no |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
 Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a

@@ -220,6 +220,10 @@ func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(ciRerunStatusTool()), s.ciRerunStatus)
 
 	s.mcp.AddTool(listedWrite(ciRerunTool()), writesOff("ci rerun"))
+	s.mcp.AddTool(listedWrite(prOpenTool()), writesOff("pr open"))
+	s.mcp.AddTool(listedWrite(prReadyTool()), writesOff("pr ready"))
+	s.mcp.AddTool(listedWrite(prCloseTool()), writesOff("pr close"))
+	s.mcp.AddTool(listedWrite(prRevertTool()), writesOff("pr revert"))
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))
 	s.mcp.AddTool(listedWrite(reservationExtendTool()), writesOff("reservation extend"))
