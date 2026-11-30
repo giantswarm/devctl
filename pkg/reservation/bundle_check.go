@@ -3,6 +3,7 @@ package reservation
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -119,7 +120,7 @@ func checkBundleChart(req Request, memberChart string, resolved blockResolution)
 }
 
 // bundleTag is the newest tag the ref of source allows: its tag, or the highest
-// version of its semver range.
+// version of its semver range that its semverFilter lets through, as Flux picks it.
 func bundleTag(list func(ref string) ([]string, error), ref string, source object) (string, error) {
 	if tag, _ := source.nested("spec", "ref", "tag").(string); tag != "" {
 		return tag, nil
@@ -132,6 +133,12 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 	if err != nil {
 		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semver %q of %s %s is not a semver range: %v", rng, ociRepositoryKind, source.name(), err)
 	}
+	filter := regexp.MustCompile("")
+	if f, _ := source.nested("spec", "ref", "semverFilter").(string); f != "" {
+		if filter, err = regexp.Compile(f); err != nil {
+			return "", microerror.Maskf(appNotSupportedError, "spec.ref.semverFilter %q of %s %s is not a regular expression: %v", f, ociRepositoryKind, source.name(), err)
+		}
+	}
 	tags, err := list(ref)
 	if err != nil {
 		return "", microerror.Maskf(invalidConfigError, "listing the versions of %s: %v", ref, err)
@@ -139,7 +146,7 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 	var best *semver.Version
 	bestTag := ""
 	for _, t := range tags {
-		if v, err := semver.NewVersion(t); err == nil && constraint.Check(v) && (best == nil || v.GreaterThan(best)) {
+		if v, err := semver.NewVersion(t); err == nil && filter.MatchString(t) && constraint.Check(v) && (best == nil || v.GreaterThan(best)) {
 			best, bestTag = v, t
 		}
 	}

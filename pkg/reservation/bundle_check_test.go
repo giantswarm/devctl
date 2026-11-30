@@ -144,22 +144,27 @@ func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
 }
 
 // TestReserveBundleChecksTheNewestVersionTheRefAllows: with a semver ref, the
-// check reads the highest version of the range, not the first or the last one
-// the registry lists, and not one outside it.
+// check reads the highest version of the range that the semverFilter lets
+// through, as Flux does, not the first or the last one the registry lists, and
+// not one outside them.
 func TestReserveBundleChecksTheNewestVersionTheRefAllows(t *testing.T) {
 	unlabelled := bundleChart(bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"))
+	const stableOnly = `semver: ">=0.0.0-0"
+    semverFilter: ^[0-9]+\.[0-9]+\.[0-9]+$`
 	for _, tc := range []struct {
 		name    string
+		ref     string
 		tags    map[string]*chart.Chart
 		refused string
 	}{
-		{"newest in range is labelled", map[string]*chart.Chart{"1.2.3": unlabelled, "1.10.0": labelledBundle(), "2.0.0": unlabelled}, ""},
-		{"newest in range is not", map[string]*chart.Chart{"1.2.3": labelledBundle(), "1.10.0": unlabelled, "2.0.0": labelledBundle()}, "1.10.0"},
+		{"newest in range is labelled", `semver: ">=1.0.0 <2.0.0"`, map[string]*chart.Chart{"1.2.3": unlabelled, "1.10.0": labelledBundle(), "2.0.0": unlabelled}, ""},
+		{"newest in range is not", `semver: ">=1.0.0 <2.0.0"`, map[string]*chart.Chart{"1.2.3": labelledBundle(), "1.10.0": unlabelled, "2.0.0": labelledBundle()}, "1.10.0"},
+		{"newest the filter lets through is not", stableOnly, map[string]*chart.Chart{"1.10.0": unlabelled, "1.10.1-dev": labelledBundle()}, "1.10.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := bundleOptions(reservation.GitOpsSourceCollections, "")
 			const path = "bases/collections/demo/bundle.yaml"
-			opts.extraFiles[path] = strings.Replace(opts.extraFiles[path], "tag: 1.2.3", `semver: ">=1.0.0 <2.0.0"`, 1)
+			opts.extraFiles[path] = strings.Replace(opts.extraFiles[path], "tag: 1.2.3", tc.ref, 1)
 			dir := newGitOpsFixture(t, opts)
 			head, _ := headFiles(t, dir)
 			req := bundleRequest(dir)
