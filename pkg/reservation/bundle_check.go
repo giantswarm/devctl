@@ -138,10 +138,10 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semver %q of %s %s is not a semver range: %v", rng, ociRepositoryKind, source.name(), err)
 	}
 	// An empty semverFilter matches every tag, as in Flux.
-	f, _ := source.nested("spec", "ref", "semverFilter").(string)
-	filter, err := regexp.Compile(f)
+	filterExpr, _ := source.nested("spec", "ref", "semverFilter").(string)
+	filter, err := regexp.Compile(filterExpr)
 	if err != nil {
-		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semverFilter %q of %s %s is not a regular expression: %v", f, ociRepositoryKind, source.name(), err)
+		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semverFilter %q of %s %s is not a regular expression: %v", filterExpr, ociRepositoryKind, source.name(), err)
 	}
 	tags, err := list(ref)
 	if err != nil {
@@ -155,7 +155,11 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 		}
 	}
 	if best == nil {
-		return "", microerror.Maskf(invalidConfigError, "no version of %s satisfies the semver range %q and the semverFilter %q of %s %s", ref, rng, f, ociRepositoryKind, source.name())
+		rule := fmt.Sprintf("the semver range %q", rng)
+		if filterExpr != "" {
+			rule += fmt.Sprintf(" and the semverFilter %q", filterExpr)
+		}
+		return "", microerror.Maskf(invalidConfigError, "no version of %s satisfies %s of %s %s", ref, rule, ociRepositoryKind, source.name())
 	}
 
 	return bestTag, nil
