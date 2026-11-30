@@ -129,20 +129,25 @@ func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
 		template string
 		is       func(error) bool
 		mentions []string
+		// readsRender: the check reads the render, so the file check names the render error.
+		readsRender bool
 	}{
 		{"app CRs", bundleValues, appCRTemplate,
-			reservation.IsAppNotSupported, []string{fixtureBundle, "App", "Flux"}},
+			reservation.IsAppNotSupported, []string{fixtureBundle, "App", "Flux"}, true},
+		{"app CRs, quoted kind", bundleValues, strings.Replace(appCRTemplate, "kind: App", `kind: "App" # old shape`, 1),
+			reservation.IsAppNotSupported, []string{fixtureBundle, "App", "Flux"}, true},
 		{"chart not a member", "apps:\n  loki:\n    chartName: loki\n    version: 2.0.0\n", labelledTemplate,
-			reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "apps.<key>.chartName", "loki"}},
+			reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "apps.<key>.chartName", "loki"}, false},
 		{"label missing", bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"),
-			reservation.IsAppNotSupported, []string{fixtureBundle, "bundle.giantswarm.io/member-chart", "OCIRepository"}},
+			reservation.IsAppNotSupported, []string{fixtureBundle, "bundle.giantswarm.io/member-chart", "OCIRepository"}, true},
 	} {
 		for _, render := range []struct{ name, template string }{
 			{"rendered", tc.template},
 			{"not renderable offline", offlineOnly + tc.template},
 		} {
 			mentions := tc.mentions
-			if render.name != "rendered" {
+			if render.name != "rendered" && tc.readsRender {
+				// A full slice expression, so the append copies and leaves tc.mentions alone.
 				mentions = append(mentions[:len(mentions):len(mentions)], "clusterName")
 			}
 			t.Run(tc.name+", "+render.name, func(t *testing.T) {

@@ -166,8 +166,12 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 		for _, o := range objects {
 			api, _ := o["apiVersion"].(string)
 			labels, _ := o.metadata()["labels"].(map[string]any)
-			appCRs = appCRs || o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/")
-			labelled = labelled || o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart
+			if o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/") {
+				appCRs = true
+			}
+			if o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart {
+				labelled = true
+			}
 		}
 	} else {
 		// shortcut: a bundle that needs a cluster to render (its cluster name, say)
@@ -175,9 +179,9 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 		// and still leave it off the member source; render with cluster values to
 		// close that.
 		sources := templateSources(c)
-		appCRs = appCRKind.MatchString(sources) && strings.Contains(sources, "application.giantswarm.io/")
+		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, "application.giantswarm.io/")
 		labelled = strings.Contains(sources, memberChartLabel)
-		via = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render without a cluster: %v)", renderErr)
+		via = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render with its default values: %v)", renderErr)
 	}
 
 	if appCRs {
@@ -196,8 +200,8 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	if !member {
 		sort.Strings(charts)
 		return microerror.Maskf(appNotFoundError,
-			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle%s",
-			memberChart, at, memberChart, strings.Join(charts, ", "), via)
+			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle",
+			memberChart, at, memberChart, strings.Join(charts, ", "))
 	}
 
 	if !labelled {
@@ -209,8 +213,8 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	return nil
 }
 
-// appCRKind finds the kind of an App CR in template text.
-var appCRKind = regexp.MustCompile(`(?m)^\s*kind:\s*App\s*$`)
+// appCRKindLine finds the kind line of an App CR in template text.
+var appCRKindLine = regexp.MustCompile(`(?m)^\s*kind:\s*["']?App["']?\s*(#.*)?$`)
 
 // renderBundle renders c with its default values and decodes the objects of its
 // YAML files. renderErr is why c does not render without a cluster, and err is
