@@ -116,30 +116,52 @@ func bundleAt(c *chart.Chart) standInRegistry {
 }
 
 func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
+	labelled := strings.ReplaceAll(bundleTemplate, "LABEL", "bundle.giantswarm.io/member-chart")
 	for _, tc := range []struct {
 		name     string
-		bundle   func() *chart.Chart
+		values   string
+		template string
 		is       func(error) bool
 		mentions []string
 	}{
-		{"app CRs", func() *chart.Chart { return bundleChart(bundleValues, appCRTemplate) },
+		{"app CRs", bundleValues, appCRTemplate,
 			reservation.IsAppNotSupported, []string{fixtureBundle, "App", "Flux"}},
-		{"chart not a member", func() *chart.Chart {
-			return bundleChart("apps:\n  loki:\n    chartName: loki\n    version: 2.0.0\n", strings.ReplaceAll(bundleTemplate, "LABEL", "bundle.giantswarm.io/member-chart"))
-		}, reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "apps.<key>.chartName", "loki"}},
-		{"label missing", func() *chart.Chart {
-			return bundleChart(bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"))
-		}, reservation.IsAppNotSupported, []string{fixtureBundle, "bundle.giantswarm.io/member-chart", "OCIRepository"}},
+		{"chart not a member", "apps:\n  loki:\n    chartName: loki\n    version: 2.0.0\n", labelled,
+			reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "apps.<key>.chartName", "loki"}},
+		{"label missing", bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"),
+			reservation.IsAppNotSupported, []string{fixtureBundle, "bundle.giantswarm.io/member-chart", "OCIRepository"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := bundleFixture(t, reservation.GitOpsSourceCollections, "")
-			head, _ := headFiles(t, dir)
-			req := bundleRequest(dir)
-			bundleAt(tc.bundle()).serve(&req)
+		for _, render := range []struct{ name, template string }{
+			{"rendered", tc.template},
+			{"not renderable offline", offlineOnly + tc.template},
+		} {
+			t.Run(tc.name+", "+render.name, func(t *testing.T) {
+				dir := bundleFixture(t, reservation.GitOpsSourceCollections, "")
+				head, _ := headFiles(t, dir)
+				req := bundleRequest(dir)
+				bundleAt(bundleChart(tc.values, render.template)).serve(&req)
 
-			_, err := reservation.Reserve(req)
-			assertRefused(t, dir, head, err, tc.is, tc.mentions...)
-		})
+				_, err := reservation.Reserve(req)
+				assertRefused(t, dir, head, err, tc.is, tc.mentions...)
+			})
+		}
+	}
+}
+
+// offlineOnly makes a bundle template fail to render without the values a
+// cluster gives, as a real bundle does that reads its cluster name.
+const offlineOnly = `{{- $cluster := required "clusterName" .Values.clusterName }}
+`
+
+// TestReserveBundleChecksTheFilesOfABundleThatCannotRenderOffline: a bundle
+// whose templates need cluster values still qualifies by the files of its chart.
+func TestReserveBundleChecksTheFilesOfABundleThatCannotRenderOffline(t *testing.T) {
+	dir := bundleFixture(t, reservation.GitOpsSourceCollections, "")
+	req := bundleRequest(dir)
+	bundleAt(bundleChart(bundleValues, offlineOnly+strings.ReplaceAll(bundleTemplate, "LABEL", "bundle.giantswarm.io/member-chart"))).serve(&req)
+
+	if _, err := reservation.Reserve(req); err != nil {
+		t.Fatalf("Reserve: %v", err)
 	}
 }
 
