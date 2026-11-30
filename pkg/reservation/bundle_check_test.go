@@ -138,6 +138,8 @@ func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
 			reservation.IsAppNotSupported, []string{fixtureBundle, "App", "Flux"}, true},
 		{"chart not a member", "apps:\n  loki:\n    chartName: loki\n    version: 2.0.0\n", labelledTemplate,
 			reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "apps.<key>.chartName", "loki"}, false},
+		{"chart not a member, null apps entry", "apps:\n  disabled:\n  loki:\n    chartName: loki\n", labelledTemplate,
+			reservation.IsAppNotFound, []string{fixtureBundle, fixtureMemberChart, "loki"}, false},
 		{"label missing", bundleValues, strings.ReplaceAll(bundleTemplate, "LABEL", "some.other/label"),
 			reservation.IsAppNotSupported, []string{fixtureBundle, "bundle.giantswarm.io/member-chart", "OCIRepository"}, true},
 	} {

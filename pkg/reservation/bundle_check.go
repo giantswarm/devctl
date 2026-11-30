@@ -190,8 +190,8 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	} else {
 		// shortcut: a bundle that needs a cluster to render (its cluster name, say)
 		// is checked by the text of its templates. A template can name the label
-		// and still leave it off the member source; render with cluster values to
-		// close that.
+		// and still leave it off the member source. Only a render against the live
+		// cluster (its values and a real lookup) closes that.
 		sources := templateSources(c)
 		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, appCRGroup)
 		labelled = strings.Contains(sources, memberChartLabel)
@@ -207,7 +207,11 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	var charts []string
 	member := false
 	for _, a := range apps {
-		name, _ := a.(map[string]any)["chartName"].(string)
+		m, _ := a.(map[string]any) // nil for a null or non-map apps.<key> entry
+		name, _ := m["chartName"].(string)
+		if name == "" {
+			continue
+		}
 		charts = append(charts, name)
 		member = member || name == memberChart
 	}
