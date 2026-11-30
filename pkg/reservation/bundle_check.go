@@ -119,19 +119,29 @@ func checkBundleChart(req Request, memberChart string, resolved blockResolution)
 	return microerror.Mask(checkBundleMember(c, req.Bundle, tag, memberChart))
 }
 
-// bundleTag is the newest tag the ref of source allows: its tag, or the highest
-// version of its semver range.
+// bundleTag is the tag Flux picks for the ref of source: the highest version of
+// its semver range that its semverFilter lets through, else its tag. Flux reads a
+// digest before both, and devctl cannot map a digest to a version.
 func bundleTag(list func(ref string) ([]string, error), ref string, source object) (string, error) {
-	if tag, _ := source.nested("spec", "ref", "tag").(string); tag != "" {
-		return tag, nil
+	if digest, _ := source.nested("spec", "ref", "digest").(string); digest != "" {
+		return "", microerror.Maskf(appNotSupportedError, "%s %s pins spec.ref.digest, so devctl cannot tell which bundle version Flux deploys", ociRepositoryKind, source.name())
 	}
 	rng, _ := source.nested("spec", "ref", "semver").(string)
 	if rng == "" {
+		if tag, _ := source.nested("spec", "ref", "tag").(string); tag != "" {
+			return tag, nil
+		}
 		return "", microerror.Maskf(appNotSupportedError, "%s %s has neither spec.ref.tag nor spec.ref.semver, so devctl cannot tell which bundle version Flux deploys", ociRepositoryKind, source.name())
 	}
 	constraint, err := semver.NewConstraint(rng)
 	if err != nil {
 		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semver %q of %s %s is not a semver range: %v", rng, ociRepositoryKind, source.name(), err)
+	}
+	// An empty semverFilter matches every tag, as in Flux.
+	filterExpr, _ := source.nested("spec", "ref", "semverFilter").(string)
+	filter, err := regexp.Compile(filterExpr)
+	if err != nil {
+		return "", microerror.Maskf(appNotSupportedError, "spec.ref.semverFilter %q of %s %s is not a regular expression: %v", filterExpr, ociRepositoryKind, source.name(), err)
 	}
 	tags, err := list(ref)
 	if err != nil {
@@ -140,12 +150,16 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 	var best *semver.Version
 	bestTag := ""
 	for _, t := range tags {
-		if v, err := semver.NewVersion(t); err == nil && constraint.Check(v) && (best == nil || v.GreaterThan(best)) {
+		if v, err := semver.NewVersion(t); err == nil && filter.MatchString(ociTag(t)) && constraint.Check(v) && (best == nil || v.GreaterThan(best)) {
 			best, bestTag = v, t
 		}
 	}
 	if best == nil {
-		return "", microerror.Maskf(invalidConfigError, "no version of %s satisfies the semver range %q of %s %s", ref, rng, ociRepositoryKind, source.name())
+		rule := fmt.Sprintf("the semver range %q", rng)
+		if filterExpr != "" {
+			rule += fmt.Sprintf(" and the semverFilter %q", filterExpr)
+		}
+		return "", microerror.Maskf(invalidConfigError, "no version of %s satisfies %s of %s %s", ref, rule, ociRepositoryKind, source.name())
 	}
 
 	return bestTag, nil
