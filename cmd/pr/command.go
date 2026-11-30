@@ -10,6 +10,7 @@ import (
 
 	"github.com/giantswarm/devctl/v8/cmd/pr/approvealign"
 	"github.com/giantswarm/devctl/v8/cmd/pr/approvemergerenovate"
+	"github.com/giantswarm/devctl/v8/cmd/pr/lifecycle"
 	"github.com/giantswarm/devctl/v8/cmd/pr/merge"
 	"github.com/giantswarm/devctl/v8/cmd/pr/rerun"
 	"github.com/giantswarm/devctl/v8/cmd/pr/wait"
@@ -128,6 +129,7 @@ func New(config Config) (*cobra.Command, error) {
 	c.AddCommand(approveMergeRenovateCmd)
 	c.AddCommand(waitCmd)
 	c.AddCommand(rerunCmd)
+	c.AddCommand(lifecycle.Commands(config.Stdout)...)
 	c.AddCommand(mergeCmd)
 
 	return c, nil
