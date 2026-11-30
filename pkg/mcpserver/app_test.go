@@ -366,10 +366,12 @@ func TestAppModeToolAnnotations(t *testing.T) {
 	}{
 		"default": {want: map[string]bool{
 			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
+			mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 		}},
 		"with release_promote": {releasePromote: true, want: map[string]bool{
 			mcpserver.ToolPRGet: true, mcpserver.ToolPRWait: true, mcpserver.ToolCommitWait: true, mcpserver.ToolMainStatus: true, mcpserver.ToolMainHistory: true, mcpserver.ToolReleaseWait: true,
+			mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true,
 			mcpserver.ToolPRMerge: false, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false,
 			mcpserver.ToolReleasePromote: false,
 		}},
@@ -404,6 +406,7 @@ func TestAppModeWritesOff(t *testing.T) {
 	lane := &fakeLane{routes: pendingHead()}
 	c := connectApp(t, appServer(t, i, lane, false), sign(t, i.key, i.claims()))
 	for tool, args := range map[string]map[string]any{
+		mcpserver.ToolCIRerun:            {"repository": "org-a/repo-a", "sha": headSHA},
 		mcpserver.ToolPRMerge:            {"repository": "giantswarm/devctl", "number": 7},
 		mcpserver.ToolReservationReserve: {"cluster": "graveler", "app": "devctl", "branch": "feature"},
 	} {

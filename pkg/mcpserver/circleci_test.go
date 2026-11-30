@@ -164,7 +164,7 @@ func assertNoTokenFallback(t *testing.T, doc map[string]any) {
 }
 
 // TestToolsListServesNoCircleCICommand: the server holds no CircleCI
-// credential, so no rerun and no CircleCI job listing is a tool.
+// credential. Its two commit retry tools use GitHub Actions.
 func TestToolsListServesNoCircleCICommand(t *testing.T) {
 	for _, config := range []mcpserver.Config{{}, {ReleasePromote: true}} {
 		c, _ := connect(t, config)
@@ -175,7 +175,10 @@ func TestToolsListServesNoCircleCICommand(t *testing.T) {
 		var names []string
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
-			if strings.Contains(tool.Name, "rerun") || tool.Name == "ci_jobs" || strings.HasPrefix(tool.Name, "ci_") {
+			if tool.Name == mcpserver.ToolCIRerun || tool.Name == mcpserver.ToolCIRerunStatus {
+				continue
+			}
+			if strings.Contains(tool.Name, "rerun") || strings.HasPrefix(tool.Name, "ci_") {
 				t.Errorf("tools/list names %s", tool.Name)
 			}
 		}

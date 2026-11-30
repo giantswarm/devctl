@@ -23,6 +23,8 @@ workspace GitHub App, for one organization's principal alone.
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
+| `ci_rerun` | [GitHub Actions retry](ci.md#retrying-github-actions-through-mcp) | `repository`, `sha`, `fromFailed` (default true) | no |
+| `ci_rerun_status` | [GitHub Actions retry status](ci.md#retrying-github-actions-through-mcp) | `repository`, `handle` | yes |
 | `release_wait` | [`devctl release wait`](release-wait.md) | `repository`, `version` or `pr`, `timeout`, `catalog`, `images`, `charts` | yes |
 | `rollout_wait` | [`devctl rollout wait`](rollout-wait.md) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
 | `reservation_reserve` | [`devctl reservation reserve`](reservation.md) | `cluster`, `app`, `branch`, `pullRequest`, `duration`, `exclusive`, `repository`, `dryRun` | no |
@@ -38,6 +40,13 @@ poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2
 reason and its retry interval in `_meta.nextPollMs`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
+
+`ci_rerun` starts new attempts of a commit's failed GitHub Actions runs with the person's GitHub token once all of
+the commit's runs finished. It returns `started` (0) with `repository`, `sha`, an opaque `handle`, `runs` and
+`skipped`, `pending` (2) while a run is still going, `not_applicable` (3) when no Actions workflow failed, or
+`refused` (5). A rerun from the past hour is answered, not repeated. Pass the handle and repository
+to `ci_rerun_status` for one poll. Its document identifies the commit and each attempt and returns
+`pending` (2), `green` (0) or `red` (1). A malformed handle or repository mismatch returns `refused` (7).
 
 ## main_history
 
@@ -250,6 +259,8 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `main_status` | `owner` (default `--app-owner`), `limit` (default 100), `cursor` | yes |
 | `release_wait` | `repository`, `version` or `pr`, `timeout`, `images`, `charts` | yes |
 | `rollout_wait` (with `--app-installation`) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
+| `ci_rerun` | `repository`, `sha`, `fromFailed` (default true) | no |
+| `ci_rerun_status` | `repository`, `handle` | yes |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
 Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a
@@ -306,7 +317,7 @@ before any GitHub request.
 
 ### Observations
 
-The server reports one observation per `main_status` sweep, per `pr_get` or `main_history` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
+The server reports one observation per `main_status` sweep, per `pr_get`, `main_history`, or `ci_rerun_status` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
 call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 /_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
 5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
@@ -375,8 +386,9 @@ distinguish a stable tag's pipeline from its candidate's on the same commit. `re
 out naming the missing tag-pipeline verification. Use `devctl release wait` with the laptop's
 CircleCI login to verify that pipeline and its release assets.
 
-There is no `pr_rerun`, `ci_jobs`, `ci_rerun` or `release_rerun`, and no failed-log tail: they read or write CircleCI.
-A coding agent that meets a flaky job reports it, or pushes a commit that rebuilds.
+The CircleCI operations behind `devctl pr rerun`, `devctl ci jobs`, `devctl release rerun` and failed-log
+tails require the CLI's CircleCI login. The MCP tool `ci_rerun` retries GitHub Actions only. For a failed
+CircleCI check, use `devctl ci rerun` with its workflow ID.
 
 ## Tracing
 

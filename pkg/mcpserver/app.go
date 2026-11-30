@@ -217,7 +217,9 @@ func (s *Server) addAppTools(releasePromote bool) {
 	if s.app.Installation != "" {
 		s.mcp.AddTool(listedRead(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations(), true)), s.rolloutWait)
 	}
+	s.mcp.AddTool(listedRead(ciRerunStatusTool()), s.ciRerunStatus)
 
+	s.mcp.AddTool(listedWrite(ciRerunTool()), writesOff("ci rerun"))
 	s.mcp.AddTool(listedWrite(prMergeTool(s.noProgressTimeout)), writesOff("pr merge"))
 	s.mcp.AddTool(listedWrite(reservationReserveTool()), writesOff("reservation reserve"))
 	s.mcp.AddTool(listedWrite(reservationExtendTool()), writesOff("reservation extend"))
