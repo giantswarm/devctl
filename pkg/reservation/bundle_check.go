@@ -165,8 +165,8 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 	return bestTag, nil
 }
 
-// checkBundleMember renders c with its default values and checks it for a member
-// of memberChart.
+// checkBundleMember checks c for a member of memberChart: in c rendered with its
+// default values, or in the text of its templates when it does not render.
 func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	at := fmt.Sprintf("%s %s", bundle, tag)
 	objects, renderErr, err := renderBundle(c, bundle, at)
@@ -175,12 +175,12 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	}
 
 	var appCRs, labelled bool
-	var via string
+	var fallbackNote string
 	if renderErr == nil {
 		for _, o := range objects {
 			api, _ := o["apiVersion"].(string)
 			labels, _ := o.metadata()["labels"].(map[string]any)
-			if o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/") {
+			if o.kind() == "App" && strings.HasPrefix(api, appCRGroup) {
 				appCRs = true
 			}
 			if o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart {
@@ -193,14 +193,14 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 		// and still leave it off the member source; render with cluster values to
 		// close that.
 		sources := templateSources(c)
-		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, "application.giantswarm.io/")
+		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, appCRGroup)
 		labelled = strings.Contains(sources, memberChartLabel)
-		via = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render with its default values: %v)", renderErr)
+		fallbackNote = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render with its default values: %v)", renderErr)
 	}
 
 	if appCRs {
 		return microerror.Maskf(appNotSupportedError,
-			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, via)
+			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, fallbackNote)
 	}
 
 	apps, _ := c.Values["apps"].(map[string]any)
@@ -221,14 +221,17 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	if !labelled {
 		return microerror.Maskf(appNotSupportedError,
 			"no member %s of bundle %s carries the label %s: %s, so the reservation could not select it and the stable build would keep running. The bundle must add the label to each member %s%s",
-			ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind, via)
+			ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind, fallbackNote)
 	}
 
 	return nil
 }
 
+// appCRGroup starts the apiVersion of an App CR.
+const appCRGroup = "application.giantswarm.io/"
+
 // appCRKindLine finds the kind line of an App CR in template text.
-var appCRKindLine = regexp.MustCompile(`(?m)^\s*kind:\s*["']?App["']?\s*(#.*)?$`)
+var appCRKindLine = regexp.MustCompile(`(?m)^\s*(-\s*)?kind:\s*["']?App["']?\s*(#.*)?$`)
 
 // renderBundle renders c with its default values and decodes the objects of its
 // YAML files. renderErr is why c does not render with its default values, and err is

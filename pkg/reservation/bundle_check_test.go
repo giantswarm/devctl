@@ -158,6 +158,9 @@ func TestReserveBundleRefusesABundleThatDoesNotQualify(t *testing.T) {
 
 				_, err := reservation.Reserve(req)
 				assertRefused(t, dir, head, err, tc.is, mentions...)
+				if render.name != "rendered" && !tc.readsRender && strings.Contains(err.Error(), "clusterName") {
+					t.Errorf("refusal names the render error, but the check reads values.yaml: %v", err)
+				}
 			})
 		}
 	}
