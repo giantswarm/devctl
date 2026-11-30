@@ -3,6 +3,7 @@ package reservation
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -154,23 +155,34 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 // of memberChart.
 func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	at := fmt.Sprintf("%s %s", bundle, tag)
-	objects, rendered, err := renderBundle(c, bundle, at)
+	objects, renderErr, err := renderBundle(c, bundle, at)
 	if err != nil {
-		return err
+		return microerror.Mask(err)
 	}
-	// A bundle that needs cluster values (or a lookup) cannot render here, so the
-	// check reads the template files instead: a weaker check, as a template can
-	// name the label and still leave it off the member source.
-	sources := templateSources(c)
 
-	if rendered {
+	var appCRs, labelled bool
+	var via string
+	if renderErr == nil {
 		for _, o := range objects {
-			if api, _ := o["apiVersion"].(string); o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/") {
-				return appCRsError(at)
-			}
+			api, _ := o["apiVersion"].(string)
+			labels, _ := o.metadata()["labels"].(map[string]any)
+			appCRs = appCRs || o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/")
+			labelled = labelled || o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart
 		}
-	} else if strings.Contains(sources, "application.giantswarm.io/") {
-		return appCRsError(at)
+	} else {
+		// shortcut: a bundle that needs a cluster to render (its cluster name, say)
+		// is checked by the text of its templates. A template can name the label
+		// and still leave it off the member source; render with cluster values to
+		// close that.
+		sources := templateSources(c)
+		appCRs = appCRKind.MatchString(sources) && strings.Contains(sources, "application.giantswarm.io/")
+		labelled = strings.Contains(sources, memberChartLabel)
+		via = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render without a cluster: %v)", renderErr)
+	}
+
+	if appCRs {
+		return microerror.Maskf(appNotSupportedError,
+			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, via)
 	}
 
 	apps, _ := c.Values["apps"].(map[string]any)
@@ -184,35 +196,33 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	if !member {
 		sort.Strings(charts)
 		return microerror.Maskf(appNotFoundError,
-			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle",
-			memberChart, at, memberChart, strings.Join(charts, ", "))
+			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle%s",
+			memberChart, at, memberChart, strings.Join(charts, ", "), via)
 	}
 
-	if !rendered && strings.Contains(sources, memberChartLabel) {
-		return nil
-	}
-	for _, o := range objects {
-		labels, _ := o.metadata()["labels"].(map[string]any)
-		if o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart {
-			return nil
-		}
+	if !labelled {
+		return microerror.Maskf(appNotSupportedError,
+			"no member %s of bundle %s carries the label %s: %s, so the reservation could not select it and the stable build would keep running. The bundle must add the label to each member %s%s",
+			ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind, via)
 	}
 
-	return microerror.Maskf(appNotSupportedError,
-		"no member %s of bundle %s carries the label %s: %s, so the reservation could not select it and the stable build would keep running. The bundle must add the label to each member %s",
-		ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind)
+	return nil
 }
 
+// appCRKind finds the kind of an App CR in template text.
+var appCRKind = regexp.MustCompile(`(?m)^\s*kind:\s*App\s*$`)
+
 // renderBundle renders c with its default values and decodes the objects of its
-// YAML files. rendered is false when c cannot render without a cluster.
-func renderBundle(c *chart.Chart, bundle, at string) (objects []object, rendered bool, err error) {
-	vals, err := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
-	if err != nil {
-		return nil, false, nil
+// YAML files. renderErr is why c does not render without a cluster, and err is
+// a rendered file that is not valid YAML.
+func renderBundle(c *chart.Chart, bundle, at string) (objects []object, renderErr, err error) {
+	vals, renderErr := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
+	if renderErr != nil {
+		return nil, renderErr, nil
 	}
-	files, err := engine.Render(c, vals)
-	if err != nil {
-		return nil, false, nil
+	files, renderErr := engine.Render(c, vals)
+	if renderErr != nil {
+		return nil, renderErr, nil
 	}
 	names := make([]string, 0, len(files))
 	for n := range files {
@@ -223,14 +233,14 @@ func renderBundle(c *chart.Chart, bundle, at string) (objects []object, rendered
 		if !strings.HasSuffix(n, ".yaml") && !strings.HasSuffix(n, ".yml") {
 			continue
 		}
-		decoded, err := decodeObjects([]byte(files[n]))
-		if err != nil {
-			return nil, false, microerror.Maskf(invalidConfigError, "bundle %s: %s: %v", at, n, err)
+		decoded, decodeErr := decodeObjects([]byte(files[n]))
+		if decodeErr != nil {
+			return nil, nil, microerror.Maskf(invalidConfigError, "bundle %s: %s: %v", at, n, decodeErr)
 		}
 		objects = append(objects, decoded...)
 	}
 
-	return objects, true, nil
+	return objects, nil, nil
 }
 
 // templateSources joins the template files of c and of its subcharts.
@@ -245,9 +255,4 @@ func templateSources(c *chart.Chart) string {
 	}
 
 	return b.String()
-}
-
-func appCRsError(at string) error {
-	return microerror.Maskf(appNotSupportedError,
-		"bundle %s renders App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style", at)
 }
