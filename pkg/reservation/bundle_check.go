@@ -217,7 +217,7 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 var appCRKindLine = regexp.MustCompile(`(?m)^\s*kind:\s*["']?App["']?\s*(#.*)?$`)
 
 // renderBundle renders c with its default values and decodes the objects of its
-// YAML files. renderErr is why c does not render without a cluster, and err is
+// YAML files. renderErr is why c does not render with its default values, and err is
 // a rendered file that is not valid YAML.
 func renderBundle(c *chart.Chart, bundle, at string) (objects []object, renderErr, err error) {
 	vals, renderErr := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
