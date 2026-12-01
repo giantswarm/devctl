@@ -268,7 +268,7 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `pr_open`, `pr_ready`, `pr_close`, `pr_revert` | as above | no |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
-Writes are off: the write tools are listed with their write annotations, so a dry run holds and records them, and a
+Writes are off: the write tools are listed with their write annotations, so a caller can tell them from the reads, and a
 call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with `Writes are off`,
 before any GitHub request.
 
