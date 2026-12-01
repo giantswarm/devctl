@@ -25,13 +25,37 @@ devctl reservation reserve --cluster graveler --app hello-world --branch fix/cra
 - `--duration` is `30m`, `4h`, `4h30m` or `2d`: a whole number of minutes in Go duration form, or a whole number of days. Default is 10h, max is 7d or less, if the cluster sets its own `reservations.giantswarm.io/max-duration`.
 - `--exclusive` locks the whole cluster, not just the app. If you already hold the app there, it's promoted in place, retaining its branch, PR link and time window even when `--pull-request` is omitted. Successful JSON reports that retained link.
 
-- `--bundle` reserves a member of a Flux-style bundle, for example `--bundle observability-bundle --app alloy`. `--app` is the member's chart. The unit is the chart: every member of the bundle that serves it moves together. The bundle's `HelmRelease` must be in the collections or the extras of the cluster, and its member `OCIRepository` objects must carry the label `bundle.giantswarm.io/member-chart: <chart>`. devctl checks that before it writes anything: it pulls the bundle chart, anonymously and without reading any credential file, at the version Flux picks for the `ref` of the bundle's `OCIRepository` in the GitOps checkout: the newest version in the `semver` range that the `semverFilter` lets through, else the `tag`. It refuses an `OCIRepository` that pins a `ref.digest`, that has neither `ref.tag` nor `ref.semver`, or whose `semver` is not a range or `semverFilter` not a regular expression (unsupported), and a registry that can't be listed or pulled within a minute, a version whose artifact has no Helm chart layer, or a registry that has no version in the `semver` range that the `semverFilter` lets through (an invalid configuration of the registry or the cluster, not a wrong `--app` or `--bundle`). It refuses a bundle that renders App CRs instead of Flux objects, a chart that no `apps.<key>.chartName` in the bundle's `values.yaml` names, and a member `OCIRepository` without the label. A bundle and one of its members can't be reserved at the same time, and a chart that is reserved through one bundle can't be reserved again with another `--bundle` (or none). Two different member charts of one bundle can be reserved together, and `--exclusive` locks bundle members like any other app.
+- `--bundle` reserves a member of a Flux-style bundle, for example `--bundle observability-bundle --app alloy`. `--app` is the member's chart. The unit is the chart: every member of the bundle that serves it moves together. The bundle's `HelmRelease` must be in the collections or the extras of the cluster, and its member `OCIRepository` objects must carry the label `bundle.giantswarm.io/member-chart: <chart>`. devctl checks the bundle before it writes anything, see [Bundle check](#bundle-check). A bundle and one of its members can't be reserved at the same time, and a chart that is reserved through one bundle can't be reserved again with another `--bundle` (or none). Two different member charts of one bundle can be reserved together, and `--exclusive` locks bundle members like any other app.
 
   Known limit: Flux can pick a newer bundle version after the reservation, and that version can drop the member or its label. devctl can't see that, so the stable build runs and nobody is told.
 
 A reservation patches the app's existing sources in place, for collections and extras alike. See [Advanced usage](#advanced-usage).
 
 Running the same `reserve` again (same app, user, branch, PR and scope) just refreshes it: a new window starting now. Anything else that collides is refused with who holds it, on which branch and until when.
+
+### Bundle check
+
+Before a `--bundle` reservation writes anything, devctl pulls the bundle chart, anonymously and without reading any credential file. It takes the version that Flux picks for the `ref` of the bundle's `OCIRepository` in the GitOps checkout: the newest version in the `semver` range that the `semverFilter` lets through, else the `tag`.
+
+devctl refuses an unsupported `ref`:
+
+- a `ref.digest`
+- neither `ref.tag` nor `ref.semver`
+- a `semver` that is not a range, or a `semverFilter` that is not a regular expression
+
+devctl refuses an invalid configuration of the registry or the cluster (not a wrong `--app` or `--bundle`):
+
+- a registry that can't be listed or pulled within a minute
+- a version whose artifact has no Helm chart layer
+- no version in the `semver` range that the `semverFilter` lets through
+
+devctl refuses a bundle that doesn't qualify:
+
+- the bundle renders App CRs instead of Flux objects
+- no `apps.<key>.chartName` in the bundle's `values.yaml` names the chart
+- a member `OCIRepository` has no label `bundle.giantswarm.io/member-chart: <chart>`
+
+devctl reads these from the bundle rendered with its default values. When the bundle doesn't render with its default values (for example, it needs the cluster name), devctl reads the template files of the chart and of its subcharts instead, and a refusal from the templates shows the render error. It refuses the bundle when the templates have both a `kind: App` line and the text `application.giantswarm.io/`, and it accepts the bundle when a template names the label `bundle.giantswarm.io/member-chart`. This check is weaker, as it also reads comments, helpers and `NOTES.txt`, and a template can name the label and still not set it on the member `OCIRepository`.
 
 ## Check what's reserved
 
