@@ -33,4 +33,24 @@ below. Where they differ from this block, they take precedence.
 - Go: run `goimports -local github.com/giantswarm/<repository>` on the files
   you change. CI with architect-orb fails when imports are grouped
   differently.
+- Go: when CI fails in the nancy step and
+  `.github/workflows/zz_generated.fix_vulnerabilities.yaml` exists, fix the
+  findings on `main`, not on your branch:
+  1. If an open `remediate-vulnerabilities-main` pull request exists, use it.
+     Otherwise run this command. Its `--ref` value is the branch that gets
+     fixed:
+
+     ```sh
+     gh workflow run zz_generated.fix_vulnerabilities.yaml \
+       --repo <owner>/<repository> --ref main -f branch=main
+     ```
+
+  2. The workflow opens that pull request with auto-merge on. Wait until it
+     merges. If it needs an approval, ask the user; do not approve it
+     yourself.
+  3. Run `gh pr update-branch <your pull request>` and wait for CI again.
+
+  If the workflow opens no pull request, or nancy still fails after one try,
+  stop and report the vulnerability IDs to the user. Leave `.nancy-ignore`
+  unchanged.
 {{- end }}

@@ -27,6 +27,9 @@ func TestBlockBody(t *testing.T) {
 			require.Equal(t, wantGo, slices.ContainsFunc(items, func(item string) bool {
 				return strings.HasPrefix(item, "Go: run `goimports -local github.com/giantswarm/<repository>`")
 			}))
+			require.Equal(t, wantGo, slices.ContainsFunc(items, func(item string) bool {
+				return strings.HasPrefix(item, "Go: when CI fails in the nancy step")
+			}))
 			// Claude reads @ before a path or URL as an import.
 			require.NotContains(t, body, " @")
 			require.True(t, strings.HasSuffix(body, ".\n"), "the body ends with one newline")
