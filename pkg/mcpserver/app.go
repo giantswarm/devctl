@@ -21,7 +21,7 @@ import (
 // GitHub request goes to pro's lane, which sends it with the App
 // installation's token, and every MCP request carries the organization's
 // principal token, which Callers verify. Writes are off: the write tools are listed with their write
-// annotations, so a dry run holds and records them, and refuse to run.
+// annotations, so a caller can tell them from the reads, and refuse to run.
 type AppMode struct {
 	// Lane is the lane's address, from [prolane.ParseAddress]: the
 	// GitHub REST root, and GraphQL at <Lane>graphql.

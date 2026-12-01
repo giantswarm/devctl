@@ -165,47 +165,53 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 	return bestTag, nil
 }
 
-// checkBundleMember renders c with its default values and checks it for a member
-// of memberChart.
+// checkBundleMember checks c for a member of memberChart: in c rendered with its
+// default values, or in the text of its templates when it does not render.
 func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	at := fmt.Sprintf("%s %s", bundle, tag)
-	vals, err := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
+	objects, renderErr, err := renderBundle(c, bundle, at)
 	if err != nil {
-		return microerror.Maskf(invalidConfigError, "the values of bundle %s: %v", at, err)
-	}
-	files, err := engine.Render(c, vals)
-	if err != nil {
-		return microerror.Maskf(invalidConfigError, "rendering bundle %s: %v", at, err)
-	}
-	names := make([]string, 0, len(files))
-	for n := range files {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var objects []object
-	for _, n := range names {
-		if !strings.HasSuffix(n, ".yaml") && !strings.HasSuffix(n, ".yml") {
-			continue
-		}
-		decoded, err := decodeObjects([]byte(files[n]))
-		if err != nil {
-			return microerror.Maskf(invalidConfigError, "bundle %s: %s: %v", at, n, err)
-		}
-		objects = append(objects, decoded...)
+		return microerror.Mask(err)
 	}
 
-	for _, o := range objects {
-		if api, _ := o["apiVersion"].(string); o.kind() == "App" && strings.HasPrefix(api, "application.giantswarm.io/") {
-			return microerror.Maskf(appNotSupportedError,
-				"bundle %s renders App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style", at)
+	var appCRs, labelled bool
+	var fallbackNote string
+	if renderErr == nil {
+		for _, o := range objects {
+			api, _ := o["apiVersion"].(string)
+			labels, _ := o.metadata()["labels"].(map[string]any)
+			if o.kind() == "App" && strings.HasPrefix(api, appCRGroup) {
+				appCRs = true
+			}
+			if o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart {
+				labelled = true
+			}
 		}
+	} else {
+		// shortcut: a bundle that needs a cluster to render (its cluster name, say)
+		// is checked by the text of its templates. A template can name the label
+		// and still leave it off the member source. Only a render against the live
+		// cluster (its values and a real lookup) closes that.
+		sources := templateSources(c)
+		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, appCRGroup)
+		labelled = strings.Contains(sources, memberChartLabel)
+		fallbackNote = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render with its default values: %v)", renderErr)
+	}
+
+	if appCRs {
+		return microerror.Maskf(appNotSupportedError,
+			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, fallbackNote)
 	}
 
 	apps, _ := c.Values["apps"].(map[string]any)
 	var charts []string
 	member := false
 	for _, a := range apps {
-		name, _ := a.(map[string]any)["chartName"].(string)
+		m, _ := a.(map[string]any) // nil for a null or non-map apps.<key> entry
+		name, _ := m["chartName"].(string)
+		if name == "" {
+			continue
+		}
 		charts = append(charts, name)
 		member = member || name == memberChart
 	}
@@ -216,14 +222,62 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 			memberChart, at, memberChart, strings.Join(charts, ", "))
 	}
 
-	for _, o := range objects {
-		labels, _ := o.metadata()["labels"].(map[string]any)
-		if o.kind() == ociRepositoryKind && labels[memberChartLabel] == memberChart {
-			return nil
-		}
+	if !labelled {
+		return microerror.Maskf(appNotSupportedError,
+			"no member %s of bundle %s carries the label %s: %s, so the reservation could not select it and the stable build would keep running. The bundle must add the label to each member %s%s",
+			ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind, fallbackNote)
 	}
 
-	return microerror.Maskf(appNotSupportedError,
-		"no member %s of bundle %s carries the label %s: %s, so the reservation could not select it and the stable build would keep running. The bundle must add the label to each member %s",
-		ociRepositoryKind, at, memberChartLabel, memberChart, ociRepositoryKind)
+	return nil
+}
+
+// appCRGroup starts the apiVersion of an App CR.
+const appCRGroup = "application.giantswarm.io/"
+
+// appCRKindLine finds the kind line of an App CR in template text.
+var appCRKindLine = regexp.MustCompile(`(?m)^\s*(-\s*)?kind:\s*["']?App["']?\s*(#.*)?$`)
+
+// renderBundle renders c with its default values and decodes the objects of its
+// YAML files. renderErr is why c does not render with its default values, and err is
+// a rendered file that is not valid YAML.
+func renderBundle(c *chart.Chart, bundle, at string) (objects []object, renderErr, err error) {
+	vals, renderErr := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
+	if renderErr != nil {
+		return nil, renderErr, nil
+	}
+	files, renderErr := engine.Render(c, vals)
+	if renderErr != nil {
+		return nil, renderErr, nil
+	}
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if !strings.HasSuffix(n, ".yaml") && !strings.HasSuffix(n, ".yml") {
+			continue
+		}
+		decoded, decodeErr := decodeObjects([]byte(files[n]))
+		if decodeErr != nil {
+			return nil, nil, microerror.Maskf(invalidConfigError, "bundle %s: %s: %v", at, n, decodeErr)
+		}
+		objects = append(objects, decoded...)
+	}
+
+	return objects, nil, nil
+}
+
+// templateSources joins the template files of c and of its subcharts.
+func templateSources(c *chart.Chart) string {
+	var b strings.Builder
+	for _, t := range c.Templates {
+		b.Write(t.Data)
+		b.WriteByte('\n')
+	}
+	for _, d := range c.Dependencies() {
+		b.WriteString(templateSources(d))
+	}
+
+	return b.String()
 }
