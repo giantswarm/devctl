@@ -44,19 +44,24 @@ func parseAKSKubernetesVersions(releaseNotes string) []semver.Version {
 
 // latestAKSKubernetesVersion returns the highest patch version of Kubernetes
 // v1.<minor> among the given versions.
-func latestAKSKubernetesVersion(versions []semver.Version, minor uint64) (string, error) {
+func latestAKSKubernetesVersion(versions []semver.Version, minor uint64, constraint *semver.Range) (string, error) {
 	if len(versions) == 0 {
 		return "", microerror.Maskf(releaseNotFoundError, "found no kubernetes patch versions in the release notes of %s/%s, their format may have changed", aksGitHubOwner, aksGitHubRepo)
 	}
 
-	var latest semver.Version
+	var offered []semver.Version
 	for _, v := range versions {
-		if v.Major == 1 && v.Minor == minor && v.GT(latest) {
-			latest = v
+		if v.Major == 1 && v.Minor == minor {
+			offered = append(offered, v)
 		}
 	}
-	if latest.Equals(semver.Version{}) {
+	if len(offered) == 0 {
 		return "", microerror.Maskf(kubernetesVersionNotOfferedError, "the release notes of %s/%s announce no kubernetes v1.%d patch version, AKS may not offer it yet", aksGitHubOwner, aksGitHubRepo, minor)
+	}
+
+	latest, found := newestVersion(offered, constraint)
+	if !found {
+		return "", microerror.Maskf(releaseNotFoundError, "no kubernetes v1.%d patch version that AKS offers satisfies the constraint in requests.yaml", minor)
 	}
 
 	return latest.String(), nil
@@ -67,7 +72,7 @@ func latestAKSKubernetesVersion(versions []semver.Version, minor uint64) (string
 // upstream tags do not tell which versions a cluster can be created with. The
 // AKS release notes do, and need no Azure credentials. A version is announced
 // when its rollout starts, which takes a few days to reach every region.
-func getLatestAKSK8sVersion(githubToken string, minor uint64) (string, error) {
+func getLatestAKSK8sVersion(githubToken string, minor uint64, constraint *semver.Range) (string, error) {
 	client, err := github.NewClient(github.WithAuthToken(githubToken))
 	if err != nil {
 		return "", microerror.Mask(err)
@@ -87,5 +92,5 @@ func getLatestAKSK8sVersion(githubToken string, minor uint64) (string, error) {
 		versions = append(versions, parseAKSKubernetesVersions(rel.GetBody())...)
 	}
 
-	return latestAKSKubernetesVersion(versions, minor)
+	return latestAKSKubernetesVersion(versions, minor, constraint)
 }
