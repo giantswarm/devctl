@@ -16,11 +16,12 @@ permissions: {}
 
 jobs:
   remediate:
+    # OAuth CircleCI statuses are posted as a user; the controller verifies the
+    # actual CircleCI job rather than assuming a GitHub App sender.
     if: >-
       github.event_name != 'status' ||
-      (github.event.sender.login == 'circleci-app[bot]' &&
       (github.event.state == 'success' ||
-      (github.event.state == 'failure' && startsWith(github.event.context, 'ci/circleci: go-'))))
+      (github.event.state == 'failure' && startsWith(github.event.context, 'ci/circleci: go-')))
     uses: giantswarm/github-workflows/.github/workflows/nancy-remediation.yaml@main
     permissions:
       contents: read
