@@ -36,7 +36,7 @@ func bundleBlock(chart string, before []object, resolved blockResolution, semver
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
-	target := map[string]any{"kind": ociRepositoryKind, "labelSelector": memberSelector(chart)}
+	target := map[string]any{kindKey: ociRepositoryKind, "labelSelector": memberSelector(chart)}
 	postRenderer := map[string]any{"kustomize": map[string]any{"patches": []map[string]any{
 		{"target": target, "patch": strings.TrimRight(string(ref), "\n")},
 		{"target": target, "patch": strings.TrimRight(string(merge), "\n")},
@@ -54,18 +54,38 @@ func bundleBlock(chart string, before []object, resolved blockResolution, semver
 		if err != nil {
 			return nil, microerror.Mask(err)
 		}
-		block = append(block,
-			"- target:",
-			"    kind: "+helmReleaseKind,
-			"    name: "+name,
-			"    namespace: "+namespace,
-			"  patch: |-")
-		for _, l := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
-			block = append(block, "    "+l)
-		}
+		block = appendHelmReleasePatch(block, namespace, name, body)
 	}
 
 	return append(block, fmt.Sprintf(blockEndMarker, chart)), nil
+}
+
+// appendHelmReleasePatch appends to block one kustomization patch of the
+// HelmRelease namespace/name, with body as its patch.
+func appendHelmReleasePatch(block []string, namespace, name string, body []byte) []string {
+	block = append(block,
+		"- target:",
+		"    kind: "+helmReleaseKind,
+		"    name: "+name,
+		"    namespace: "+namespace,
+		"  patch: |-")
+	for _, l := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
+		block = append(block, "    "+l)
+	}
+
+	return block
+}
+
+// helmReleaseTarget is "<namespace>/<name>" when line i of a kustomization is
+// the `kind: HelmRelease` of a patch target, followed by its name and namespace.
+func helmReleaseTarget(lines []string, i int) (string, bool) {
+	if strings.TrimSpace(lines[i]) != "kind: "+helmReleaseKind || i+2 >= len(lines) {
+		return "", false
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(lines[i+1]), "name: ")
+	namespace := strings.TrimPrefix(strings.TrimSpace(lines[i+2]), "namespace: ")
+
+	return namespace + "/" + name, true
 }
 
 // hasPostRenderers reports whether the render holds the HelmRelease with a
@@ -109,7 +129,7 @@ func assertBundleReserved(objects []object, resolved blockResolution, chart, sem
 		for _, p := range patches {
 			patch, _ := p.(map[string]any)
 			target, _ := patch["target"].(map[string]any)
-			if target["kind"] == ociRepositoryKind && target["labelSelector"] == memberSelector(chart) {
+			if target[kindKey] == ociRepositoryKind && target["labelSelector"] == memberSelector(chart) {
 				selected++
 			}
 			text, _ := patch["patch"].(string)
@@ -145,13 +165,13 @@ func postRendererOps(lines []string) []postRendererOp {
 	var ops []postRendererOp
 	in, release := blockMask(lines), ""
 	for i, l := range lines {
-		t := strings.TrimSpace(l)
-		switch {
-		case in[i] && t == "kind: "+helmReleaseKind && i+2 < len(lines):
-			name := strings.TrimPrefix(strings.TrimSpace(lines[i+1]), "name: ")
-			namespace := strings.TrimPrefix(strings.TrimSpace(lines[i+2]), "namespace: ")
-			release = namespace + "/" + name
-		case in[i] && (t == "path: /spec/postRenderers" || t == "path: /spec/postRenderers/-"):
+		if !in[i] {
+			continue
+		}
+		if r, ok := helmReleaseTarget(lines, i); ok {
+			release = r
+		}
+		if t := strings.TrimSpace(l); t == "path: /spec/postRenderers" || t == "path: /spec/postRenderers/-" {
 			ops = append(ops, postRendererOp{release: release, line: i, creates: t == "path: /spec/postRenderers"})
 		}
 	}
@@ -228,7 +248,7 @@ func isReservationPostRenderer(entry any) bool {
 	for _, p := range patches {
 		target, _ := p.(map[string]any)["target"].(map[string]any)
 		selector, _ := target["labelSelector"].(string)
-		if target["kind"] != ociRepositoryKind || !strings.HasPrefix(selector, memberChartLabel+"=") {
+		if target[kindKey] != ociRepositoryKind || !strings.HasPrefix(selector, memberChartLabel+"=") {
 			return false
 		}
 	}

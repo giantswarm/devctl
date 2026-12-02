@@ -337,7 +337,7 @@ func sourcePatches(name, namespace string, apiVersion any, semverFilter string, 
 	}
 	merge, err = marshalYAML(map[string]any{
 		"apiVersion": apiVersion,
-		"kind":       ociRepositoryKind,
+		kindKey:      ociRepositoryKind,
 		"metadata":   metadata,
 		"spec":       map[string]any{"interval": SourceInterval},
 	})

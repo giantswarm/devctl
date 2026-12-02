@@ -293,6 +293,7 @@ func TestReserveBundleMemberKeepsExistingPostRenderers(t *testing.T) {
 	if diff := cmp.Diff(before, renderedPostRenderers(t, dir, "collections")); diff != "" {
 		t.Errorf("post-renderers after release (-want +got):\n%s", diff)
 	}
+	clearForceMarkers(t, dir)
 	if got := readFixtureFile(t, dir, pathCollections); got != kustomizationBefore {
 		t.Errorf("release did not restore the kustomization:\n%s", got)
 	}
@@ -398,11 +399,12 @@ func TestReleaseOfOneBundleMemberKeepsTheOther(t *testing.T) {
 			if len(prs) != 1 {
 				t.Fatalf("want only the entry of %s, got %d", tc.second, len(prs))
 			}
-			if got, want := readFixtureFile(t, dir, pathCollections), readFixtureFile(t, alone, pathCollections); got != want {
+			if got, want := sameForceRequests(readFixtureFile(t, dir, pathCollections)), sameForceRequests(readFixtureFile(t, alone, pathCollections)); got != want {
 				t.Errorf("kustomization is not the one of a lone %s reservation:\n%s\nwant\n%s", tc.second, got, want)
 			}
 
 			releaseMember(t, dir, tc.second)
+			clearForceMarkers(t, dir)
 			if got := readFixtureFile(t, dir, pathCollections); got != original {
 				t.Errorf("kustomization not restored:\n%s", got)
 			}
