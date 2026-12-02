@@ -123,26 +123,16 @@ func forceMarkerBlock(release string, now time.Time) ([]string, error) {
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
-	chart := forceMarkerPrefix + release
-	block := []string{
-		fmt.Sprintf(blockBeginMarker, chart),
-		"- target:",
-		"    kind: " + helmReleaseKind,
-		"    name: " + name,
-		"    namespace: " + namespace,
-		"  patch: |-",
-	}
-	for _, l := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
-		block = append(block, "    "+l)
-	}
+	marker := forceMarkerPrefix + release
+	block := appendHelmReleasePatch([]string{fmt.Sprintf(blockBeginMarker, marker)}, namespace, name, body)
 
-	return append(block, fmt.Sprintf(blockEndMarker, chart)), nil
+	return append(block, fmt.Sprintf(blockEndMarker, marker)), nil
 }
 
 // forceMarkerOf is the HelmRelease of a marker's begin line, and false for any
 // other line.
 func forceMarkerOf(line string) (string, bool) {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "# BEGIN reservation of "+forceMarkerPrefix)
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), strings.SplitN(blockBeginMarker, "%s", 2)[0]+forceMarkerPrefix)
 	if !ok {
 		return "", false
 	}
@@ -189,13 +179,11 @@ func bundleSegments(lines []string) map[string]string {
 			continue
 		}
 		t := strings.TrimSpace(l)
-		switch {
-		case t == "- target:":
+		if t == "- target:" {
 			release = ""
-		case t == "kind: "+helmReleaseKind && i+2 < len(lines):
-			name := strings.TrimPrefix(strings.TrimSpace(lines[i+1]), "name: ")
-			namespace := strings.TrimPrefix(strings.TrimSpace(lines[i+2]), "namespace: ")
-			release = namespace + "/" + name
+		}
+		if r, ok := helmReleaseTarget(lines, i); ok {
+			release = r
 		}
 		if release != "" {
 			segments[release] += t + "\n"
