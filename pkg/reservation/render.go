@@ -21,7 +21,10 @@ const (
 // would drop every field the type does not know.
 type object map[string]any
 
-func (o object) kind() string { s, _ := o["kind"].(string); return s }
+// kindKey is the key of an object's kind, and of a patch target's kind.
+const kindKey = "kind"
+
+func (o object) kind() string { s, _ := o[kindKey].(string); return s }
 
 func (o object) metadata() map[string]any {
 	m, _ := o["metadata"].(map[string]any)

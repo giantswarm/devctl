@@ -36,7 +36,7 @@ func bundleBlock(chart string, before []object, resolved blockResolution, semver
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
-	target := map[string]any{"kind": ociRepositoryKind, "labelSelector": memberSelector(chart)}
+	target := map[string]any{kindKey: ociRepositoryKind, "labelSelector": memberSelector(chart)}
 	postRenderer := map[string]any{"kustomize": map[string]any{"patches": []map[string]any{
 		{"target": target, "patch": strings.TrimRight(string(ref), "\n")},
 		{"target": target, "patch": strings.TrimRight(string(merge), "\n")},
@@ -129,7 +129,7 @@ func assertBundleReserved(objects []object, resolved blockResolution, chart, sem
 		for _, p := range patches {
 			patch, _ := p.(map[string]any)
 			target, _ := patch["target"].(map[string]any)
-			if target["kind"] == ociRepositoryKind && target["labelSelector"] == memberSelector(chart) {
+			if target[kindKey] == ociRepositoryKind && target["labelSelector"] == memberSelector(chart) {
 				selected++
 			}
 			text, _ := patch["patch"].(string)
@@ -248,7 +248,7 @@ func isReservationPostRenderer(entry any) bool {
 	for _, p := range patches {
 		target, _ := p.(map[string]any)["target"].(map[string]any)
 		selector, _ := target["labelSelector"].(string)
-		if target["kind"] != ociRepositoryKind || !strings.HasPrefix(selector, memberChartLabel+"=") {
+		if target[kindKey] != ociRepositoryKind || !strings.HasPrefix(selector, memberChartLabel+"=") {
 			return false
 		}
 	}

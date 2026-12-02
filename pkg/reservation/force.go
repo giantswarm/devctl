@@ -110,7 +110,7 @@ func forceMarkerBlock(release string, now time.Time) ([]string, error) {
 	token := now.UTC().Format(time.RFC3339Nano)
 	body, err := marshalYAML(map[string]any{
 		"apiVersion": "helm.toolkit.fluxcd.io/v2",
-		"kind":       helmReleaseKind,
+		kindKey:      helmReleaseKind,
 		"metadata": map[string]any{
 			"name":      name,
 			"namespace": namespace,
