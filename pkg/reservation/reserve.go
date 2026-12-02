@@ -341,6 +341,10 @@ func commitAll(repoDir, message string, files []string) (string, error) {
 	if err != nil {
 		return "", microerror.Mask(err)
 	}
+	// Here, as every change of a bundle block passes here.
+	if err := markForcedUpgrades(repo, repoDir, files, time.Now()); err != nil {
+		return "", microerror.Mask(err)
+	}
 	for _, f := range files {
 		if _, err := worktree.Add(f); err != nil {
 			return "", microerror.Mask(err)
