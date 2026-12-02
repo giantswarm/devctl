@@ -480,7 +480,8 @@ func (r *Runner) stepRulesetChecks(ctx context.Context, s *run, sr *StepResult, 
 }
 
 // splitsReview says whether the review rule lives in [ReviewRulesetName]:
-// the run has the align-files App's id and the entry allows agent merges.
+// the run has the align-files App's id or an opted-in Nancy App's id, and
+// the entry allows agent merges.
 // Under agentMerge: false nothing bypasses the review, so the rule stays
 // in [RulesetName]. A run without [Runner.DevctlAppID] writes nothing and
 // compares the rules alone, the reading of `repo status` among them: the
@@ -490,7 +491,7 @@ func (r *Runner) splitsReview(s *run, review *github.RepositoryRuleset) bool {
 	if !s.agentMerge() {
 		return false
 	}
-	return r.AlignFilesAppID != 0 || (r.DevctlAppID == 0 && review != nil)
+	return r.AlignFilesAppID != 0 || (r.NancyAppID != 0 && s.nancyRemediation()) || (r.DevctlAppID == 0 && review != nil)
 }
 
 // stepReviewRuleset keeps the ruleset [ReviewRulesetName] of a run that
@@ -498,7 +499,8 @@ func (r *Runner) splitsReview(s *run, review *github.RepositoryRuleset) bool {
 // baseline's required reviews alone, with the bypass actors of
 // [RulesetName] (bypass, as stepRulesetProtection worked them out) and the
 // align-files and Renovate Apps, and the release App when
-// [Runner.ReleaseAppID] is set, for pull requests beside them. The Apps
+// [Runner.ReleaseAppID] is set, for pull requests beside them. An opted-in
+// Go entry adds [Runner.NancyAppID] for its guarded remediation merges. The Apps
 // bypass the review and nothing else: the required checks of [RulesetName],
 // which they do not bypass, still hold their pull requests until they are
 // green.
@@ -524,8 +526,14 @@ func (r *Runner) stepReviewRuleset(ctx context.Context, s *run, sr *StepResult, 
 			pullRequest:  true,
 			reviews:      s.baseline.RequiredReviews,
 			dismissStale: s.dismissStaleReviews(),
-			bypass:       append(slices.Clone(bypass), appActor(r.AlignFilesAppID), appActor(renovateAppID)),
+			bypass:       slices.Clone(bypass),
 			team:         s.team,
+		}
+		if r.AlignFilesAppID != 0 {
+			desired.bypass = append(desired.bypass, appActor(r.AlignFilesAppID), appActor(renovateAppID))
+		}
+		if r.NancyAppID != 0 && s.nancyRemediation() {
+			desired.bypass = append(desired.bypass, appActor(r.NancyAppID))
 		}
 		if r.ReleaseAppID != 0 {
 			desired.bypass = append(desired.bypass, appActor(r.ReleaseAppID))
@@ -1356,4 +1364,8 @@ func describe(names []string) string {
 		return "(none)"
 	}
 	return strings.Join(names, ", ")
+}
+
+func (s *run) nancyRemediation() bool {
+	return s.fields.Gen != nil && s.fields.Gen.Language == "go" && s.fields.Gen.NancyRemediation
 }

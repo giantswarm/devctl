@@ -580,6 +580,12 @@ needs it, so that a push made after the approval does not merge on it. An entry 
 the setting a repository on classic protection already has. Only a run with `--devctl-app-id` writes it; one without reports the difference as
 `ruleset-pending`, and takes a review ruleset it finds for the writing run's layout, not a drift.
 
+`gen.nancyRemediation: true` opts a Go repository into immediate fixes after confirmed Nancy findings and guarded merging. It passes `--nancy-remediation` to workflow generation: the new controller listens for CircleCI failures, checks the Nancy log, and dispatches the existing fixer on the default branch. The fixer caller uses `guarded_merge: true`, leaving the merge decision to the controller. A fifteen-minute merge-only schedule catches CI that finishes after the last CircleCI status; the weekly discovery schedule remains.
+
+`--nancy-app-id` supplies the numeric remediation App id (Herald is 414149). Only an opted-in Go repository adds this App to `devctl: review`, in `pull_request` bypass mode. It is never added to `devctl: default branch`, so required checks remain binding. `agentMerge: false` overrides this opt-in. The controller checks the bot author, signed commit and successful fixer run, dependency-only diff, expiry of new ignores, and green CI, then merges that exact SHA. Other review rulesets still apply.
+
+Deploy the shared workflows and a released orb with `NANCY_FINDINGS_CONFIRMED` before opting in. Merge the generated callers with guarded merging before granting the bypass; close or review older remediation PRs that have native auto-merge armed. Start with `klaus-gateway`, verify a genuine failure through dispatch and merge, then add other repository opt-ins. Remove the opt-in to retire the listener and remove its review bypass on the next reconciliation.
+
 `--devctl-app-id`, the devctl GitHub App's numeric id (the App's settings page; not the client id), is what
 the bypass list takes to be compared and written; the reconciler's wiring passes it. A run without the id
 -- a laptop, giantswarm-repo-manager's read-mode engine behind `repo status` -- reads the repository's
