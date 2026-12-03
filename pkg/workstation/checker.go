@@ -1,7 +1,7 @@
 // Package workstation inspects the local machine against the manifest
 // released with devctl: whether the CLIs, OpenSSH, TLS libraries, the
-// Teleport and VPN clients offer hybrid post-quantum key exchange, and which
-// SSH keys are in use. It is read-only: it reads files, runs tools to print
+// Teleport and VPN clients and the kubeconfig's credential plugins offer
+// hybrid post-quantum key exchange, and which SSH keys are in use. It is read-only: it reads files, runs tools to print
 // their versions, reads the Teleport cluster's public ping endpoint and,
 // when a key is weak, the public SSH keys of the user's GitHub account; it
 // never installs, changes or deletes anything and sends no results anywhere.
@@ -25,8 +25,12 @@ import (
 
 var sprintf = fmt.Sprintf
 
-// darwin is macOS, as GOOS names it.
-const darwin = "darwin"
+// GOOS names of the OSes whose fixes differ.
+const (
+	// darwin is macOS.
+	darwin  = "darwin"
+	windows = "windows"
+)
 
 // commandTimeout bounds every tool the checks run.
 const commandTimeout = 10 * time.Second
@@ -89,6 +93,7 @@ func (c *Checker) Check(ctx context.Context) []Result {
 		c.checkCurl(ctx),
 		c.checkGitHTTPS(ctx),
 		c.checkTeleport(ctx),
+		c.checkKubeconfig(),
 		c.checkVPN(ctx),
 	)
 	for _, t := range c.Manifest.CloudCLIs.Tools {

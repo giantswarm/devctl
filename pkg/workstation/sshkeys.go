@@ -224,7 +224,7 @@ func (c *Checker) makeKey(r *Result, keyType, name string) {
 		r.run("ssh-keygen -t " + keyType + " -f " + private)
 		return
 	}
-	if c.OS == "windows" {
+	if c.OS == windows {
 		r.run("ssh-keygen -y -f " + private + " | Set-Content -Encoding ascii " + public)
 		return
 	}
@@ -240,7 +240,7 @@ func (c *Checker) sshSupportsKey(ctx context.Context, keyType string) bool {
 // sshFile is a file in the user's .ssh directory as a command on this OS
 // writes it.
 func (c *Checker) sshFile(name string) string {
-	if c.OS == "windows" {
+	if c.OS == windows {
 		return `$env:USERPROFILE\.ssh\` + name
 	}
 	return "~/.ssh/" + name
