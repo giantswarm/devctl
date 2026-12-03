@@ -481,6 +481,14 @@ func TestTLS(t *testing.T) {
 			t.Errorf("got %+v", r)
 		}
 	})
+	t.Run("git's error quotes a rule with a token", func(t *testing.T) {
+		f, probe := gitWithSystemCurl(t)
+		f.outputs[strings.Join(probe, " ")] = output{stderr: "fatal: bad config variable 'url.https://x-access-token:ghp_secret@github.com/.insteadof' in file '/home/u/.gitconfig' at line 3\n", err: errors.New("exit status 128")} //nolint:gosec // a fake token, to check that it's redacted
+		r := f.checker.checkGitHTTPS(t.Context())
+		if r.Status != StatusWarn || len(r.Notes) != 1 || strings.Contains(r.Notes[0], "ghp_secret") || strings.Contains(r.Notes[0], "x-access-token") || !strings.Contains(r.Notes[0], "'url.https://***@github.com/.insteadof'") {
+			t.Errorf("got %+v", r)
+		}
+	})
 	t.Run("git links the system libcurl and the probe prints nothing", func(t *testing.T) {
 		f, probe := gitWithSystemCurl(t)
 		f.out("\n", probe...)
@@ -496,8 +504,9 @@ func TestTLS(t *testing.T) {
 		if r.Status != StatusWarn || len(r.Notes) != 1 || strings.Contains(r.Notes[0], "ghp_secret") || strings.Contains(r.Notes[0], "x-access-token") || !strings.Contains(r.Notes[0], "https://***@github.com/example/example") {
 			t.Errorf("got %+v", r)
 		}
-		// The suggested rule changes nothing while this one comes first.
-		if !strings.Contains(fix(r), "insteadOf") || !strings.Contains(fix(r), "First remove the rule") || !strings.Contains(fix(r), "--show-origin") {
+		// The suggested rule changes nothing while a rule for exactly
+		// https://github.com/ comes first; one for a shorter prefix can stay.
+		if !strings.Contains(fix(r), "insteadOf") || !strings.Contains(fix(r), "Before you run the command: if a url.<base>.insteadOf rule for exactly https://github.com/ is set, remove it first") || !strings.Contains(fix(r), "git prefers the longest match") || !strings.Contains(fix(r), "--show-origin") {
 			t.Errorf("fix %q", fix(r))
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -181,9 +182,7 @@ func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
 			r.note("No url.<base>.insteadOf rule for all of https://github.com/ applies outside a repository; a rule for one organisation, in a repository or in an includeIf doesn't count.")
 		default:
 			r.note("git rewrites GitHub's HTTPS URLs, but not to SSH: %s becomes %s.", gitHubProbeURL, redactUserinfo(rewritten))
-			// git keeps the first of two rules for the same URL, so the
-			// suggested rule changes nothing while that one is there.
-			r.instruct(`First remove the rule that rewrites https://github.com/ now; git keeps the first of two rules for the same URL. git config --show-origin --get-regexp '^url\..*\.insteadof$' shows where it is.`)
+			r.instruct(`Before you run the command: if a url.<base>.insteadOf rule for exactly https://github.com/ is set, remove it first, because git keeps the first of two rules for the same URL. A rule for a shorter prefix, such as https://, can stay; git prefers the longest match. git config --show-origin --get-regexp '^url\..*\.insteadof$' shows the rules and where they are.`)
 		}
 		return r
 	}
@@ -205,7 +204,9 @@ func (c *Checker) gitHubRewrite(ctx context.Context, git string) (string, error)
 	out, stderr, err := c.Run(ctx, git, "-C", "/", "ls-remote", "--get-url", gitHubProbeURL)
 	if err != nil {
 		if line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n"); line != "" {
-			return "", fmt.Errorf("%w: %s", err, line)
+			// git's config errors quote keys and values, and an insteadOf
+			// rule's key can hold a token.
+			return "", fmt.Errorf("%w: %s", err, redactUserinfo(line))
 		}
 		return "", err
 	}
@@ -237,23 +238,20 @@ func isSSHURL(u string) bool {
 	return !strings.HasPrefix(u[colon:], "::")
 }
 
-// redactUserinfo hides the user and password of a scheme://user:pass@host
-// URL, where an insteadOf rule may keep a token; git@ stays.
-func redactUserinfo(u string) string {
-	i := strings.Index(u, "://")
-	if i < 0 {
-		return u
-	}
-	rest := u[i+3:]
-	host := rest
-	if slash := strings.Index(rest, "/"); slash >= 0 {
-		host = rest[:slash]
-	}
-	at := strings.LastIndex(host, "@")
-	if at < 0 || host[:at] == "git" {
-		return u
-	}
-	return u[:i+3] + "***" + rest[at:]
+// userinfoPattern matches the scheme and user:pass@ of every scheme:// URL
+// in a text; the userinfo runs to the last @ before the host's end.
+var userinfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s'"]*)@`)
+
+// redactUserinfo hides the user and password of every scheme://user:pass@host
+// URL in s, where an insteadOf rule may keep a token; git@ stays.
+func redactUserinfo(s string) string {
+	return userinfoPattern.ReplaceAllStringFunc(s, func(m string) string {
+		sub := userinfoPattern.FindStringSubmatch(m)
+		if sub[2] == "git" {
+			return m
+		}
+		return sub[1] + "***@"
+	})
 }
 
 // installOnPath adds t's install and the command that puts its directory
