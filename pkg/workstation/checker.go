@@ -2,7 +2,8 @@
 // released with devctl: whether the CLIs, OpenSSH, TLS libraries, the
 // Teleport and VPN clients offer hybrid post-quantum key exchange, and which
 // SSH keys are in use. It is read-only: it reads files, runs tools to print
-// their versions and reads the Teleport cluster's public ping endpoint; it
+// their versions, reads the Teleport cluster's public ping endpoint and,
+// when a key is weak, the public SSH keys of the user's GitHub account; it
 // never installs, changes or deletes anything and sends no results anywhere.
 package workstation
 
@@ -18,9 +19,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 )
 
 var sprintf = fmt.Sprintf
+
+// darwin is macOS, as GOOS names it.
+const darwin = "darwin"
 
 // commandTimeout bounds every tool the checks run.
 const commandTimeout = 10 * time.Second
@@ -46,6 +52,11 @@ type Checker struct {
 	HTTP          *http.Client
 	// ImportedLibraries lists the dynamic libraries a Mach-O binary links.
 	ImportedLibraries func(path string) ([]string, error)
+	// GitHubLogin is the user's GitHub login and a token to read with, or
+	// none; GitHubAPIURL is where the public SSH keys of that login are
+	// read.
+	GitHubLogin  func(ctx context.Context) (login, token string, err error)
+	GitHubAPIURL string
 }
 
 // New is a Checker of this machine.
@@ -61,6 +72,8 @@ func New(m Manifest) *Checker {
 		ReadBuildInfo:     buildinfo.ReadFile,
 		HTTP:              &http.Client{Timeout: commandTimeout},
 		ImportedLibraries: machoImports,
+		GitHubLogin:       gitHubLogin(run),
+		GitHubAPIURL:      agentcli.EndpointsFromEnv().GitHubAPIURL,
 	}
 }
 

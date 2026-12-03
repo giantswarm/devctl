@@ -92,7 +92,7 @@ func TestFailingCheckExitsOne(t *testing.T) {
 			if !errors.As(err, &exit) || exit.Code != agentcli.ExitRed {
 				t.Fatalf("want exit 1, got %v", err)
 			}
-			if !strings.Contains(stdout.String(), "go-binary/helm") {
+			if !strings.Contains(stdout.String(), "helm") {
 				t.Errorf("output lacks the failed check:\n%s", stdout.String())
 			}
 		})

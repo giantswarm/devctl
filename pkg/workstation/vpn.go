@@ -16,12 +16,12 @@ import (
 // uses on macOS, openvpn's OpenSSL on Linux.
 func (c *Checker) checkVPN(ctx context.Context) Result {
 	switch c.OS {
-	case "darwin":
+	case darwin:
 		return c.checkTunnelblick(ctx)
 	case "linux":
 		return c.checkOpenVPN(ctx)
 	}
-	return skipped(KindVPN, KindVPN, "not checked on "+c.OS)
+	return skipped(KindVPN, KindVPN, "VPN client", "not checked on "+c.OS)
 }
 
 var opensslBuild = regexp.MustCompile(`openssl-(\d+(?:\.\d+)+)`)
@@ -31,24 +31,22 @@ func (c *Checker) checkTunnelblick(ctx context.Context) Result {
 	app := m.Tunnelblick.App
 	plist := filepath.Join(app, "Contents", "Info.plist")
 	if _, err := os.Stat(plist); err != nil {
-		return skipped(KindVPN, KindVPN, "Tunnelblick is not installed at "+app)
+		return skipped(KindVPN, KindVPN, "Tunnelblick", "Tunnelblick is not installed at "+app)
 	}
-	r := newResult(KindVPN, KindVPN)
-	install := m.Tunnelblick.Install.fix(c.OS, "")
-	buildFix := m.Tunnelblick.BuildFix.fix(c.OS, "")
+	r := newResult(KindVPN, KindVPN, "Tunnelblick")
+	r.Path = app
 
 	stdout, _, err := c.Run(ctx, "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist)
 	tunnelblick := strings.TrimSpace(stdout)
 	switch {
 	case err != nil:
-		r.raise(StatusWarn)
 		r.Found = sprintf("Tunnelblick: cannot read its version: %v", err)
-		r.Fix = install
+		r.problem(StatusWarn, "The version of Tunnelblick is unknown.")
+		r.install(m.Tunnelblick.Install, c.OS, "")
 	case !atLeast(tunnelblick, m.Tunnelblick.MinVersion):
-		r.raise(StatusFail)
 		r.Found = "Tunnelblick " + tunnelblick
-		r.note("Tunnelblick %s or newer is required", m.Tunnelblick.MinVersion)
-		r.Fix = install
+		r.problem(StatusFail, "Tunnelblick %s is older than the required %s.", tunnelblick, m.Tunnelblick.MinVersion)
+		r.install(m.Tunnelblick.Install, c.OS, "")
 	default:
 		r.Found = "Tunnelblick " + tunnelblick
 	}
@@ -56,15 +54,12 @@ func (c *Checker) checkTunnelblick(ctx context.Context) Result {
 	target, err := os.Readlink(filepath.Join(app, "Contents", "Resources", "openvpn", "default"))
 	switch build := opensslBuild.FindStringSubmatch(target); {
 	case err != nil:
-		r.raise(StatusWarn)
-		r.note("cannot read the default OpenVPN build: %v", err)
+		r.problem(StatusWarn, "The default OpenVPN build is unknown (%v).", err)
 	case build == nil:
-		r.raise(StatusWarn)
-		r.note("the default OpenVPN build %s names no OpenSSL version", target)
+		r.problem(StatusWarn, "The default OpenVPN build %s names no OpenSSL version.", filepath.Dir(target))
 	case !atLeast(build[1], m.MinOpenSSLVersion):
-		r.raise(StatusFail)
-		r.note("the default OpenVPN build %s uses OpenSSL %s, older than %s", filepath.Dir(target), build[1], m.MinOpenSSLVersion)
-		r.Fix = install
+		r.problem(StatusFail, "The default OpenVPN build %s uses OpenSSL %s, which has no post-quantum key exchange. Use a build with OpenSSL %s or newer.", filepath.Dir(target), build[1], m.MinOpenSSLVersion)
+		r.install(m.Tunnelblick.Install, c.OS, "")
 	default:
 		r.Found += sprintf(", default OpenVPN build %s", filepath.Dir(target))
 	}
@@ -76,7 +71,7 @@ func (c *Checker) checkTunnelblick(ctx context.Context) Result {
 	}
 	values, err := plistStrings([]byte(prefs))
 	if err != nil {
-		r.note("cannot read Tunnelblick's preferences: %v", err)
+		r.note("Tunnelblick's preferences could not be read: %v.", err)
 		return r
 	}
 	var names []string
@@ -95,13 +90,10 @@ func (c *Checker) checkTunnelblick(ctx context.Context) Result {
 		build := opensslBuild.FindStringSubmatch(value)
 		switch {
 		case build == nil:
-			r.note("connection %q uses OpenVPN version %q; check that it is an openssl-%s build", connection, value, m.MinOpenSSLVersion)
+			r.note("Connection %q uses OpenVPN version %q; check that it is an openssl-%s build.", connection, value, m.MinOpenSSLVersion)
 		case !atLeast(build[1], m.MinOpenSSLVersion):
-			r.raise(StatusFail)
-			r.note("connection %q uses OpenVPN version %s, with OpenSSL %s, older than %s", connection, value, build[1], m.MinOpenSSLVersion)
-			if r.Fix == "" {
-				r.Fix = buildFix
-			}
+			r.problem(StatusFail, "Connection %q uses OpenVPN %s with OpenSSL %s, which has no post-quantum key exchange.", connection, value, build[1])
+			r.instruct(m.Tunnelblick.BuildFix.fix(c.OS, ""))
 		}
 	}
 	return r
@@ -111,10 +103,11 @@ func (c *Checker) checkOpenVPN(ctx context.Context) Result {
 	minimum := c.Manifest.VPN.MinOpenSSLVersion
 	path, stdout, stderr, err := c.runFirst(ctx, "openvpn", "--version")
 	if errors.Is(err, errNotFound) {
-		return skipped(KindVPN, KindVPN, "openvpn is not on PATH")
+		return skipped(KindVPN, KindVPN, "OpenVPN", "openvpn is not on PATH")
 	}
-	r := newResult(KindVPN, KindVPN)
-	install := c.Manifest.VPN.OpenVPN.Install.fix(c.OS, "")
+	r := newResult(KindVPN, KindVPN, "OpenVPN")
+	r.Path = path
+	instructions := c.Manifest.VPN.OpenVPN.Instructions.fix(c.OS, "")
 	// openvpn 2.5 and older exit 1 after printing their version.
 	output := stdout + stderr
 	library := ""
@@ -125,20 +118,19 @@ func (c *Checker) checkOpenVPN(ctx context.Context) Result {
 		}
 	}
 	if library == "" {
-		r.raise(StatusWarn)
 		r.Found = path + ": cannot tell its TLS library"
 		if err != nil {
 			r.Found += sprintf(" (%v)", err)
 		}
-		r.Fix = install
+		r.problem(StatusWarn, "openvpn's TLS library is unknown.")
+		r.instruct(instructions)
 		return r
 	}
 	lib, ok := tlsLibraryOK(library, minimum)
 	r.Found = sprintf("%s: %s, %s", path, strings.TrimSpace(firstLine(output)), lib)
 	if !ok {
-		r.raise(StatusFail)
-		r.note("%s is not OpenSSL %s or newer, so the VPN has no hybrid key exchange", lib, minimum)
-		r.Fix = install
+		r.problem(StatusFail, "openvpn uses %s, which has no post-quantum key exchange. Use openvpn with OpenSSL %s or newer.", lib, minimum)
+		r.instruct(instructions)
 	}
 	return r
 }

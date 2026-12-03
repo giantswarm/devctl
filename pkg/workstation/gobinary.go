@@ -15,29 +15,27 @@ func (c *Checker) checkGoBinary(ctx context.Context, t Tool) Result {
 	id := KindGoBinary + "/" + t.Name
 	paths := c.lookPathAll(t.Name)
 	if len(paths) == 0 {
-		return skipped(id, KindGoBinary, t.Name+" is not on PATH")
+		return skipped(id, KindGoBinary, t.Name, t.Name+" is not on PATH")
 	}
 	minGo := t.MinGoVersion
 	if minGo == "" {
 		minGo = c.Manifest.GoBinaries.MinGoVersion
 	}
 
-	r := newResult(id, KindGoBinary)
+	r := newResult(id, KindGoBinary, t.Name)
 	for i, p := range paths {
 		cp := c.inspectCopy(p, minGo)
 		cp.Shadowed = i > 0
 		r.Copies = append(r.Copies, cp)
 	}
 	first := &r.Copies[0]
-	install := t.Install.fix(c.OS, t.Docs)
+	r.Path = first.Path
 
 	switch {
 	case first.Error != "":
-		r.raise(StatusWarn)
-		r.note("%s: cannot read the Go build information (%s), so whether it offers hybrid key exchange is unknown", first.Path, first.Error)
+		r.problem(StatusWarn, "This is not a Go binary, so whether it offers hybrid key exchange is unknown.")
 	case !first.HybridKex:
-		r.raise(StatusFail)
-		r.note("%s: %s", first.Path, kexProblem(*first, minGo))
+		r.problem(StatusFail, "%s", kexProblem(*first, minGo))
 	}
 
 	outdated := false
@@ -52,46 +50,67 @@ func (c *Checker) checkGoBinary(ctx context.Context, t Tool) Result {
 		}
 		switch {
 		case first.Version == "":
-			r.note("%s: cannot tell its version; %s or newer is required", first.Path, t.MinVersion)
+			r.note("Its version is unknown; %s or newer is required.", t.MinVersion)
 		case !atLeast(first.Version, t.MinVersion):
 			outdated = true
-			r.raise(StatusWarn)
-			r.note("%s: version %s is older than the required %s", first.Path, first.Version, t.MinVersion)
+			r.problem(StatusWarn, "Version %s is older than the required %s.", first.Version, t.MinVersion)
 		}
+	}
+	r.Found = describeCopy(*first)
+	if n := len(r.Copies) - 1; n > 0 {
+		r.Found += sprintf(" (%d more on PATH)", n)
+	}
+
+	stale := first.Error == "" && (!first.HybridKex || outdated)
+	if stale {
+		// A newer copy later on PATH runs once the stale first one is
+		// gone; otherwise update, and remove the stale copy when the update
+		// installs elsewhere.
+		newer := ""
+		for _, cp := range r.Copies[1:] {
+			if cp.HybridKex && (t.MinVersion == "" || cp.Version == "" || atLeast(cp.Version, t.MinVersion)) {
+				newer = cp.Path
+				break
+			}
+		}
+		switch {
+		case newer != "":
+			r.note("%s is up to date and runs once this copy is removed.", newer)
+			r.run(removeCommand(first.Path))
+		default:
+			r.install(t.Install, c.OS, t.Docs)
+			if installsElsewhere(t.Install[c.OS], *first) {
+				r.run(removeCommand(first.Path))
+			}
+		}
+	} else if first.Error != "" {
+		r.install(t.Install, c.OS, t.Docs)
 	}
 
 	for _, cp := range r.Copies[1:] {
 		if cp.Error == "" && !cp.HybridKex {
-			r.raise(StatusWarn)
-			r.note("%s: shadowed copy built with %s, without hybrid key exchange; remove it: %s", cp.Path, displayGo(cp.GoVersion), removeCommand(cp.Path))
+			r.problem(StatusWarn, "A shadowed copy at %s is built with %s, without hybrid key exchange.", cp.Path, displayGo(cp.GoVersion))
+			r.run(removeCommand(cp.Path))
 		}
-	}
-
-	r.Found = describeCopy(*first)
-	if r.Status != StatusOK {
-		r.Fix = install
-		// A stale Go binary first on PATH shadows a newer copy, an existing
-		// one or the one the install puts elsewhere on PATH.
-		if first.Error == "" && (!first.HybridKex || outdated) {
-			newer := ""
-			for _, cp := range r.Copies[1:] {
-				if cp.HybridKex && (t.MinVersion == "" || cp.Version == "" || atLeast(cp.Version, t.MinVersion)) {
-					newer = cp.Path
-					break
-				}
-			}
-			if newer != "" {
-				r.Fix = removeCommand(first.Path)
-				r.note("%s is newer and runs once %s is removed", newer, first.Path)
-			} else {
-				r.note("if the update installs %s elsewhere on PATH, remove this copy so it does not shadow it: %s", t.Name, removeCommand(first.Path))
-			}
-		}
-	}
-	if n := len(r.Copies) - 1; n > 0 {
-		r.Found += sprintf(" (%d more on PATH)", n)
 	}
 	return r
+}
+
+// installsElsewhere reports whether install puts the tool somewhere other
+// than cp: a package manager's install, when cp is not that package
+// manager's. A self-update, `tsh update` or `go install` replaces or
+// installs where it decides, so it is not judged.
+func installsElsewhere(install string, cp Copy) bool {
+	where := strings.ToLower(cp.Path + " " + cp.Target)
+	switch {
+	case strings.HasPrefix(install, "brew "):
+		return !strings.Contains(where, "/cellar/") && !strings.Contains(where, "/caskroom/")
+	case strings.HasPrefix(install, "winget "):
+		return !strings.Contains(where, `\winget\`)
+	case strings.HasPrefix(install, "kubectl krew "):
+		return !strings.Contains(where, "/.krew/") && !strings.Contains(where, `\.krew\`)
+	}
+	return false
 }
 
 func (c *Checker) inspectCopy(path, minGo string) Copy {
@@ -133,9 +152,9 @@ func mlkemDisabled(bi *buildinfo.BuildInfo) bool {
 
 func kexProblem(cp Copy, minGo string) string {
 	if atLeast(cp.GoVersion, minGo) {
-		return sprintf("built with %s, but its default GODEBUG sets tlsmlkem=0, so it offers no hybrid key exchange", displayGo(cp.GoVersion))
+		return sprintf("Built with %s, but its default GODEBUG sets tlsmlkem=0, so it offers no hybrid key exchange.", displayGo(cp.GoVersion))
 	}
-	return sprintf("built with %s, older than Go %s, so it offers no hybrid key exchange", displayGo(cp.GoVersion), minGo)
+	return sprintf("Built with %s, older than Go %s, so it offers no hybrid key exchange.", displayGo(cp.GoVersion), minGo)
 }
 
 func describeCopy(cp Copy) string {

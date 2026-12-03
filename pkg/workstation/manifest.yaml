@@ -5,7 +5,9 @@
 # exchange we control uses hybrid ML-KEM (X25519MLKEM768 for TLS,
 # mlkem768x25519-sha256 for SSH). See docs/workstation.md.
 #
-# install and fix are keyed by GOOS (darwin, linux, windows). An OS without an
+# Fixes are keyed by GOOS (darwin, linux, windows). install, fix and the
+# openssl and curl entries are commands, one per line, printed as one block
+# to copy; configFix, buildFix and instructions are text. An OS without an
 # entry gets docs, the page that says how to install the tool there.
 
 goBinaries:
@@ -106,16 +108,24 @@ tls:
   # The first OpenSSL release with ML-KEM.
   minOpenSSLVersion: "3.5"
   openssl:
-    darwin: brew install openssl@3 && echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.zshrc
-    linux: brew install openssl@3 && echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.bashrc
+    darwin: |
+      brew install openssl@3
+      echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.zshrc
+    linux: |
+      brew install openssl@3
+      echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.bashrc
     windows: winget install --id ShiningLight.OpenSSL.Light
   curl:
-    darwin: brew install curl && echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
-    linux: brew install curl && echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.bashrc
+    darwin: |
+      brew install curl
+      echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
+    linux: |
+      brew install curl
+      echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.bashrc
     windows: winget install --id cURL.cURL
   # macOS: git's HTTPS helper links the system libcurl (LibreSSL).
   gitHTTPS:
-    darwin: "use SSH remotes for GitHub: git config --global url.\"git@github.com:\".insteadOf \"https://github.com/\""
+    darwin: git config --global url."git@github.com:".insteadOf "https://github.com/"
 
 teleport:
   pingURL: https://teleport.giantswarm.io/webapi/ping
@@ -136,7 +146,7 @@ vpn:
     buildFix:
       darwin: "in Tunnelblick, open VPN Details > Configurations > <connection> > Settings > Advanced > OpenVPN version, and choose an openssl-3.5 build (or the default)"
   openvpn:
-    install:
+    instructions:
       linux: "update openvpn with your distribution's package manager, e.g. sudo apt install --only-upgrade openvpn or sudo dnf upgrade openvpn"
 
 cloudCLIs:
@@ -155,7 +165,12 @@ cloudCLIs:
 
 sshKeys:
   minRSABits: 3072
-  fix:
-    darwin: ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 && gh ssh-key add ~/.ssh/id_ed25519.pub
-    linux: ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 && gh ssh-key add ~/.ssh/id_ed25519.pub
-    windows: ssh-keygen -t ed25519 -f $env:USERPROFILE\.ssh\id_ed25519; gh ssh-key add $env:USERPROFILE\.ssh\id_ed25519.pub
+  # The key type a key used for GitHub is replaced with, until GitHub
+  # accepts hybrid keys, and the one for any other use when ssh can make it.
+  gitHubKeyType: ed25519
+  hybridKeyType: mldsa44-ed25519
+  # GitHub's public lists of a user's keys, read to tell GitHub keys from
+  # others; {login} is the user's GitHub login.
+  gitHubKeys:
+    authentication: /users/{login}/keys
+    signing: /users/{login}/ssh_signing_keys

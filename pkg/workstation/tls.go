@@ -13,21 +13,21 @@ func (c *Checker) checkOpenSSL(ctx context.Context) Result {
 	minimum := c.Manifest.TLS.MinOpenSSLVersion
 	path, stdout, _, err := c.runFirst(ctx, "openssl", "version")
 	if errors.Is(err, errNotFound) {
-		return skipped(KindOpenSSL, KindOpenSSL, "openssl is not on PATH")
+		return skipped(KindOpenSSL, KindOpenSSL, "openssl", "openssl is not on PATH")
 	}
-	r := newResult(KindOpenSSL, KindOpenSSL)
+	r := newResult(KindOpenSSL, KindOpenSSL, "openssl")
+	r.Path = path
 	line := strings.TrimSpace(firstLine(stdout))
 	if err != nil {
-		r.raise(StatusFail)
 		r.Found = sprintf("%s: openssl version failed: %v", path, err)
-		r.Fix = c.Manifest.TLS.OpenSSL.fix(c.OS, "")
+		r.problem(StatusFail, "openssl version failed, so its TLS library is unknown.")
+		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
 		return r
 	}
 	r.Found = path + ": " + line
 	if lib, ok := tlsLibraryOK(line, minimum); !ok {
-		r.raise(StatusFail)
-		r.note("%s is not OpenSSL %s or newer, so it has no ML-KEM", lib, minimum)
-		r.Fix = c.Manifest.TLS.OpenSSL.fix(c.OS, "")
+		r.problem(StatusFail, "This openssl is %s, which has no post-quantum key exchange. Use OpenSSL %s or newer.", c.describeLibrary(path, lib), minimum)
+		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
 	}
 	return r
 }
@@ -37,28 +37,37 @@ func (c *Checker) checkCurl(ctx context.Context) Result {
 	minimum := c.Manifest.TLS.MinOpenSSLVersion
 	path, stdout, _, err := c.runFirst(ctx, "curl", "-V")
 	if errors.Is(err, errNotFound) {
-		return skipped(KindCurl, KindCurl, "curl is not on PATH")
+		return skipped(KindCurl, KindCurl, "curl", "curl is not on PATH")
 	}
-	r := newResult(KindCurl, KindCurl)
+	r := newResult(KindCurl, KindCurl, "curl")
+	r.Path = path
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: curl -V failed: %v", path, err)
+		r.problem(StatusWarn, "curl -V failed, so its TLS library is unknown.")
 		return r
 	}
 	lib := curlTLSLibrary(firstLine(stdout))
 	if lib == "" {
-		r.raise(StatusWarn)
 		r.Found = path + ": cannot tell its TLS library"
-		r.Fix = c.Manifest.TLS.Curl.fix(c.OS, "")
+		r.problem(StatusWarn, "curl's TLS library is unknown. Use curl with OpenSSL %s or newer.", minimum)
+		r.install(c.Manifest.TLS.Curl, c.OS, "")
 		return r
 	}
 	r.Found = path + ": " + lib
-	if _, ok := tlsLibraryOK(lib, minimum); !ok {
-		r.raise(StatusWarn)
-		r.note("%s is not OpenSSL %s or newer; curl may offer no hybrid key exchange", lib, minimum)
-		r.Fix = c.Manifest.TLS.Curl.fix(c.OS, "")
+	if name, ok := tlsLibraryOK(lib, minimum); !ok {
+		r.problem(StatusWarn, "This version of curl is insecure, as it uses %s. Use curl with OpenSSL %s or newer.", c.describeLibrary(path, name), minimum)
+		r.install(c.Manifest.TLS.Curl, c.OS, "")
 	}
 	return r
+}
+
+// describeLibrary names a TLS library for a person: the one macOS ships
+// as "the macOS LibreSSL".
+func (c *Checker) describeLibrary(path, lib string) string {
+	if c.OS == darwin && strings.HasPrefix(lib, "LibreSSL") && strings.HasPrefix(path, "/usr/bin/") {
+		return "the macOS LibreSSL"
+	}
+	return lib
 }
 
 // tlsLibraryOK reports whether a library banner ("OpenSSL 3.5.1",
@@ -106,32 +115,34 @@ const systemLibcurl = "/usr/lib/libcurl"
 // checkGitHTTPS checks, on macOS, whether git's HTTPS helper links the
 // system libcurl and so speaks TLS through LibreSSL.
 func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
-	if c.OS != "darwin" {
-		return skipped(KindGitHTTPS, KindGitHTTPS, "only checked on macOS")
+	const title = "git over HTTPS"
+	if c.OS != darwin {
+		return skipped(KindGitHTTPS, KindGitHTTPS, title, "only checked on macOS")
 	}
 	git := c.lookPath("git")
 	if git == "" {
-		return skipped(KindGitHTTPS, KindGitHTTPS, "git is not on PATH")
+		return skipped(KindGitHTTPS, KindGitHTTPS, title, "git is not on PATH")
 	}
 	// Apple's /usr/bin/git is a shim: without the Command Line Tools,
 	// running it opens their installer.
 	if git == "/usr/bin/git" {
 		if _, _, err := c.Run(ctx, "/usr/bin/xcode-select", "-p"); err != nil {
-			return skipped(KindGitHTTPS, KindGitHTTPS, "/usr/bin/git: the Command Line Tools are not installed")
+			return skipped(KindGitHTTPS, KindGitHTTPS, title, "/usr/bin/git: the Command Line Tools are not installed")
 		}
 	}
-	r := newResult(KindGitHTTPS, KindGitHTTPS)
+	r := newResult(KindGitHTTPS, KindGitHTTPS, title)
+	r.Path = git
 	execPath, _, err := c.Run(ctx, git, "--exec-path")
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: git --exec-path failed: %v", git, err)
+		r.problem(StatusWarn, "git --exec-path failed, so the TLS library git uses for HTTPS is unknown.")
 		return r
 	}
 	helper := filepath.Join(strings.TrimSpace(execPath), "git-remote-https")
 	libs, err := c.ImportedLibraries(helper)
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: cannot read the libraries it links: %v", helper, err)
+		r.problem(StatusWarn, "The TLS library git uses for HTTPS is unknown.")
 		return r
 	}
 	for _, lib := range libs {
@@ -140,9 +151,8 @@ func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
 		}
 		r.Found = sprintf("%s links %s", helper, lib)
 		if strings.HasPrefix(lib, systemLibcurl) {
-			r.raise(StatusWarn)
-			r.note("the system libcurl uses LibreSSL, so git over HTTPS offers no hybrid key exchange")
-			r.Fix = c.Manifest.TLS.GitHTTPS.fix(c.OS, "")
+			r.problem(StatusWarn, "git uses the macOS LibreSSL for HTTPS, which is insecure. Use SSH remotes for GitHub.")
+			r.install(c.Manifest.TLS.GitHTTPS, c.OS, "")
 		}
 		return r
 	}

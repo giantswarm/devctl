@@ -36,19 +36,22 @@ Checks:
   vpn               Tunnelblick and its OpenVPN builds (macOS), openvpn's
                     OpenSSL (Linux)
   cloud-cli/<tool>  best effort: the OpenSSL of the Python behind aws and az
-  ssh-keys          information: the key types in ~/.ssh/*.pub and the
-                    agent, RSA under 3072 bits flagged
+  ssh-keys          the keys in ~/.ssh/*.pub and the agent; RSA under 3072
+                    bits and DSA are flagged, with a replacement that
+                    depends on whether the key is on your GitHub account
 
 Each check is ok, warn, fail or skipped (not installed, or not applicable on
-this OS). Every warn and fail names the command, or the steps, that fix it.
+this OS). Every warn and fail names the fix as one block of commands to copy.
 
 The command is read-only: it never installs, changes or deletes anything. It
 runs the tools it checks only to print their versions. No results leave the
-machine; the only request it makes, besides devctl's own version check, is to
-the Teleport cluster's public ping endpoint for its version.
+machine. Besides devctl's own version check it reads the Teleport cluster's
+public ping endpoint for its version and, when a key is weak, the public SSH
+keys of your GitHub account (your devctl or gh login), to compare them here.
 
-Output: a table, or with --output json one JSON document (see
-docs/workstation.md for its schema).
+Output: what needs to be done, check by check, and one line counting the
+checks that are OK or skipped; with --output json one JSON document with
+every check's details (see docs/workstation.md for its schema).
 
 Exit codes:
   0  no check failed (warnings allowed)

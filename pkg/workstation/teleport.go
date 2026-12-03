@@ -17,22 +17,22 @@ func (c *Checker) checkTeleport(ctx context.Context) Result {
 	m := c.Manifest.Teleport
 	path := c.lookPath("tsh")
 	if path == "" {
-		return skipped(KindTeleport, KindTeleport, "tsh is not on PATH")
+		return skipped(KindTeleport, KindTeleport, "Teleport (tsh)", "tsh is not on PATH")
 	}
-	r := newResult(KindTeleport, KindTeleport)
-	fix := m.Fix.fix(c.OS, "")
+	r := newResult(KindTeleport, KindTeleport, "Teleport (tsh)")
+	r.Path = path
 
 	client, err := c.tshVersion(ctx, path)
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: cannot tell its version: %v", path, err)
-		r.Fix = fix
+		r.problem(StatusWarn, "The version of tsh is unknown, so whether it matches the cluster's is unknown.")
+		r.install(m.Fix, c.OS, "")
 		return r
 	}
 	server, err := c.teleportServerVersion(ctx, m.PingURL)
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: tsh %s; cannot read the cluster's version: %v", path, client, err)
+		r.problem(StatusWarn, "The cluster's version could not be read (%v), so whether tsh %s matches it is unknown.", err, client)
 		return r
 	}
 	r.Found = sprintf("%s: tsh %s, cluster %s", path, client, server)
@@ -40,13 +40,11 @@ func (c *Checker) checkTeleport(ctx context.Context) Result {
 	sv, _ := parseVersion(server)
 	switch cmp := version(cv[:min(2, len(cv))]).compare(sv[:min(2, len(sv))]); {
 	case cmp < 0:
-		r.raise(StatusFail)
-		r.note("tsh is behind the cluster: its major and minor version must match the cluster's")
-		r.Fix = fix
+		r.problem(StatusFail, "tsh %s is older than the cluster's %s. Its major and minor version must match the cluster's.", client, server)
+		r.install(m.Fix, c.OS, "")
 	case cmp > 0:
-		r.raise(StatusWarn)
-		r.note("tsh is ahead of the cluster: its major and minor version must match the cluster's")
-		r.Fix = fix
+		r.problem(StatusWarn, "tsh %s is newer than the cluster's %s. Its major and minor version must match the cluster's.", client, server)
+		r.install(m.Fix, c.OS, "")
 	}
 	return r
 }

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"sigs.k8s.io/yaml"
 )
@@ -79,7 +80,7 @@ type Tunnelblick struct {
 }
 
 type OpenVPN struct {
-	Install PerOS `json:"install"`
+	Instructions PerOS `json:"instructions"`
 }
 
 type CloudCLIs struct {
@@ -88,8 +89,16 @@ type CloudCLIs struct {
 }
 
 type SSHKeys struct {
-	MinRSABits int   `json:"minRSABits"`
-	Fix        PerOS `json:"fix"`
+	MinRSABits    int        `json:"minRSABits"`
+	GitHubKeyType string     `json:"gitHubKeyType"`
+	HybridKeyType string     `json:"hybridKeyType"`
+	GitHubKeys    GitHubKeys `json:"gitHubKeys"`
+}
+
+// GitHubKeys are the API paths of a user's public SSH keys.
+type GitHubKeys struct {
+	Authentication string `json:"authentication"`
+	Signing        string `json:"signing"`
 }
 
 // DefaultManifest is the manifest released with this devctl.
@@ -142,6 +151,14 @@ func (m Manifest) validate() error {
 	}
 	if m.SSHKeys.MinRSABits <= 0 {
 		errs = append(errs, errors.New("sshKeys.minRSABits must be positive"))
+	}
+	if m.SSHKeys.GitHubKeyType == "" || m.SSHKeys.HybridKeyType == "" {
+		errs = append(errs, errors.New("sshKeys: gitHubKeyType and hybridKeyType are required"))
+	}
+	for _, p := range []string{m.SSHKeys.GitHubKeys.Authentication, m.SSHKeys.GitHubKeys.Signing} {
+		if !strings.Contains(p, "{login}") {
+			errs = append(errs, fmt.Errorf("sshKeys.gitHubKeys: %q has no {login}", p))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -12,62 +12,62 @@ import (
 // host does not drop it.
 func (c *Checker) checkOpenSSH(ctx context.Context) []Result {
 	m := c.Manifest.OpenSSH
-	install := m.Install.fix(c.OS, "")
 
 	path, stdout, stderr, err := c.runFirst(ctx, "ssh", "-V")
 	if errors.Is(err, errNotFound) {
 		return []Result{
-			skipped(KindOpenSSH, KindOpenSSH, "ssh is not on PATH"),
-			skipped(KindSSHKex, KindSSHKex, "ssh is not on PATH"),
+			skipped(KindOpenSSH, KindOpenSSH, "OpenSSH", "ssh is not on PATH"),
+			skipped(KindSSHKex, KindSSHKex, "SSH key exchange", "ssh is not on PATH"),
 		}
 	}
 
-	version := newResult(KindOpenSSH, KindOpenSSH)
+	version := newResult(KindOpenSSH, KindOpenSSH, "OpenSSH")
+	version.Path = path
 	banner := strings.TrimSpace(firstLine(stderr + stdout))
-	switch {
+	switch v, ok := parseVersion(banner); {
 	case err != nil:
-		version.raise(StatusFail)
 		version.Found = sprintf("%s: ssh -V failed: %v", path, err)
-		version.Fix = install
-	case !atLeast(banner, m.MinVersion):
-		version.raise(StatusFail)
+		version.problem(StatusFail, "ssh -V failed, so its version is unknown.")
+		version.install(m.Install, c.OS, "")
+	case !ok || !atLeast(banner, m.MinVersion):
 		version.Found = sprintf("%s: %s", path, banner)
-		version.note("OpenSSH %s or newer is required", m.MinVersion)
-		version.Fix = install
+		version.problem(StatusFail, "OpenSSH %s is older than the required %s.", v, m.MinVersion)
+		version.install(m.Install, c.OS, "")
 	default:
 		version.Found = sprintf("%s: %s", path, banner)
 	}
 
-	kex := newResult(KindSSHKex, KindSSHKex)
+	kex := newResult(KindSSHKex, KindSSHKex, "SSH key exchange")
+	kex.Path = path
 	supported, _, err := c.Run(ctx, path, "-Q", "kex")
 	if err != nil {
-		kex.raise(StatusFail)
 		kex.Found = sprintf("ssh -Q kex failed: %v", err)
-		kex.Fix = install
+		kex.problem(StatusFail, "ssh -Q kex failed, so whether it supports %s is unknown.", m.Kex)
+		kex.install(m.Install, c.OS, "")
 		return []Result{version, kex}
 	}
 	if !slices.Contains(strings.Fields(supported), m.Kex) {
-		kex.raise(StatusFail)
 		kex.Found = sprintf("%s does not support %s", path, m.Kex)
-		kex.Fix = install
+		kex.problem(StatusFail, "This ssh has no hybrid post-quantum key exchange (%s).", m.Kex)
+		kex.install(m.Install, c.OS, "")
 		return []Result{version, kex}
 	}
 	config, _, err := c.Run(ctx, path, "-G", m.Host)
 	if err != nil {
-		kex.raise(StatusWarn)
 		kex.Found = sprintf("%s supports %s; ssh -G %s failed: %v", path, m.Kex, m.Host, err)
+		kex.problem(StatusWarn, "ssh -G %s failed, so whether your configuration keeps %s is unknown.", m.Host, m.Kex)
 		return []Result{version, kex}
 	}
 	algorithms := configValue(config, "kexalgorithms")
 	switch {
 	case !slices.Contains(strings.Split(algorithms, ","), m.Kex):
-		kex.raise(StatusFail)
-		kex.Found = sprintf("the configuration for %s drops %s: KexAlgorithms %s", m.Host, m.Kex, algorithms)
-		kex.Fix = m.ConfigFix.fix(c.OS, "")
+		kex.Found = sprintf("KexAlgorithms for %s: %s", m.Host, algorithms)
+		kex.problem(StatusFail, "Your SSH configuration for %s leaves out the hybrid post-quantum key exchange %s.", m.Host, m.Kex)
+		kex.instruct(m.ConfigFix.fix(c.OS, ""))
 	default:
 		kex.Found = sprintf("%s is offered for %s", m.Kex, m.Host)
 		if first, _, _ := strings.Cut(algorithms, ","); first != m.Kex {
-			kex.note("%s is offered, but %s comes first, so a server supporting both may pick it", m.Kex, first)
+			kex.note("%s is offered, but %s comes first, so a server supporting both may pick it.", m.Kex, first)
 		}
 	}
 	return []Result{version, kex}

@@ -12,7 +12,11 @@ The client decides whether a connection can use hybrid key exchange, because the
 
 - It's read-only. It never installs, updates, changes or deletes anything. It only prints commands for you to run.
 - It runs the tools it checks only to print their versions (`ssh -V`, `openssl version`, `tsh version --client`, and similar). It reads Go binaries' versions from their build information without running them.
-- No results leave the machine. The only network request it makes is a GET to the Teleport cluster's public ping endpoint (`https://teleport.giantswarm.io/webapi/ping`) to read the cluster's version. The request carries nothing about the machine. Like every devctl command, it also runs devctl's version check, which reads the latest devctl release from GitHub.
+- No results leave the machine. It makes two kinds of read-only requests, and neither carries anything about the machine:
+  - A GET to the Teleport cluster's public ping endpoint (`https://teleport.giantswarm.io/webapi/ping`), to read the cluster's version.
+  - When an SSH key is weak, GETs of the public SSH keys of your GitHub account (`/users/<login>/keys` and `/users/<login>/ssh_signing_keys`), which GitHub publishes for every account. The keys are compared on the machine. The login comes from `devctl auth login`, or from `gh` when devctl has none; without either, the check says so and names both possible replacements.
+
+  Like every devctl command, it also runs devctl's version check, which reads the latest devctl release from GitHub.
 - devctl refuses to run while it's outdated (exit 7, `devctl version update`), so the manifest the checks follow can't go stale on a laptop.
 
 ## The checks
@@ -28,7 +32,7 @@ The client decides whether a connection can use hybrid key exchange, because the
 | `teleport` | `tsh`'s version against the cluster's `server_version`. | `tsh`'s major and minor version are behind the cluster's. Ahead of the cluster is a warning, and so is a cluster that can't be reached. |
 | `vpn` | macOS: the Tunnelblick version, its default OpenVPN build and every connection's OpenVPN version setting. Linux: the OpenSSL in `openvpn --version`. | Tunnelblick is older than 10.0.3, or an OpenVPN build in use links OpenSSL older than 3.5. |
 | `cloud-cli/<tool>` | Best effort: the OpenSSL of the Python that `aws` and `az` run, found through their wrapper script. A CLI that bundles Python in a binary is skipped. | That OpenSSL is older than 3.5. |
-| `ssh-keys` | For information only: the key types in `~/.ssh/*.pub` and in the agent (`ssh-add -L`). | Never fails. RSA keys under 3072 bits and DSA keys are a warning. Ed25519 and ECDSA keys are reported but not flagged, because GitHub doesn't accept post-quantum keys yet. Certificates, such as Teleport's, are reported but not flagged. |
+| `ssh-keys` | The keys in `~/.ssh/*.pub` and in the agent (`ssh-add -L`). A weak key is compared with the public keys of your GitHub account. | Never fails. RSA keys under 3072 bits and DSA keys are a warning. A key on your GitHub account is to be replaced with an Ed25519 key, because GitHub doesn't accept post-quantum keys yet; any other with a hybrid key (`mldsa44-ed25519`), or with Ed25519 when this ssh can't make one. Ed25519 and ECDSA keys aren't flagged. Certificates, and a key whose certificate is in the agent (Teleport's, after `tsh login`), aren't flagged either: their issuer replaces them. |
 
 A check is `skipped` when the tool isn't installed or the check doesn't apply on this OS.
 
@@ -44,26 +48,46 @@ The minimums, the list of CLIs and the fix commands are in the manifest [`pkg/wo
 
 ## Output
 
-By default the command prints a table with one row per check (check, status, what was found). Below it, each check that warns or fails gets its notes and the fix, and the last line gives the counts:
+By default the command prints what needs to be done: each check that fails, then each that warns. A finding names what it's about and its path, lists its problems, and gives its fix as one block of commands to copy, run in order. One line counts the checks that are OK or skipped; `--output json` has their details.
 
 ```nohighlight
-CHECK                     STATUS   FOUND
-go-binary/flux            fail     /usr/local/bin/flux: go1.23.6, version 2.5.1 (1 more on PATH)
-teleport                  fail     /usr/local/bin/tsh: tsh 18.6.1, cluster 18.11.13
-…
+flux
 
-go-binary/flux (fail)
-  /usr/local/bin/flux: built with go1.23.6, older than Go 1.24, so it offers no hybrid key exchange
-  /usr/local/bin/flux: version 2.5.1 is older than the required 2.7.0
-  /opt/homebrew/bin/flux is newer and runs once /usr/local/bin/flux is removed
-  fix: sudo rm /usr/local/bin/flux
+  Path /usr/local/bin/flux
 
-teleport (fail)
-  tsh is behind the cluster: its major and minor version must match the cluster's
-  fix: tsh update
+  - Built with go1.23.6, older than Go 1.24, so it offers no hybrid key exchange.
+  - Version 2.5.1 is older than the required 2.7.0.
 
-17 ok, 3 warn, 2 fail, 3 skipped
+  Fix:
+
+    brew install fluxcd/tap/flux
+    rm /usr/local/bin/flux
+
+Teleport (tsh)
+
+  Path /usr/local/bin/tsh
+
+  - tsh 18.6.1 is older than the cluster's 18.11.13. Its major and minor version must match the cluster's.
+
+  Fix:
+
+    tsh update
+
+curl
+
+  Path /usr/bin/curl
+
+  - This version of curl is insecure, as it uses the macOS LibreSSL. Use curl with OpenSSL 3.5 or newer.
+
+  Fix:
+
+    brew install curl
+    echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
+
+17 checks are OK, 3 were skipped.
 ```
+
+A stale copy of a CLI is removed in the same block when the update installs the tool elsewhere: `brew install` doesn't replace `/usr/local/bin/flux` unless that is Homebrew's own link. When a newer copy is already further down `PATH`, the fix is only the removal.
 
 ### JSON (`--output json`)
 
@@ -88,9 +112,12 @@ teleport (fail)
       "id": "go-binary/flux",
       "kind": "go-binary",
       "status": "fail",
+      "title": "flux",
+      "path": "/usr/local/bin/flux",
       "found": "/usr/local/bin/flux: go1.23.6, version 2.5.1 (1 more on PATH)",
-      "notes": ["/usr/local/bin/flux: built with go1.23.6, older than Go 1.24, so it offers no hybrid key exchange"],
-      "fix": "sudo rm /usr/local/bin/flux",
+      "problems": ["Built with go1.23.6, older than Go 1.24, so it offers no hybrid key exchange."],
+      "notes": ["/opt/homebrew/bin/flux is up to date and runs once this copy is removed."],
+      "fix": {"commands": ["sudo rm /usr/local/bin/flux"]},
       "copies": [
         {"path": "/usr/local/bin/flux", "goVersion": "go1.23.6", "version": "2.5.1", "hybridKex": false, "shadowed": false},
         {"path": "/opt/homebrew/bin/flux", "target": "/opt/homebrew/Cellar/flux/2.8.0/bin/flux", "goVersion": "go1.27.1", "version": "2.8.0", "hybridKex": true, "shadowed": true}
@@ -111,8 +138,11 @@ teleport (fail)
 | `checks[].id` | Unique in the document: the kind, followed by `/<tool>` for the checks of one tool. |
 | `checks[].kind` | One of `go-binary`, `openssh`, `openssh-kex`, `openssl`, `curl`, `git-https`, `teleport`, `vpn`, `cloud-cli` and `ssh-keys`. |
 | `checks[].status` | `ok`, `warn`, `fail` or `skipped`. |
+| `checks[].title` | What the check is about, for a person: `flux`, `curl`, `SSH keys`. |
+| `checks[].path` | The file the check is about, such as the copy that runs or the app. Absent when there's none. |
 | `checks[].found` | What was found, in one line. |
-| `checks[].notes` | Further findings, one sentence each. Always a list, possibly empty. |
-| `checks[].fix` | The command, or the steps, for this OS. Empty when the status is `ok` or `skipped`. When there's no command for this OS, it starts with `see ` and gives a URL. |
+| `checks[].problems` | What's wrong, one sentence each. Always a list, empty on `ok` and `skipped`. |
+| `checks[].notes` | Further information, one sentence each. Always a list, possibly empty. |
+| `checks[].fix` | What to do on this OS. Absent on `ok` and `skipped`, and when nothing can be suggested. `commands` are run in order, as one block; `text` is an instruction when the fix isn't a command (a setting in an app, a URL when there's no command for this OS), or what to know about the commands. |
 | `checks[].copies[]` | `go-binary` only. Each entry is one copy on `PATH`: `path`, `target` (where a symlink resolves to), `goVersion`, `version`, `hybridKex`, `shadowed` (an earlier copy runs instead) and `error` (why the build information couldn't be read, for example because the copy isn't a Go binary). |
-| `checks[].keys[]` | `ssh-keys` only. Each entry is one public key: `source` (the `.pub` file, or `agent`), `type`, `bits` (RSA), `fingerprint` (SHA256), `certificate` and `weak`. Key comments aren't included. |
+| `checks[].keys[]` | `ssh-keys` only. Each entry is one public key: `source` (the `.pub` file, or `agent`), `file` (the key's `.pub` file, for a key in the agent the one with its fingerprint or the path the agent names it by), `comment` (keys in the agent only: the agent's name for the key), `type`, `bits` (RSA), `fingerprint` (SHA256, of the key inside a certificate), `certificate`, `certified` (a certificate for the key is in the agent), `weak`, and `github` (`authentication`, `signing` or `both` when the key is on your GitHub account; absent when it isn't, or when the account wasn't read: it's read only when a key is weak). Comments of keys in files aren't included. |

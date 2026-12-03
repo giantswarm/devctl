@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"debug/buildinfo"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
+
+// fix is a result's fix as one text: its commands, one per line, then its
+// text.
+func fix(r Result) string {
+	if r.Fix == nil {
+		return ""
+	}
+	s := strings.Join(r.Fix.Commands, "\n")
+	if r.Fix.Text != "" {
+		s = strings.TrimPrefix(s+"\n"+r.Fix.Text, "\n")
+	}
+	return s
+}
 
 // output is what a fake tool prints.
 type output struct {
@@ -199,7 +213,7 @@ func TestGoBinary(t *testing.T) {
 		f := newFakeMachine(t, "darwin")
 		f.goTool(f.bin(), "helm", "go1.27.4", "v4.3.2")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Status != StatusOK || r.Fix != "" || !r.Copies[0].HybridKex || r.Copies[0].Version != "4.3.2" {
+		if r.Status != StatusOK || fix(r) != "" || !r.Copies[0].HybridKex || r.Copies[0].Version != "4.3.2" {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -208,11 +222,9 @@ func TestGoBinary(t *testing.T) {
 		f := newFakeMachine(t, "darwin")
 		path := f.goTool(f.bin(), "helm", "go1.23.6", "")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Status != StatusFail || r.Fix != "brew install helm" {
-			t.Errorf("got %s fix %q", r.Status, r.Fix)
-		}
-		if !strings.Contains(strings.Join(r.Notes, "\n"), "rm "+path) {
-			t.Errorf("notes lack the removal of the stale copy: %q", r.Notes)
+		// The copy is no Homebrew one: the update leaves it shadowing.
+		if r.Status != StatusFail || fix(r) != "brew install helm\nrm "+path || r.Path != path {
+			t.Errorf("got %s fix %q", r.Status, fix(r))
 		}
 	})
 
@@ -220,8 +232,8 @@ func TestGoBinary(t *testing.T) {
 		f := newFakeMachine(t, "windows")
 		f.goTool(f.bin(), "helm", "go1.22.0", "")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Fix != "winget install --id Helm.Helm" {
-			t.Errorf("fix %q", r.Fix)
+		if !strings.HasPrefix(fix(r), "winget install --id Helm.Helm\n") {
+			t.Errorf("fix %q", fix(r))
 		}
 	})
 
@@ -229,8 +241,8 @@ func TestGoBinary(t *testing.T) {
 		f := newFakeMachine(t, "windows")
 		f.goTool(f.bin(), "cilium", "go1.22.0", "")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "cilium"))
-		if !strings.HasPrefix(r.Fix, "see https://") {
-			t.Errorf("fix %q", r.Fix)
+		if !strings.HasPrefix(fix(r), "see https://") {
+			t.Errorf("fix %q", fix(r))
 		}
 	})
 
@@ -238,8 +250,8 @@ func TestGoBinary(t *testing.T) {
 		f := newFakeMachine(t, "linux")
 		f.goTool(f.bin(), "helm", "go1.25.1", "", debug.BuildSetting{Key: "DefaultGODEBUG", Value: "asynctimerchan=1,tlsmlkem=0,x509keypairleaf=0"})
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Status != StatusFail || !strings.Contains(r.Notes[0], "tlsmlkem=0") {
-			t.Errorf("got %s %q", r.Status, r.Notes)
+		if r.Status != StatusFail || !strings.Contains(r.Problems[0], "tlsmlkem=0") {
+			t.Errorf("got %s %q", r.Status, r.Problems)
 		}
 	})
 
@@ -248,8 +260,8 @@ func TestGoBinary(t *testing.T) {
 		stale := f.goTool(f.bin(), "flux", "go1.23.6", "v2.5.1")
 		newer := f.goTool(f.bin(), "flux", "go1.27.1", "v2.8.0")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "flux"))
-		if r.Status != StatusFail || r.Fix != "rm "+stale {
-			t.Errorf("got %s fix %q", r.Status, r.Fix)
+		if r.Status != StatusFail || fix(r) != "rm "+stale {
+			t.Errorf("got %s fix %q", r.Status, fix(r))
 		}
 		if len(r.Copies) != 2 || r.Copies[0].Shadowed || !r.Copies[1].Shadowed || r.Copies[1].Path != newer {
 			t.Errorf("copies %+v", r.Copies)
@@ -264,8 +276,8 @@ func TestGoBinary(t *testing.T) {
 		f.goTool(f.bin(), "helm", "go1.27.1", "")
 		old := f.goTool(f.bin(), "helm", "go1.21.0", "")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Status != StatusWarn || !strings.Contains(r.Notes[0], old) {
-			t.Errorf("got %s %q", r.Status, r.Notes)
+		if r.Status != StatusWarn || !strings.Contains(r.Problems[0], old) || fix(r) != "rm "+old {
+			t.Errorf("got %s %q fix %q", r.Status, r.Problems, fix(r))
 		}
 	})
 
@@ -285,8 +297,8 @@ func TestGoBinary(t *testing.T) {
 		f.tool(f.bin(), "helm", "#!/bin/sh\nexec mise x -- helm \"$@\"\n")
 		f.goTool(f.bin(), "helm", "go1.27.1", "")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
-		if r.Status != StatusWarn || strings.Contains(r.Fix, "rm ") || !strings.Contains(r.Found, "not a Go binary") {
-			t.Errorf("got %s fix %q found %q", r.Status, r.Fix, r.Found)
+		if r.Status != StatusWarn || strings.Contains(fix(r), "rm ") || !strings.Contains(r.Found, "not a Go binary") {
+			t.Errorf("got %s fix %q found %q", r.Status, fix(r), r.Found)
 		}
 	})
 
@@ -295,8 +307,8 @@ func TestGoBinary(t *testing.T) {
 		path := f.goTool(f.bin(), "flux", "go1.24.6", "(devel)")
 		f.out("flux version 2.6.4\n", path, "--version")
 		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "flux"))
-		if r.Status != StatusWarn || r.Copies[0].Version != "2.6.4" || r.Fix != "brew install fluxcd/tap/flux" {
-			t.Errorf("got %s version %q fix %q", r.Status, r.Copies[0].Version, r.Fix)
+		if r.Status != StatusWarn || r.Copies[0].Version != "2.6.4" || !strings.HasPrefix(fix(r), "brew install fluxcd/tap/flux\n") {
+			t.Errorf("got %s version %q fix %q", r.Status, r.Copies[0].Version, fix(r))
 		}
 	})
 }
@@ -324,8 +336,8 @@ func TestOpenSSH(t *testing.T) {
 				if r.Status != tc.want[r.ID] {
 					t.Errorf("%s: %s, want %s (%s)", r.ID, r.Status, tc.want[r.ID], r.Found)
 				}
-				if r.Status == StatusFail && !strings.Contains(r.Fix, tc.fix) {
-					t.Errorf("%s: fix %q lacks %q", r.ID, r.Fix, tc.fix)
+				if r.Status == StatusFail && !strings.Contains(fix(r), tc.fix) {
+					t.Errorf("%s: fix %q lacks %q", r.ID, fix(r), tc.fix)
 				}
 			}
 		})
@@ -338,7 +350,7 @@ func TestTLS(t *testing.T) {
 		openssl := f.tool(f.bin(), "openssl", "")
 		f.out("LibreSSL 3.3.6\n", openssl, "version")
 		r := f.checker.checkOpenSSL(t.Context())
-		if r.Status != StatusFail || !strings.Contains(r.Fix, "openssl@3") {
+		if r.Status != StatusFail || !strings.Contains(fix(r), "openssl@3") {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -367,7 +379,7 @@ func TestTLS(t *testing.T) {
 		f.out("/opt/git-core\n", git, "--exec-path")
 		f.imports["/opt/git-core/git-remote-https"] = []string{"/usr/lib/libz.1.dylib", "/usr/lib/libcurl.4.dylib"}
 		r := f.checker.checkGitHTTPS(t.Context())
-		if r.Status != StatusWarn || !strings.Contains(r.Fix, "insteadOf") {
+		if r.Status != StatusWarn || !strings.Contains(fix(r), "insteadOf") {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -406,8 +418,8 @@ func TestTeleport(t *testing.T) {
 			if r.Status != tc.want {
 				t.Errorf("got %s (%s), want %s", r.Status, r.Found, tc.want)
 			}
-			if tc.want != StatusOK && r.Fix != "tsh update" {
-				t.Errorf("fix %q", r.Fix)
+			if tc.want != StatusOK && fix(r) != "tsh update" {
+				t.Errorf("fix %q", fix(r))
 			}
 		})
 	}
@@ -463,7 +475,7 @@ func TestTunnelblick(t *testing.T) {
 		f := newFakeMachine(t, "darwin")
 		newApp(t, f, "4.0.1 (build 5971)", "openvpn-2.6.12-openssl-3.0.15")
 		r := f.checker.checkVPN(t.Context())
-		if r.Status != StatusFail || r.Fix != "brew upgrade --cask tunnelblick" || len(r.Notes) != 2 {
+		if r.Status != StatusFail || fix(r) != "brew upgrade --cask tunnelblick" || len(r.Problems) != 2 {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -472,7 +484,7 @@ func TestTunnelblick(t *testing.T) {
 		newApp(t, f, "10.0.3", "openvpn-2.7.9-openssl-3.5.9")
 		f.out(prefs(`<key>gs-vpn-openvpnVersion</key><string>2.6.23-openssl-1.1.1w</string>`), "/usr/bin/defaults", "export", "net.tunnelblick.tunnelblick", "-")
 		r := f.checker.checkVPN(t.Context())
-		if r.Status != StatusFail || !strings.Contains(r.Notes[0], `"gs-vpn"`) || !strings.Contains(r.Fix, "OpenVPN version") {
+		if r.Status != StatusFail || !strings.Contains(r.Problems[0], `"gs-vpn"`) || !strings.Contains(fix(r), "OpenVPN version") {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -510,7 +522,7 @@ func TestCloudCLI(t *testing.T) {
 		f.tool(f.bin(), "az", "#!/usr/bin/env bash\n\""+python+"\" -Im azure.cli \"$@\"\n")
 		f.out("OpenSSL 3.0.15 3 Sep 2024\n", python, "-I", "-c", "import ssl; print(ssl.OPENSSL_VERSION)")
 		r := f.checker.checkCloudCLI(t.Context(), f.checker.Manifest.CloudCLIs.Tools[1])
-		if r.ID != "cloud-cli/az" || r.Status != StatusFail || r.Fix != "brew upgrade azure-cli" {
+		if r.ID != "cloud-cli/az" || r.Status != StatusFail || fix(r) != "brew upgrade azure-cli" {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -532,12 +544,17 @@ func TestCloudCLI(t *testing.T) {
 	})
 }
 
-func TestSSHKeys(t *testing.T) {
-	f := newFakeMachine(t, "linux")
-	dir := filepath.Join(f.checker.Home, ".ssh")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+// sshFixture is a home with SSH keys, an agent, and a GitHub account
+// serving the public keys of the login "me".
+type sshFixture struct {
+	f                         *fakeMachine
+	ed, rsa                   ssh.PublicKey
+	gitHubAuth, gitHubSigning []string
+}
+
+func newSSHFixture(t *testing.T) *sshFixture {
+	t.Helper()
+	x := &sshFixture{f: newFakeMachine(t, "linux")}
 	edPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -546,41 +563,149 @@ func TestSSHKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorized := func(k any) string {
-		pub, err := ssh.NewPublicKey(k)
+	if x.ed, err = ssh.NewPublicKey(edPub); err != nil {
+		t.Fatal(err)
+	}
+	if x.rsa, err = ssh.NewPublicKey(&rsaKey.PublicKey); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(x.f.checker.Home, ".ssh")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	x.write(t, "id_rsa.pub", authorized(x.rsa)+" me@laptop")
+	x.write(t, "broken.pub", "not a key")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var keys []string
+		switch r.URL.Path {
+		case "/users/me/keys":
+			keys = x.gitHubAuth
+		case "/users/me/ssh_signing_keys":
+			keys = x.gitHubSigning
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		var body []map[string]any
+		for i, k := range keys {
+			body = append(body, map[string]any{"id": 100 + i, "key": strings.TrimSpace(k)})
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	t.Cleanup(srv.Close)
+	x.f.checker.GitHubAPIURL = srv.URL
+	x.f.checker.GitHubLogin = func(context.Context) (string, string, error) { return "me", "", nil }
+	return x
+}
+
+func (x *sshFixture) write(t *testing.T, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(x.f.checker.Home, ".ssh", name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ssh puts an ssh that knows keyTypes and an ssh-add with agent on PATH.
+func (x *sshFixture) ssh(agent string, keyTypes ...string) {
+	dir := x.f.bin()
+	x.f.out(strings.Join(keyTypes, "\n"), x.f.tool(dir, "ssh", ""), "-Q", "key")
+	x.f.out(agent, x.f.tool(dir, "ssh-add", ""), "-L")
+}
+
+func authorized(pub ssh.PublicKey) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+}
+
+func TestSSHKeys(t *testing.T) {
+	t.Run("a GitHub key is replaced with Ed25519", func(t *testing.T) {
+		x := newSSHFixture(t)
+		x.gitHubAuth = []string{authorized(x.rsa)}
+		x.ssh(authorized(x.rsa)+" /home/me/.ssh/id_rsa\n", "ssh-ed25519", "ssh-mldsa44-ed25519")
+		r := x.f.checker.checkSSHKeys(t.Context())
+		if r.Status != StatusWarn || len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "~/.ssh/id_rsa.pub: an RSA key of 2048 bits, used to sign in to GitHub") {
+			t.Fatalf("got %s %q", r.Status, r.Problems)
+		}
+		want := "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519\ngh ssh-key add ~/.ssh/id_ed25519.pub\ngh ssh-key delete 100"
+		if fix(r) != want {
+			t.Errorf("fix %q, want %q", fix(r), want)
+		}
+		for _, k := range r.Keys {
+			if k.GitHub != GitHubAuthentication || !k.Weak {
+				t.Errorf("key %+v", k)
+			}
+		}
+	})
+
+	t.Run("an existing Ed25519 key registered for signing is reused", func(t *testing.T) {
+		x := newSSHFixture(t)
+		x.write(t, "id_ed25519.pub", authorized(x.ed))
+		x.gitHubSigning = []string{authorized(x.rsa), authorized(x.ed)}
+		x.ssh("")
+		r := x.f.checker.checkSSHKeys(t.Context())
+		want := "git config --global user.signingkey ~/.ssh/id_ed25519.pub\nThen delete the old signing key at https://github.com/settings/keys."
+		if fix(r) != want || !strings.Contains(r.Problems[0], "used to sign commits") {
+			t.Errorf("fix %q, problems %q", fix(r), r.Problems)
+		}
+	})
+
+	t.Run("a key not on GitHub is replaced with a hybrid key", func(t *testing.T) {
+		x := newSSHFixture(t)
+		x.ssh("", "ssh-ed25519", "ssh-mldsa44-ed25519")
+		r := x.f.checker.checkSSHKeys(t.Context())
+		if !strings.Contains(r.Problems[0], "not registered on GitHub") || !strings.HasPrefix(fix(r), "ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/id_mldsa44_ed25519\nAuthorize") {
+			t.Errorf("problems %q, fix %q", r.Problems, fix(r))
+		}
+	})
+
+	t.Run("an ssh without hybrid keys makes Ed25519", func(t *testing.T) {
+		x := newSSHFixture(t)
+		x.ssh("", "ssh-ed25519")
+		r := x.f.checker.checkSSHKeys(t.Context())
+		if !strings.HasPrefix(fix(r), "ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519\nThis ssh can't make post-quantum keys") {
+			t.Errorf("fix %q", fix(r))
+		}
+	})
+
+	t.Run("an unreadable GitHub account names both replacements", func(t *testing.T) {
+		x := newSSHFixture(t)
+		x.f.checker.GitHubLogin = func(context.Context) (string, string, error) { return "", "", errors.New("no GitHub login") }
+		x.ssh("", "ssh-mldsa44-ed25519")
+		r := x.f.checker.checkSSHKeys(t.Context())
+		if !strings.Contains(r.Problems[0], "or with an Ed25519 key if you use it for GitHub") || !strings.Contains(r.Notes[0], "no GitHub login") || !strings.Contains(fix(r), "For a key you use with GitHub") {
+			t.Errorf("problems %q, notes %q, fix %q", r.Problems, r.Notes, fix(r))
+		}
+	})
+
+	t.Run("a key certified in the agent is not flagged", func(t *testing.T) {
+		x := newSSHFixture(t)
+		if err := os.Remove(filepath.Join(x.f.checker.Home, ".ssh", "id_rsa.pub")); err != nil {
+			t.Fatal(err)
+		}
+		signer, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(make([]byte, 32)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(ssh.MarshalAuthorizedKey(pub))
-	}
-	for name, content := range map[string]string{
-		"id_ed25519.pub": authorized(edPub) + " me@laptop",
-		"id_rsa.pub":     authorized(&rsaKey.PublicKey),
-		"broken.pub":     "not a key",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		cert := &ssh.Certificate{Key: x.rsa, CertType: ssh.UserCert, ValidPrincipals: []string{"me"}}
+		if err := cert.SignCert(rand.Reader, signer); err != nil {
 			t.Fatal(err)
 		}
-	}
-	sshAdd := f.tool(f.bin(), "ssh-add", "")
-	f.out(authorized(edPub), sshAdd, "-L")
-
-	r := f.checker.checkSSHKeys(t.Context())
-	if r.Status != StatusWarn || len(r.Keys) != 3 {
-		t.Fatalf("got %s with %d keys: %+v", r.Status, len(r.Keys), r)
-	}
-	var weak []Key
-	for _, k := range r.Keys {
-		if k.Weak {
-			weak = append(weak, k)
+		comment := " teleport:teleport.example.com:me"
+		x.ssh(authorized(cert)+comment+"\n"+authorized(x.rsa)+comment+"\n", "ssh-mldsa44-ed25519")
+		x.f.checker.GitHubLogin = func(context.Context) (string, string, error) {
+			t.Error("GitHub is read only for a weak key")
+			return "", "", errors.New("unexpected")
 		}
-	}
-	if len(weak) != 1 || weak[0].Bits != 2048 || weak[0].Type != ssh.KeyAlgoRSA {
-		t.Errorf("weak keys %+v", weak)
-	}
-	if !strings.Contains(r.Found, "2× ssh-ed25519") || !strings.Contains(r.Found, "ssh-rsa 2048") {
-		t.Errorf("found %q", r.Found)
-	}
+		r := x.f.checker.checkSSHKeys(t.Context())
+		if r.Status != StatusOK || r.Fix != nil || len(r.Keys) != 2 {
+			t.Fatalf("got %s %q %+v", r.Status, r.Problems, r.Keys)
+		}
+		for _, k := range r.Keys {
+			if !k.Certified || k.Comment != "teleport:teleport.example.com:me" || k.Fingerprint != ssh.FingerprintSHA256(x.rsa) {
+				t.Errorf("key %+v", k)
+			}
+		}
+	})
 }
 
 func TestPlistStrings(t *testing.T) {
@@ -609,11 +734,14 @@ func TestCheckAndRender(t *testing.T) {
 			t.Errorf("duplicate id %s", r.ID)
 		}
 		ids[r.ID] = true
-		if (r.Status == StatusFail || r.Status == StatusWarn) && r.Fix == "" && r.Kind != KindTeleport {
+		if (r.Status == StatusFail || r.Status == StatusWarn) && r.Fix == nil && r.Kind != KindTeleport {
 			t.Errorf("%s: %s without a fix", r.ID, r.Status)
 		}
-		if r.Notes == nil {
-			t.Errorf("%s: notes must be a list", r.ID)
+		if r.Notes == nil || r.Problems == nil {
+			t.Errorf("%s: notes and problems must be lists", r.ID)
+		}
+		if r.Title == "" {
+			t.Errorf("%s: no title", r.ID)
 		}
 	}
 	s := Summarize(results)
@@ -626,13 +754,16 @@ func TestCheckAndRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"CHECK", "go-binary/helm", "fix: brew install helm", "1 fail"} {
+	for _, want := range []string{"helm\n\n  Path ", "  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n", "1 check is OK, 23 were skipped.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "\x1b[") {
 		t.Error("a buffer is not a terminal: no colour")
+	}
+	if strings.Contains(out, "openssh") || strings.Contains(out, "skipped\n") {
+		t.Errorf("skipped checks are only counted:\n%s", out)
 	}
 }
 
@@ -650,6 +781,39 @@ func TestQuote(t *testing.T) {
 	} {
 		if got := tc.quote(tc.in); got != tc.want {
 			t.Errorf("quote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestHomebrewCopyIsUpdatedInPlace(t *testing.T) {
+	f := newFakeMachine(t, "darwin")
+	cellar := filepath.Join(t.TempDir(), "Cellar", "helm", "3.15.0", "bin")
+	if err := os.MkdirAll(cellar, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	target := f.tool(cellar, "helm", "binary")
+	link := filepath.Join(f.bin(), "helm")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	f.buildInfo[link] = &buildinfo.BuildInfo{GoVersion: "go1.22.4"}
+	r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+	if fix(r) != "brew install helm" {
+		t.Errorf("fix %q", fix(r))
+	}
+}
+
+func TestSummaryLine(t *testing.T) {
+	for _, tc := range []struct {
+		s    Summary
+		want string
+	}{
+		{Summary{OK: 16, Warn: 2, Skipped: 3}, "16 checks are OK, 3 were skipped."},
+		{Summary{OK: 22, Skipped: 1}, "All 22 checks are OK, 1 was skipped."},
+		{Summary{OK: 1, Fail: 1}, "1 check is OK."},
+	} {
+		if got := summaryLine(tc.s); got != tc.want {
+			t.Errorf("summaryLine(%+v) = %q, want %q", tc.s, got, tc.want)
 		}
 	}
 }

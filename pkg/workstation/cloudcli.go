@@ -20,25 +20,25 @@ func (c *Checker) checkCloudCLI(ctx context.Context, t Tool) Result {
 	minimum := c.Manifest.CloudCLIs.MinOpenSSLVersion
 	path := c.lookPath(t.Name)
 	if path == "" {
-		return skipped(id, KindCloudCLI, t.Name+" is not on PATH")
+		return skipped(id, KindCloudCLI, t.Name, t.Name+" is not on PATH")
 	}
 	python, err := c.scriptPython(path)
 	if err != nil || python == "" {
-		return skipped(id, KindCloudCLI, sprintf("%s: cannot find the Python it runs", path))
+		return skipped(id, KindCloudCLI, t.Name, sprintf("%s: cannot find the Python it runs", path))
 	}
-	r := newResult(id, KindCloudCLI)
+	r := newResult(id, KindCloudCLI, t.Name)
+	r.Path = path
 	stdout, _, err := c.Run(ctx, python, "-I", "-c", "import ssl; print(ssl.OPENSSL_VERSION)")
 	if err != nil {
-		r.raise(StatusWarn)
 		r.Found = sprintf("%s: %s cannot tell its OpenSSL: %v", path, python, err)
+		r.problem(StatusWarn, "The OpenSSL of the Python behind %s is unknown.", t.Name)
 		return r
 	}
 	lib, ok := tlsLibraryOK(strings.TrimSpace(stdout), minimum)
 	r.Found = sprintf("%s: Python %s with %s", path, python, lib)
 	if !ok {
-		r.raise(StatusFail)
-		r.note("%s is not OpenSSL %s or newer, so %s offers no hybrid key exchange", lib, minimum, t.Name)
-		r.Fix = t.Install.fix(c.OS, t.Docs)
+		r.problem(StatusFail, "%s runs Python with %s, which has no post-quantum key exchange. Use %s with OpenSSL %s or newer.", t.Name, lib, t.Name, minimum)
+		r.install(t.Install, c.OS, t.Docs)
 	}
 	return r
 }
