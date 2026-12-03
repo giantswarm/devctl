@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -205,8 +204,11 @@ func (c *Checker) gitHubRewrite(ctx context.Context, git string) (string, error)
 	if err != nil {
 		if line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n"); line != "" {
 			// git's config errors quote keys and values, and an insteadOf
-			// rule's key can hold a token.
-			return "", fmt.Errorf("%w: %s", err, redactUserinfo(line))
+			// rule's key can hold a token as user:token@, in a form no
+			// redaction can be sure to find; such a line is left out.
+			if !strings.Contains(line, "@") {
+				return "", fmt.Errorf("%w: %s", err, line)
+			}
 		}
 		return "", err
 	}
@@ -238,20 +240,24 @@ func isSSHURL(u string) bool {
 	return !strings.HasPrefix(u[colon:], "::")
 }
 
-// userinfoPattern matches the scheme and user:pass@ of every scheme:// URL
-// in a text; the userinfo runs to the last @ before the host's end.
-var userinfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s'"]*)@`)
-
-// redactUserinfo hides the user and password of every scheme://user:pass@host
-// URL in s, where an insteadOf rule may keep a token; git@ stays.
-func redactUserinfo(s string) string {
-	return userinfoPattern.ReplaceAllStringFunc(s, func(m string) string {
-		sub := userinfoPattern.FindStringSubmatch(m)
-		if sub[2] == "git" {
-			return m
-		}
-		return sub[1] + "***@"
-	})
+// redactUserinfo hides the user and password of a scheme://user:pass@host
+// URL, where an insteadOf rule may keep a token; git@ stays. A password with
+// a raw / in it isn't found, as git would read the URL's host from it too.
+func redactUserinfo(u string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	rest := u[i+3:]
+	host := rest
+	if slash := strings.Index(rest, "/"); slash >= 0 {
+		host = rest[:slash]
+	}
+	at := strings.LastIndex(host, "@")
+	if at < 0 || host[:at] == "git" {
+		return u
+	}
+	return u[:i+3] + "***" + rest[at:]
 }
 
 // installOnPath adds t's install and the command that puts its directory

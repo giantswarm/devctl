@@ -481,11 +481,11 @@ func TestTLS(t *testing.T) {
 			t.Errorf("got %+v", r)
 		}
 	})
-	t.Run("git's error quotes a rule with a token", func(t *testing.T) {
+	t.Run("git's error quotes a rule with a token, so it's left out", func(t *testing.T) {
 		f, probe := gitWithSystemCurl(t)
 		f.outputs[strings.Join(probe, " ")] = output{stderr: "fatal: bad config variable 'url.https://x-access-token:ghp_secret@github.com/.insteadof' in file '/home/u/.gitconfig' at line 3\n", err: errors.New("exit status 128")} //nolint:gosec // a fake token, to check that it's redacted
 		r := f.checker.checkGitHTTPS(t.Context())
-		if r.Status != StatusWarn || len(r.Notes) != 1 || strings.Contains(r.Notes[0], "ghp_secret") || strings.Contains(r.Notes[0], "x-access-token") || !strings.Contains(r.Notes[0], "'url.https://***@github.com/.insteadof'") {
+		if r.Status != StatusWarn || len(r.Notes) != 1 || r.Notes[0] != "Whether git rewrites GitHub's HTTPS URLs is unknown: exit status 128." {
 			t.Errorf("got %+v", r)
 		}
 	})
@@ -1054,5 +1054,22 @@ func TestRenderVerbose(t *testing.T) {
 		"\n2 checks are OK, 1 was skipped.\n"
 	if got := b.String(); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRedactUserinfo(t *testing.T) {
+	// Fake tokens, to check that they are hidden.
+	for u, want := range map[string]string{ //nolint:gosec
+		"https://x-access-token:ghp_secret@github.com/example/example": "https://***@github.com/example/example",
+		"https://user:p@ss@github.com/example/example":                 "https://***@github.com/example/example",
+		"https://user:pa'ss word\"@github.com/example/example":         "https://***@github.com/example/example",
+		"https://git:token@github.com/example/example":                 "https://***@github.com/example/example",
+		"ssh://git@github.com/example/example":                         "ssh://git@github.com/example/example",
+		"git@github.com:example/example":                               "git@github.com:example/example",
+		"https://github.com/example/example@v1":                        "https://github.com/example/example@v1",
+	} {
+		if got := redactUserinfo(u); got != want {
+			t.Errorf("redactUserinfo(%q) = %q, want %q", u, got, want)
+		}
 	}
 }
