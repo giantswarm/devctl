@@ -76,6 +76,7 @@ func (r *runner) run(ctx context.Context, _ *cobra.Command, _ []string) error {
 	{
 		c := workflows.Config{
 			Flavours:            r.flag.Flavours,
+			NancyRemediation:    r.flag.NancyRemediation,
 			ReleaseBranch:       r.flag.ReleaseBranch,
 			MaintenanceBranches: r.flag.MaintenanceBranches,
 			PatchCandidates:     r.flag.PatchCandidates,
@@ -171,6 +172,9 @@ func (r *runner) run(ctx context.Context, _ *cobra.Command, _ []string) error {
 
 	if r.flag.Language == "go" {
 		inputs = append(inputs, workflowsInput.FixVulnerabilities(), workflowsInput.NestedGoModules())
+		if r.flag.NancyRemediation {
+			inputs = append(inputs, workflowsInput.NancyRemediation())
+		}
 	}
 
 	if r.flag.CheckSecrets {
@@ -242,6 +246,7 @@ func (r *runner) run(ctx context.Context, _ *cobra.Command, _ []string) error {
 	optional := []input.Input{
 		workflowsInput.FixVulnerabilities(),
 		workflowsInput.NestedGoModules(),
+		workflowsInput.NancyRemediation(),
 		workflowsInput.Gitleaks(),
 		workflowsInput.CheckValuesSchema(),
 		workflowsInput.ChartTests(),

@@ -318,6 +318,13 @@ func (r *Runner) stepRulesetProtection(ctx context.Context, s *run, sr *StepResu
 	case classic != nil:
 		from = stateOfClassic(classic)
 	}
+	// Carry the repository's review requirements when splitting the rule or
+	// moving it back on rollback. Only the baseline's review count and stale
+	// approval setting are managed here; CODEOWNERS and the other fields stay.
+	reviewParameters := from.reviewParameters
+	if review != nil && review.Rules != nil && review.Rules.PullRequest != nil {
+		reviewParameters = review.Rules.PullRequest
+	}
 	current := contexts(from.checks)
 
 	reported, reportedKnown := r.reportedChecks(ctx, s, sr, branch)
@@ -360,6 +367,7 @@ func (r *Runner) stepRulesetProtection(ctx context.Context, s *run, sr *StepResu
 	if !split {
 		desired.reviews = b.RequiredReviews
 		desired.dismissStale = s.dismissStaleReviews()
+		desired.reviewParameters = reviewParameters
 	}
 
 	var changes []string
@@ -390,10 +398,10 @@ func (r *Runner) stepRulesetProtection(ctx context.Context, s *run, sr *StepResu
 				"a run with --devctl-app-id, the reconciler's, writes the ruleset with its bypass actors and removes the classic protection; this run has no App id and writes neither")
 		}
 		sr.Summary = fmt.Sprintf("%s: ruleset %q; required: %s; bypass actors not compared (no devctl App id)", branch, RulesetName, describe(want))
-		return r.stepReviewRuleset(ctx, s, sr, review, split, bypass)
+		return r.stepReviewRuleset(ctx, s, sr, review, split, bypass, reviewParameters)
 	}
 	if split {
-		if err := r.stepReviewRuleset(ctx, s, sr, review, split, bypass); err != nil {
+		if err := r.stepReviewRuleset(ctx, s, sr, review, split, bypass, reviewParameters); err != nil {
 			return err
 		}
 	}
@@ -415,7 +423,7 @@ func (r *Runner) stepRulesetProtection(ctx context.Context, s *run, sr *StepResu
 		}
 	}
 	if !split {
-		if err := r.stepReviewRuleset(ctx, s, sr, review, split, bypass); err != nil {
+		if err := r.stepReviewRuleset(ctx, s, sr, review, split, bypass, reviewParameters); err != nil {
 			return err
 		}
 	}
@@ -480,7 +488,8 @@ func (r *Runner) stepRulesetChecks(ctx context.Context, s *run, sr *StepResult, 
 }
 
 // splitsReview says whether the review rule lives in [ReviewRulesetName]:
-// the run has the align-files App's id and the entry allows agent merges.
+// the run has the align-files App's id or an opted-in Nancy App's id, and
+// the entry allows agent merges.
 // Under agentMerge: false nothing bypasses the review, so the rule stays
 // in [RulesetName]. A run without [Runner.DevctlAppID] writes nothing and
 // compares the rules alone, the reading of `repo status` among them: the
@@ -490,7 +499,7 @@ func (r *Runner) splitsReview(s *run, review *github.RepositoryRuleset) bool {
 	if !s.agentMerge() {
 		return false
 	}
-	return r.AlignFilesAppID != 0 || (r.DevctlAppID == 0 && review != nil)
+	return r.AlignFilesAppID != 0 || (r.NancyAppID != 0 && s.nancyRemediation()) || (r.DevctlAppID == 0 && review != nil)
 }
 
 // stepReviewRuleset keeps the ruleset [ReviewRulesetName] of a run that
@@ -498,7 +507,8 @@ func (r *Runner) splitsReview(s *run, review *github.RepositoryRuleset) bool {
 // baseline's required reviews alone, with the bypass actors of
 // [RulesetName] (bypass, as stepRulesetProtection worked them out) and the
 // align-files and Renovate Apps, and the release App when
-// [Runner.ReleaseAppID] is set, for pull requests beside them. The Apps
+// [Runner.ReleaseAppID] is set, for pull requests beside them. An opted-in
+// Go entry adds [Runner.NancyAppID] for its guarded remediation merges. The Apps
 // bypass the review and nothing else: the required checks of [RulesetName],
 // which they do not bypass, still hold their pull requests until they are
 // green.
@@ -506,7 +516,7 @@ func (r *Runner) splitsReview(s *run, review *github.RepositoryRuleset) bool {
 // is written by a run with [Runner.DevctlAppID] alone; a run without the id
 // reports the difference as [FindingRulesetPending]. have is the review
 // ruleset as ownRuleset read it, nil when there is none.
-func (r *Runner) stepReviewRuleset(ctx context.Context, s *run, sr *StepResult, have *github.RepositoryRuleset, split bool, bypass []*github.BypassActor) error {
+func (r *Runner) stepReviewRuleset(ctx context.Context, s *run, sr *StepResult, have *github.RepositoryRuleset, split bool, bypass []*github.BypassActor, reviewParameters *github.PullRequestRuleParameters) error {
 	if !split && have == nil {
 		return nil
 	}
@@ -519,13 +529,20 @@ func (r *Runner) stepReviewRuleset(ctx context.Context, s *run, sr *StepResult, 
 		changes = []string{fmt.Sprintf("delete ruleset %q (the review rule is back in %q)", ReviewRulesetName, RulesetName)}
 	} else {
 		desired = rulesetState{
-			enforcement:  github.RulesetEnforcementActive,
-			include:      []string{defaultBranchRef},
-			pullRequest:  true,
-			reviews:      s.baseline.RequiredReviews,
-			dismissStale: s.dismissStaleReviews(),
-			bypass:       append(slices.Clone(bypass), appActor(r.AlignFilesAppID), appActor(renovateAppID)),
-			team:         s.team,
+			enforcement:      github.RulesetEnforcementActive,
+			include:          []string{defaultBranchRef},
+			pullRequest:      true,
+			reviews:          s.baseline.RequiredReviews,
+			dismissStale:     s.dismissStaleReviews(),
+			reviewParameters: reviewParameters,
+			bypass:           slices.Clone(bypass),
+			team:             s.team,
+		}
+		if r.AlignFilesAppID != 0 {
+			desired.bypass = append(desired.bypass, appActor(r.AlignFilesAppID), appActor(renovateAppID))
+		}
+		if r.NancyAppID != 0 && s.nancyRemediation() {
+			desired.bypass = append(desired.bypass, appActor(r.NancyAppID))
 		}
 		if r.ReleaseAppID != 0 {
 			desired.bypass = append(desired.bypass, appActor(r.ReleaseAppID))
@@ -853,6 +870,9 @@ type rulesetState struct {
 	pullRequest  bool
 	reviews      int
 	dismissStale bool
+	// reviewParameters preserves the fields outside the managed review count
+	// and stale approval setting, including when the rule moves rulesets.
+	reviewParameters *github.PullRequestRuleParameters
 	// checks is the required_status_checks rule; nil when there is none.
 	checks      []*github.RuleStatusCheck
 	strict      bool
@@ -874,6 +894,7 @@ func stateOfRuleset(rs *github.RepositoryRuleset) rulesetState {
 			st.pullRequest = true
 			st.reviews = pr.RequiredApprovingReviewCount
 			st.dismissStale = pr.DismissStaleReviewsOnPush
+			st.reviewParameters = pr
 		}
 		if rc := rules.RequiredStatusChecks; rc != nil {
 			st.checks = rc.RequiredStatusChecks
@@ -896,6 +917,11 @@ func stateOfClassic(p *github.Protection) rulesetState {
 		dismissStale: p.GetRequiredPullRequestReviews().GetDismissStaleReviews(),
 		noDeletion:   !p.GetAllowDeletions().GetEnabled(),
 		noForcePush:  !p.GetAllowForcePushes().GetEnabled(),
+		reviewParameters: &github.PullRequestRuleParameters{
+			RequireCodeOwnerReview:         p.GetRequiredPullRequestReviews().GetRequireCodeOwnerReviews(),
+			RequireLastPushApproval:        p.GetRequiredPullRequestReviews().GetRequireLastPushApproval(),
+			RequiredReviewThreadResolution: p.GetRequiredConversationResolution().GetEnabled(),
+		},
 	}
 	if rc := p.RequiredStatusChecks; rc != nil {
 		st.strict = rc.Strict
@@ -919,10 +945,13 @@ func (st rulesetState) ruleset(name string, have *github.RepositoryRuleset) gith
 	}
 	rules.PullRequest = nil
 	if st.pullRequest {
-		rules.PullRequest = &github.PullRequestRuleParameters{
-			RequiredApprovingReviewCount: st.reviews,
-			DismissStaleReviewsOnPush:    st.dismissStale,
+		var policy github.PullRequestRuleParameters
+		if st.reviewParameters != nil {
+			policy = *st.reviewParameters
 		}
+		policy.RequiredApprovingReviewCount = st.reviews
+		policy.DismissStaleReviewsOnPush = st.dismissStale
+		rules.PullRequest = &policy
 	}
 	rules.RequiredStatusChecks = nil
 	if len(st.checks) > 0 {
@@ -1356,4 +1385,8 @@ func describe(names []string) string {
 		return "(none)"
 	}
 	return strings.Join(names, ", ")
+}
+
+func (s *run) nancyRemediation() bool {
+	return s.fields.Gen != nil && s.fields.Gen.Language == "go" && s.fields.Gen.NancyRemediation
 }

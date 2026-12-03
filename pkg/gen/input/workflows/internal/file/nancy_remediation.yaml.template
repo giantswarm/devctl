@@ -1,0 +1,40 @@
+{{{{ .Header }}}}
+
+name: React to Nancy findings
+
+on:
+  status: {}
+  check_run:
+    types: [completed]
+  workflow_run:
+    # devctl fills this from the repository's workflow names after generation.
+    workflows: []
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  remediate:
+    # OAuth CircleCI statuses are posted as a user; the controller verifies the
+    # actual CircleCI job rather than assuming a GitHub App sender.
+    if: >-
+      (github.event_name != 'status' ||
+      (github.event.state == 'success' ||
+      (github.event.state == 'failure' && startsWith(github.event.context, 'ci/circleci: go-')))) &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.head_branch == format('remediate-vulnerabilities-{0}', github.event.repository.default_branch) ||
+      (github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.path == '.github/workflows/zz_generated.fix_vulnerabilities.yaml'))))
+    uses: giantswarm/github-workflows/.github/workflows/nancy-remediation.yaml@main
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      actions: read
+    secrets:
+      CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
+      HERALD_APP_ID: ${{ secrets.HERALD_APP_ID }}
+      HERALD_APP_KEY: ${{ secrets.HERALD_APP_KEY }}
