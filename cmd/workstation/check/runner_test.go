@@ -37,6 +37,8 @@ func emptyMachine(t *testing.T, manifest func(*workstation.Manifest)) func() (*w
 			ReadBuildInfo:     func(string) (*buildinfo.BuildInfo, error) { return nil, errors.New("no binaries") },
 			ImportedLibraries: func(string) ([]string, error) { return nil, errors.New("no binaries") },
 			HTTP:              http.DefaultClient,
+			Environ:           func() []string { return nil },
+			ParentName:        func(context.Context) string { return "" },
 		}, nil
 	}
 }
@@ -54,7 +56,9 @@ func TestJSONDocument(t *testing.T) {
 	if doc.Command != "workstation check" || doc.SchemaVersion != agentcli.SchemaVersion || doc.Verdict != agentcli.VerdictGreen || doc.ExitCode != 0 {
 		t.Errorf("envelope %+v", doc.Envelope)
 	}
-	if doc.OS != "linux" || doc.Arch != "amd64" || len(doc.Checks) == 0 || doc.Summary.Skipped != len(doc.Checks)-1 {
+	// An empty machine: only the SSH keys and the environment check
+	// apply, and find nothing.
+	if doc.OS != "linux" || doc.Arch != "amd64" || len(doc.Checks) == 0 || doc.Summary.OK != 2 || doc.Summary.Skipped != len(doc.Checks)-2 {
 		t.Errorf("document %+v", doc)
 	}
 	for _, field := range []string{`"checks"`, `"summary"`, `"devctlVersion"`, `"notes": []`} {
