@@ -84,7 +84,7 @@ func TestKubeconfigStalePinnedTsh(t *testing.T) {
 	if r.Status != StatusFail || r.Path != path {
 		t.Fatalf("%s %s: %s %q", r.Status, r.Path, r.Found, r.Problems)
 	}
-	want := "sed -i.devctl-backup -e " + posixQuote(commandSed(stale, current)) + " -e " + posixQuote(commandSed("/opt/gone/tsh", current)) + " " + path
+	want := "test ! -e " + path + ".devctl-backup && sed -i.devctl-backup -e " + posixQuote(commandSed(stale, current)) + " -e " + posixQuote(commandSed("/opt/gone/tsh", current)) + " " + path
 	if r.Fix == nil || len(r.Fix.Commands) == 0 || r.Fix.Commands[0] != want {
 		t.Errorf("fix:\n%s\nwant:\n%s", fix(r), want)
 	}
@@ -229,7 +229,7 @@ func TestSedEscapes(t *testing.T) {
 // commandSed is the sed expression that points a command: line at to.
 func commandSed(from, to string) string {
 	return `s|^\([[:space:]]*["']\{0,1\}command["']\{0,1\}[[:space:]]*:[[:space:]]*\)\(["']\{0,1\}\)` +
-		sedPattern(from) + `\2\(,\{0,1\}[[:space:]]*\)$|\1\2` + sedReplacement(to) + `\2\3|`
+		sedPattern(from) + `\2\(,\{0,1\}[[:space:]]*\(#.*\)\{0,1\}\)$|\1\2` + sedReplacement(to) + `\2\3|`
 }
 
 // The fix's backup replaces no file of the user's, and a kubeconfig that is
@@ -257,11 +257,19 @@ func TestKubeconfigPointBackupAndLink(t *testing.T) {
 	}
 
 	r := f.checker.checkKubeconfig()
-	want := "sed -i.devctl-backup-3 -e " + posixQuote(commandSed(stale, current)) + " " + resolved
+	want := "test ! -e " + resolved + ".devctl-backup-3 && sed -i.devctl-backup-3 -e " + posixQuote(commandSed(stale, current)) + " " + resolved
 	if r.Fix == nil || len(r.Fix.Commands) != 1 || r.Fix.Commands[0] != want {
 		t.Errorf("fix:\n%s\nwant:\n%s", fix(r), want)
 	}
 	if notes := strings.Join(r.Notes, "\n"); !strings.Contains(notes, link+" is a link to "+resolved) {
 		t.Errorf("notes %q lack the link", r.Notes)
+	}
+}
+
+// A name that cannot be looked at ends the search for a free backup name.
+func TestBackupSuffixStops(t *testing.T) {
+	long := filepath.Join(t.TempDir(), strings.Repeat("k", 300))
+	if got := backupSuffix(long); got != ".devctl-backup" {
+		t.Errorf("backupSuffix: %s", got)
 	}
 }

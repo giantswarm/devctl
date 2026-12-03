@@ -136,9 +136,20 @@ func TestEnvironmentSetIn(t *testing.T) {
 	f.env["ZDOTDIR"] = zdot
 	writeFile(t, filepath.Join(f.checker.Home, ".zshenv"), "export ZDOTDIR=~/.config/zsh\nexport MY_API_KEY=x\n")
 	writeFile(t, filepath.Join(zdot, ".zshrc"), "export MY_API_KEY=x\n")
-	writeFile(t, filepath.Join(f.checker.Home, ".config", "fish", "config.fish"), "set --export --global MY_API_KEY x\n")
+	writeFile(t, filepath.Join(f.checker.Home, ".config", "fish", "config.fish"), "set --export --global MY_API_KEY x\nset --erase MY_API_KEY\nset -q MY_API_KEY\nset -ge MY_API_KEY\n")
 	want := []string{"~/.zshenv:2", "~/.config/zsh/.zshrc:1", "~/.config/fish/config.fish:1"}
 	if got := f.checker.setIn("MY_API_KEY"); !slices.Equal(got, want) {
 		t.Errorf("setIn: %q, want %q", got, want)
+	}
+}
+
+// A ZDOTDIR that is the home directory written another way reads
+// ~/.zshenv once.
+func TestEnvironmentSetInZdotdirIsHome(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	f.env["ZDOTDIR"] = f.checker.Home + "/"
+	writeFile(t, filepath.Join(f.checker.Home, ".zshenv"), "export MY_API_KEY=x\n")
+	if got := f.checker.setIn("MY_API_KEY"); !slices.Equal(got, []string{"~/.zshenv:1"}) {
+		t.Errorf("setIn: %q", got)
 	}
 }

@@ -138,6 +138,8 @@ func (c *Checker) setIn(name string) []string {
 	q := regexp.QuoteMeta(name)
 	assign := regexp.MustCompile(`^\s*(?:export\s+|typeset\s+-\w+\s+|declare\s+-\w+\s+|local\s+)?` + q + `=`)
 	fishSet := regexp.MustCompile(`^\s*set\s+(?:--?[\w-]+\s+)*` + q + `(?:\s|$)`)
+	// set --erase, --query, --show and --names only read or remove it.
+	fishNoSet := regexp.MustCompile(`^\s*set\s+(?:--?[\w-]+\s+)*(?:-[A-Za-z]*[eqSn][A-Za-z]*|--(?:erase|query|show|names))\s`)
 	cshSet := regexp.MustCompile(`^\s*setenv\s+` + q + `(?:\s|$)`)
 
 	for _, file := range c.startupFiles() {
@@ -146,7 +148,7 @@ func (c *Checker) setIn(name string) []string {
 			continue
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if assign.MatchString(line) || fishSet.MatchString(line) || cshSet.MatchString(line) {
+			if assign.MatchString(line) || (fishSet.MatchString(line) && !fishNoSet.MatchString(line)) || cshSet.MatchString(line) {
 				where = append(where, c.tilde(file)+":"+strconv.Itoa(i+1))
 			}
 		}
@@ -163,7 +165,7 @@ func (c *Checker) startupFiles() []string {
 	if zdot == "" {
 		zdot = c.Home
 	}
-	if zdot != c.Home {
+	if filepath.Clean(zdot) != filepath.Clean(c.Home) {
 		files = append(files, filepath.Join(zdot, ".zshenv"))
 	}
 	files = append(files,

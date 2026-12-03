@@ -191,23 +191,27 @@ func (c *Checker) pointKubeconfig(r *Result, file string, pairs [][2]string) {
 	cmd := "sed -i" + suffix
 	for _, p := range pairs {
 		expr := `s|^\([[:space:]]*["']\{0,1\}command["']\{0,1\}[[:space:]]*:[[:space:]]*\)\(["']\{0,1\}\)` +
-			sedPattern(p[0]) + `\2\(,\{0,1\}[[:space:]]*\)$|\1\2` + sedReplacement(p[1]) + `\2\3|`
+			sedPattern(p[0]) + `\2\(,\{0,1\}[[:space:]]*\(#.*\)\{0,1\}\)$|\1\2` + sedReplacement(p[1]) + `\2\3|`
 		cmd += " -e " + posixQuote(expr)
 	}
-	r.run(cmd + " " + posixQuote(target))
+	// The test refuses a second run, which would replace the backup with
+	// the edited file.
+	r.run("test ! -e " + posixQuote(target+suffix) + " && " + cmd + " " + posixQuote(target))
 	r.note("The fix keeps the kubeconfig as it was in %s. Run this check again to confirm the change.", target+suffix)
 }
 
 // backupSuffix is a suffix for sed -i that names no file next to file yet,
-// so the backup sed writes replaces none of the user's.
+// so the backup sed writes replaces none of the user's. Only a name that
+// exists is taken; the fix's own test refuses one that turns out to be.
 func backupSuffix(file string) string {
 	suffix := ".devctl-backup"
-	for i := 2; ; i++ {
-		if _, err := os.Lstat(file + suffix); errors.Is(err, fs.ErrNotExist) {
+	for i := 2; i <= 100; i++ {
+		if _, err := os.Lstat(file + suffix); err != nil {
 			return suffix
 		}
 		suffix = sprintf(".devctl-backup-%d", i)
 	}
+	return suffix
 }
 
 // credentialPlugins reads the kubeconfig files, in KUBECONFIG order, and
