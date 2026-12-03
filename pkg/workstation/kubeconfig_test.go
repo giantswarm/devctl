@@ -84,12 +84,12 @@ func TestKubeconfigStalePinnedTsh(t *testing.T) {
 	if r.Status != StatusFail || r.Path != path {
 		t.Fatalf("%s %s: %s %q", r.Status, r.Path, r.Found, r.Problems)
 	}
-	want := "sed -i.bak -e 's|: " + sedPattern(stale) + "$|: " + current + "|' -e 's|: /opt/gone/tsh$|: " + current + "|' " + path + " && rm " + path + ".bak"
+	want := "sed -i.devctl-backup -e " + posixQuote(commandSed(stale, current)) + " -e " + posixQuote(commandSed("/opt/gone/tsh", current)) + " " + path
 	if r.Fix == nil || len(r.Fix.Commands) == 0 || r.Fix.Commands[0] != want {
 		t.Errorf("fix:\n%s\nwant:\n%s", fix(r), want)
 	}
-	if strings.Contains(strings.Join(r.Notes, "\n"), ".bak") {
-		t.Errorf("no backup is left to mention: %q", r.Notes)
+	if !strings.Contains(strings.Join(r.Notes, "\n"), "as it was in "+path+".devctl-backup.") {
+		t.Errorf("notes %q lack the backup", r.Notes)
 	}
 	for _, p := range []string{"for teleport.example.io-alpha and teleport.example.io-beta. Built with go1.23.6", "/opt/gone/tsh for teleport.example.io-gamma, which is not there."} {
 		if !strings.Contains(strings.Join(r.Problems, "\n"), p) {
@@ -223,5 +223,45 @@ func TestSedEscapes(t *testing.T) {
 	}
 	if got := sedReplacement(`/a&b|c\d.e`); got != `/a\&b\|c\\d.e` {
 		t.Errorf("sedReplacement: %s", got)
+	}
+}
+
+// commandSed is the sed expression that points a command: line at to.
+func commandSed(from, to string) string {
+	return `s|^\([[:space:]]*["']\{0,1\}command["']\{0,1\}[[:space:]]*:[[:space:]]*\)\(["']\{0,1\}\)` +
+		sedPattern(from) + `\2\(,\{0,1\}[[:space:]]*\)$|\1\2` + sedReplacement(to) + `\2\3|`
+}
+
+// The fix's backup replaces no file of the user's, and a kubeconfig that is
+// a link is edited where it points.
+func TestKubeconfigPointBackupAndLink(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	current := f.goTool(f.bin(), "tsh", "go1.26.10", "")
+	stale := f.goTool(t.TempDir(), "tsh", "go1.23.6", "")
+	real := kubeconfig(t, filepath.Join(t.TempDir(), "dotfiles", "config"), []string{"alpha", stale, "kube", "credentials"})
+	for _, suffix := range []string{".devctl-backup", ".devctl-backup-2"} {
+		if err := os.WriteFile(real+suffix, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := defaultKubeconfig(f)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.checker.checkKubeconfig()
+	want := "sed -i.devctl-backup-3 -e " + posixQuote(commandSed(stale, current)) + " " + resolved
+	if r.Fix == nil || len(r.Fix.Commands) != 1 || r.Fix.Commands[0] != want {
+		t.Errorf("fix:\n%s\nwant:\n%s", fix(r), want)
+	}
+	if notes := strings.Join(r.Notes, "\n"); !strings.Contains(notes, link+" is a link to "+resolved) {
+		t.Errorf("notes %q lack the link", r.Notes)
 	}
 }

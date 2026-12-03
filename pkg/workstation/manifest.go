@@ -211,7 +211,7 @@ func (m Manifest) validate() error {
 		}
 	}
 	for _, f := range m.Environment.Formats {
-		if _, err := regexp.Compile(f.Pattern); err != nil || f.Name == "" {
+		if _, err := regexp.Compile(f.Pattern); err != nil || f.Name == "" || f.Pattern == "" {
 			errs = append(errs, fmt.Errorf("environment.formats[%s]: a name and a pattern that compiles are required", f.Name))
 		}
 	}

@@ -137,7 +137,7 @@ func (c *Checker) setIn(name string) []string {
 	}
 	q := regexp.QuoteMeta(name)
 	assign := regexp.MustCompile(`^\s*(?:export\s+|typeset\s+-\w+\s+|declare\s+-\w+\s+|local\s+)?` + q + `=`)
-	fishSet := regexp.MustCompile(`^\s*set\s+(?:-\w+\s+)*` + q + `(?:\s|$)`)
+	fishSet := regexp.MustCompile(`^\s*set\s+(?:--?[\w-]+\s+)*` + q + `(?:\s|$)`)
 	cshSet := regexp.MustCompile(`^\s*setenv\s+` + q + `(?:\s|$)`)
 
 	for _, file := range c.startupFiles() {
@@ -155,17 +155,22 @@ func (c *Checker) setIn(name string) []string {
 }
 
 // startupFiles are the files zsh, bash, fish and the login shell read at
-// startup.
+// startup. zsh reads ~/.zshenv before ZDOTDIR, which it often sets, takes
+// effect.
 func (c *Checker) startupFiles() []string {
+	files := []string{filepath.Join(c.Home, ".zshenv")}
 	zdot := c.Getenv("ZDOTDIR")
 	if zdot == "" {
 		zdot = c.Home
 	}
-	files := []string{
-		filepath.Join(zdot, ".zshenv"), filepath.Join(zdot, ".zprofile"), filepath.Join(zdot, ".zshrc"), filepath.Join(zdot, ".zlogin"),
+	if zdot != c.Home {
+		files = append(files, filepath.Join(zdot, ".zshenv"))
+	}
+	files = append(files,
+		filepath.Join(zdot, ".zprofile"), filepath.Join(zdot, ".zshrc"), filepath.Join(zdot, ".zlogin"),
 		filepath.Join(c.Home, ".bashrc"), filepath.Join(c.Home, ".bash_profile"), filepath.Join(c.Home, ".bash_login"), filepath.Join(c.Home, ".profile"),
 		filepath.Join(c.Home, ".config", "fish", "config.fish"),
-	}
+	)
 	conf, _ := filepath.Glob(filepath.Join(c.Home, ".config", "fish", "conf.d", "*.fish"))
 	slices.Sort(conf)
 	return append(files, conf...)
