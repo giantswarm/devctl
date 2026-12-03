@@ -170,8 +170,9 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	at := fmt.Sprintf("%s %s", bundle, tag)
 	apps, _ := c.Values["apps"].(map[string]any)
 	var charts []string
-	// A cluster that runs the member enables it, so the render does too.
-	enabled := map[string]any{}
+	// memberOn enables each apps.<key> of the member chart in the render, as a
+	// cluster that runs the member does. It is empty when the chart is no member.
+	memberOn := map[string]any{}
 	for key, a := range apps {
 		m, _ := a.(map[string]any) // nil for a null or non-map apps.<key> entry
 		name, _ := m["chartName"].(string)
@@ -180,10 +181,10 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 		}
 		charts = append(charts, name)
 		if name == memberChart {
-			enabled[key] = map[string]any{"enabled": true}
+			memberOn[key] = map[string]any{"enabled": true}
 		}
 	}
-	objects, renderErr, err := renderBundle(c, bundle, at, map[string]any{"apps": enabled})
+	objects, renderErr, err := renderBundle(c, bundle, at, map[string]any{"apps": memberOn})
 	if err != nil {
 		return microerror.Mask(err)
 	}
@@ -217,7 +218,7 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, fallbackNote)
 	}
 
-	if len(enabled) == 0 {
+	if len(memberOn) == 0 {
 		sort.Strings(charts)
 		return microerror.Maskf(appNotFoundError,
 			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle",
