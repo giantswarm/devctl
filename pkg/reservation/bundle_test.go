@@ -82,8 +82,12 @@ spec:
 	}}
 }
 
+// bundleRequest is the reservation of a member of the fixture's bundle, whose
+// chart the stand-in registry serves labelled. A test builds the pull itself
+// by serving the stand-in registry.
 func bundleRequest(dir string) reservation.Request {
 	req := testRequest(dir)
+	bundleAt(labelledBundle()).serve(&req)
 	req.App = fixtureMemberChart
 	req.Bundle = fixtureBundle
 	req.PullRequest = "giantswarm/alloy#5"
@@ -244,6 +248,24 @@ func TestReserveBundleMemberAppendsOnePostRenderer(t *testing.T) {
 	}
 }
 
+// TestReserveBundleMemberAppendsToAnEmptyPostRendererList: `postRenderers: []` is
+// a list that exists, so the block appends to it. The create form would replace
+// the list, and the check-extras rule that refuses a create form beside a
+// HelmRelease's own post-renderers relies on this being an append.
+func TestReserveBundleMemberAppendsToAnEmptyPostRendererList(t *testing.T) {
+	dir := bundleFixture(t, reservation.GitOpsSourceCollections, "  postRenderers: []\n")
+
+	if _, err := reservation.Reserve(bundleRequest(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(renderedPostRenderers(t, dir, "collections")); got != 1 {
+		t.Fatalf("want one reservation entry, got %d", got)
+	}
+	if text := readFixtureFile(t, dir, pathCollections); !strings.Contains(text, "path: /spec/postRenderers/-") {
+		t.Errorf("want the append form for an empty list, got:\n%s", text)
+	}
+}
+
 // TestReserveBundleMemberKeepsExistingPostRenderers: the reservation entry comes
 // after any entry a person wrote, and a release removes only its own.
 func TestReserveBundleMemberKeepsExistingPostRenderers(t *testing.T) {
@@ -271,6 +293,7 @@ func TestReserveBundleMemberKeepsExistingPostRenderers(t *testing.T) {
 	if diff := cmp.Diff(before, renderedPostRenderers(t, dir, "collections")); diff != "" {
 		t.Errorf("post-renderers after release (-want +got):\n%s", diff)
 	}
+	clearForceMarkers(t, dir)
 	if got := readFixtureFile(t, dir, pathCollections); got != kustomizationBefore {
 		t.Errorf("release did not restore the kustomization:\n%s", got)
 	}
@@ -376,11 +399,12 @@ func TestReleaseOfOneBundleMemberKeepsTheOther(t *testing.T) {
 			if len(prs) != 1 {
 				t.Fatalf("want only the entry of %s, got %d", tc.second, len(prs))
 			}
-			if got, want := readFixtureFile(t, dir, pathCollections), readFixtureFile(t, alone, pathCollections); got != want {
+			if got, want := sameForceRequests(readFixtureFile(t, dir, pathCollections)), sameForceRequests(readFixtureFile(t, alone, pathCollections)); got != want {
 				t.Errorf("kustomization is not the one of a lone %s reservation:\n%s\nwant\n%s", tc.second, got, want)
 			}
 
 			releaseMember(t, dir, tc.second)
+			clearForceMarkers(t, dir)
 			if got := readFixtureFile(t, dir, pathCollections); got != original {
 				t.Errorf("kustomization not restored:\n%s", got)
 			}

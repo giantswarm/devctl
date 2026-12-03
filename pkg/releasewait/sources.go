@@ -31,8 +31,10 @@ type Sources struct {
 // reads them from the keychain, a server holds them for the person it
 // serves. Nothing in this package reads a credential store.
 type Credentials struct {
-	// GitHubToken is the GitHub access token; required.
+	// GitHubToken is required unless the transport authorizes GitHub requests.
 	GitHubToken string
+	// NoAuthorization leaves GitHub authorization to the transport.
+	NoAuthorization bool
 	// RenewGitHub is what a GitHub client that got 401 for the rejected
 	// token sends its request with again; nil never renews.
 	RenewGitHub func(ctx context.Context, rejected string) (string, error)
@@ -54,7 +56,7 @@ type Credentials struct {
 func NewSources(endpoints agentcli.Endpoints, transport http.RoundTripper, credentials Credentials) (*Sources, error) {
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
-	gh, conditional, err := githubclient.NewConditional(githubclient.Config{Logger: logger, AccessToken: credentials.GitHubToken, BaseURL: endpoints.GitHubAPIURL, Transport: transport, Renew: credentials.RenewGitHub})
+	gh, conditional, err := githubclient.NewConditional(githubclient.Config{Logger: logger, AccessToken: credentials.GitHubToken, BaseURL: endpoints.GitHubAPIURL, Transport: transport, NoAuthorization: credentials.NoAuthorization, Renew: credentials.RenewGitHub})
 	if err != nil {
 		return nil, err
 	}

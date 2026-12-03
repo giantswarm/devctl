@@ -196,7 +196,9 @@ func reserveInPlace(req Request, gitopsSource, chart string, resolved blockResol
 		return Result{}, microerror.Mask(err)
 	}
 	if req.Bundle != "" {
-		err = assertBundleReserved(after, resolved, chart, semverFilter)
+		if err = checkPostRenderersLast(after, kustomizationFile(req.Cluster, gitopsSource)); err == nil {
+			err = assertBundleReserved(after, resolved, chart, semverFilter)
+		}
 	} else {
 		err = assertBlockReserved(after, resolved, semverFilter, annotations)
 	}
@@ -335,7 +337,7 @@ func sourcePatches(name, namespace string, apiVersion any, semverFilter string, 
 	}
 	merge, err = marshalYAML(map[string]any{
 		"apiVersion": apiVersion,
-		"kind":       ociRepositoryKind,
+		kindKey:      ociRepositoryKind,
 		"metadata":   metadata,
 		"spec":       map[string]any{"interval": SourceInterval},
 	})

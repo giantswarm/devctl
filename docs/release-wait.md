@@ -93,7 +93,7 @@ preserved but are not included in this list.
 
 ### The release model
 
-`releaseModel` is `auto-release` or `legacy`. Two sources say which:
+`releaseModel` is `auto-release`, `legacy` or `none`. Two sources say which:
 
 1. The team-file entry of the repository in `repositories/<team>.yaml` of giantswarm/github:
    `gen.ci.releaseWorkflow` when set, else `auto-release` when `gen.ci.generate` is true and
@@ -401,9 +401,9 @@ stderr.
 |---|---|
 | `command`, `schemaVersion`, `exitCode`, `verdict`, `reason`, `warnings`, `startedAt`, `finishedAt` | The envelope every agent-facing command prints. `verdict` is `available`, `ci_failed`, `timeout`, `not_applicable`, `no_release`, `ambiguous_release`, `status_failed`, `tag_pipeline_empty`, `transient`, `usage`, `remote_error` or `auth_required`. `warnings` carries the CircleCI token's seven-day expiry notice and a team-file declaration that disagrees with the tag's workflows about the release model. |
 | `repository`, `tag`, `sha` | What was waited for. `tag` is empty when it never appeared; `sha` is the tag's commit (with `--pr` the merge commit). |
-| `releaseModel` | `auto-release` or `legacy`. |
+| `releaseModel` | `auto-release`, `legacy` or `none` (an entry that declares `gen.ci.releaseWorkflow: none` once align-files has removed its release workflows). |
 | `ciModel` | `generated`, `hand-written`, `actions` or `none`. |
-| `artifacts[]` | `kind` (`image`, `chart`, `release-asset`), `reference` (the pullable reference, or the asset's download URL), `digest` (empty while missing), `state` (`available`, `missing`), optional `lastProbeError` (the last unresolved probe error). Empty until the artifacts are known (hand-written CI before its pipeline exists). |
+| `artifacts[]` | `kind` (`image`, `chart`, `release-asset`), `reference` (the pullable reference, or the asset's download URL), `digest` (empty while missing), `state` (`available`, `missing`, or `inaccessible` when a private registry denies anonymous access), optional `lastProbeError` (the last unresolved probe error). Empty until the artifacts are known (hand-written CI before its pipeline exists). |
 | `releaseAssetCount` | Present after reading a published GitHub release in a release-assets wait. Zero keeps the wait pending when its tag pipeline has an upload job. |
 | `pipeline.assetUploadJobs[]` | Present when the tag pipeline's jobs include `upload-release-assets`, with or without an orb prefix. Each entry is `workflow/job`; `pipeline.number` identifies the pipeline that ran them. |
 | `pipeline` | The tag pipeline on CircleCI: `id`, `number`, `url`, `workflows[{name, status, conclusion}]` (newest run per name; for `ciModel` `actions` one entry per check run of the tag's commit, with its `conclusion`, `id`, `number` empty and `url` the commit's checks page), `failedJobs[]`, `unfinished[]` (the workflows not finished, `name (status)`, with `jobs not visible yet` when CircleCI does not list them yet; what a timeout was waiting for, empty at exit 0). When CircleCI names no pipeline for the tag and its commit's CircleCI statuses are the verdict, `workflows` are those statuses' jobs and `unfinished` the pending ones, with `id`, `number` and `url` empty. `null` for a repository without CircleCI and without check runs on the tag, or while the CircleCI pipeline does not exist. |

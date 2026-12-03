@@ -25,11 +25,37 @@ devctl reservation reserve --cluster graveler --app hello-world --branch fix/cra
 - `--duration` is `30m`, `4h`, `4h30m` or `2d`: a whole number of minutes in Go duration form, or a whole number of days. Default is 10h, max is 7d or less, if the cluster sets its own `reservations.giantswarm.io/max-duration`.
 - `--exclusive` locks the whole cluster, not just the app. If you already hold the app there, it's promoted in place, retaining its branch, PR link and time window even when `--pull-request` is omitted. Successful JSON reports that retained link.
 
-- `--bundle` reserves a member of a Flux-style bundle, for example `--bundle observability-bundle --app alloy`. `--app` is the member's chart. The unit is the chart: every member of the bundle that serves it moves together. The bundle's `HelmRelease` must be in the collections or the extras of the cluster, and its member `OCIRepository` objects must carry the label `bundle.giantswarm.io/member-chart: <chart>`. devctl does not check the label yet.
+- `--bundle` reserves a member of a Flux-style bundle, for example `--bundle observability-bundle --app alloy`. `--app` is the member's chart. The unit is the chart: every member of the bundle that serves it moves together. The bundle's `HelmRelease` must be in the collections or the extras of the cluster, and its member `OCIRepository` objects must carry the label `bundle.giantswarm.io/member-chart: <chart>`. devctl checks the bundle before it writes anything, see [Bundle check](#bundle-check). A bundle and one of its members can't be reserved at the same time, and a chart that is reserved through one bundle can't be reserved again with another `--bundle` (or none). Two different member charts of one bundle can be reserved together, and `--exclusive` locks bundle members like any other app.
+
+  Known limit: Flux can pick a newer bundle version after the reservation, and that version can drop the member or its label. devctl can't see that, so the stable build runs and nobody is told.
 
 A reservation patches the app's existing sources in place, for collections and extras alike. See [Advanced usage](#advanced-usage).
 
 Running the same `reserve` again (same app, user, branch, PR and scope) just refreshes it: a new window starting now. Anything else that collides is refused with who holds it, on which branch and until when.
+
+### Bundle check
+
+Before a `--bundle` reservation writes anything, devctl pulls the bundle chart, anonymously and without reading any credential file. It takes the version that Flux picks for the `ref` of the bundle's `OCIRepository` in the GitOps checkout: the newest version in the `semver` range that the `semverFilter` lets through, else the `tag`.
+
+devctl refuses an unsupported `ref`:
+
+- a `ref.digest`
+- neither `ref.tag` nor `ref.semver`
+- a `semver` that is not a range, or a `semverFilter` that is not a regular expression
+
+devctl refuses an invalid configuration of the registry or the cluster (not a wrong `--app` or `--bundle`):
+
+- a registry that can't be listed or pulled within a minute
+- a version whose artifact has no Helm chart layer
+- no version in the `semver` range that the `semverFilter` lets through
+
+devctl refuses a bundle that doesn't qualify:
+
+- the bundle renders App CRs instead of Flux objects
+- no `apps.<key>.chartName` in the bundle's `values.yaml` names the chart
+- a member `OCIRepository` has no label `bundle.giantswarm.io/member-chart: <chart>`
+
+devctl reads these from the bundle rendered with its default values. When the bundle doesn't render with its default values (for example, it needs the cluster name), devctl reads the template files of the chart and of its subcharts instead, and a refusal from the templates shows the render error. It refuses the bundle when the templates have both a `kind: App` line and the text `application.giantswarm.io/`, and it accepts the bundle when a template names the label `bundle.giantswarm.io/member-chart`. This check is weaker, as it also reads comments, helpers and `NOTES.txt`, and a template can name the label and still not set it on the member `OCIRepository`.
 
 ## Check what's reserved
 
@@ -39,7 +65,7 @@ devctl reservation list --cluster graveler
 
 It reads the tip of `main`, not the cluster. Each reservation shows as `active` until it expires. After that it shows as `expired` until the reaper removes it; an expired one doesn't block anyone.
 
-`GITOPS SOURCE`, the last column, says where the reservation lives: `collections` (a block in `collections/kustomization.yaml`) or `extras` (a block in `extras/kustomization.yaml`). `reserve` and `extend` record it as `gitops-source` in the ConfigMap entry. `list` always takes it from the files, so an older entry without it still shows the right value. If the entry says something else, `list` prints a warning on stderr, and the next `extend` fixes the entry.
+`GITOPS SOURCE` says where the reservation lives: `collections` (a block in `collections/kustomization.yaml`) or `extras` (a block in `extras/kustomization.yaml`). `reserve` and `extend` record it as `gitops-source` in the ConfigMap entry. `list` always takes it from the files, so an older entry without it still shows the right value. `BUNDLE`, the last column, is the bundle of a member reservation, empty for any other, and `list --output json` has it as `bundle`. If the entry says something else, `list` prints a warning on stderr, and the next `extend` fixes the entry.
 
 ## Extend
 
@@ -90,6 +116,8 @@ The `reserve` object carries `sourceURL`, the OCI URL of the patched sources (em
 
 A reservation adds no object. `reserve` appends one marked block to the end of the root `patches:` list of `collections/kustomization.yaml`, or of `extras/kustomization.yaml` when the extras serve the app. The block patches the `OCIRepository` objects that serve the chart, one pair of patches per source, to the dev builds and the reservation annotations. `reserve` refuses when a patch or a transformer follows the block, or when a release outside the render would move with the source. `release` removes the block and restores the `patches:` key as it was, and Flux drops the patched values again. `extend` rewrites the annotations in it.
 
-A bundle member has no source in the GitOps repo, as helm-controller creates it when it renders the bundle. So the block patches the bundle's `HelmRelease` instead and appends one entry to its `spec.postRenderers`. That post-renderer applies the same patches to every `OCIRepository` that matches the label selector `bundle.giantswarm.io/member-chart=<chart>`. Each reservation is its own entry, after any entry that exists, and `release` removes only its own. The ConfigMap entry records the bundle as `bundle`, next to `gitops-source`, and the JSON of `reserve` and `list` shows it as `bundle`. `extend` keeps it.
+A bundle member has no source in the GitOps repo, as helm-controller creates it when it renders the bundle. So the block patches the bundle's `HelmRelease` instead and appends one entry to its `spec.postRenderers`. That post-renderer applies the same patches to every `OCIRepository` that matches the label selector `bundle.giantswarm.io/member-chart=<chart>`. Each reservation is its own entry, after any entry that exists, and `release` removes only its own. The ConfigMap entry records the bundle as `bundle`, next to `gitops-source`, and the JSON of `reserve` and `list` shows it as `bundle`. `extend` keeps it. `reserve` also refuses a bundle whose `HelmRelease` has a post-renderer after a reservation post-renderer, which comes from a patch that runs after the blocks. When the `HelmRelease` has no post-renderers, the block creates the list instead of appending to it. If the `HelmRelease` later gets post-renderers of its own, that block would replace them, so `check-extras` refuses a block that creates the list (the create form) when the `HelmRelease` already has post-renderers of its own, says so, and tells you to run `reserve` again for the member, which chooses the form again.
+
+helm-controller can take a changed `spec.postRenderers` as applied without a Helm upgrade, when the change arrives while an upgrade of a new bundle version runs. Then the member keeps its old source. So each commit that changes the bundle blocks of a `HelmRelease` also asks helm-controller for a forced upgrade of it: a block of its own, `reservation of force upgrade of HelmRelease <namespace>/<name>`, sets `reconcile.fluxcd.io/requestedAt` and `reconcile.fluxcd.io/forceAt` on the `HelmRelease` to the time of the commit. `reserve`, `extend` and `release` write it; it stays after the last member is released, as that change needs the upgrade too. The first commit to the kustomization one hour or more later removes it, when no bundle block of that `HelmRelease` is left. If a member still runs the wrong version, force the upgrade by hand: `kubectl annotate helmrelease -n <namespace> <name> --overwrite reconcile.fluxcd.io/requestedAt=$t reconcile.fluxcd.io/forceAt=$t`, with one new value in `t`.
 
 Reservations made by older devctl versions are a `collections/reservations/<chart>` component with a `<chart>-dev-reservation` source. This version can't release them, and `reserve` and `release` refuse a chart that still has one: release them with the older devctl before you upgrade.

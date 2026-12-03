@@ -4,19 +4,31 @@
 devctl serve [--address :8080] [--progress-interval 10s] [--no-progress-timeout 20s] [--release-promote]
              [--grant-app <app>] [--github-app <name>] [--installations <file>]
              [--metrics-address :9090]
+
+devctl serve --lane http://127.0.0.1:8081/ --app-organization <organization>
+             --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
+             [--app-caller-audience devctl] [--app-owner <GitHub account>] [--app-installation <name>] [--release-promote] …
 ```
 
 Serves the agent-facing commands as MCP tools over streamable HTTP, at `/mcp` (`/healthz` answers 200). A platform runs
 it behind its MCP gateway (muster), and an agent calls the tools as the person who invoked it. The laptop keeps the CLI;
-the server speaks no stdio.
+the server speaks no stdio. With `--lane` it runs in [App mode](#app-mode) instead: it acts as the installation's
+workspace GitHub App, for one organization's principal alone.
 
 ## Tools
 
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
+| `main_history` | MCP read | `repository` (owner/repo), `since`, `through` | yes |
+| `pr_open` | [`devctl pr open`](pr-lifecycle.md) | `repository`, `branch`, `draft`, `issue`, `assignee` | no |
+| `pr_ready` | [`devctl pr ready`](pr-lifecycle.md) | `repository`, `number` | no |
+| `pr_close` | [`devctl pr close`](pr-lifecycle.md) | `repository`, `number`, `keepBranch`, `comment` | no |
+| `pr_revert` | [`devctl pr revert`](pr-lifecycle.md) | `repository`, `commit`, `branch` | no |
 | `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout` | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
+| `ci_rerun` | [GitHub Actions retry](ci.md#retrying-github-actions-through-mcp) | `repository`, `sha`, `fromFailed` (default true) | no |
+| `ci_rerun_status` | [GitHub Actions retry status](ci.md#retrying-github-actions-through-mcp) | `repository`, `handle` | yes |
 | `release_wait` | [`devctl release wait`](release-wait.md) | `repository`, `version` or `pr`, `timeout`, `catalog`, `images`, `charts` | yes |
 | `rollout_wait` | [`devctl rollout wait`](rollout-wait.md) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
 | `reservation_reserve` | [`devctl reservation reserve`](reservation.md) | `cluster`, `app`, `branch`, `pullRequest`, `duration`, `exclusive`, `repository`, `dryRun` | no |
@@ -25,10 +37,48 @@ the server speaks no stdio.
 | `reservation_release` | [`devctl reservation release`](reservation.md) | `cluster` and `app`, or `pullRequest`; `repository`, `dryRun` | no |
 | `release_promote` (`--release-promote` only) | [`devctl release promote`](release-promote.md) | `repositories` or `team`, `dryRun`, `version`, `branch`, `noFollow`, `followTimeout` | no |
 
-`timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive;
-`rollout_wait`'s bounds its release wait and its rollout together.
+`timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive.
+The release and rollout share one timeout. Use `timeout: "0s"` on `pr_wait`, `commit_wait`, `release_wait` or `rollout_wait` for one
+poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2), including when a read times out. In App mode a refused lane read returns
+`unavailable` (exit 15); a single poll that the busy lane defers (429) returns `pending` (exit 2), with the lane's
+reason and its retry interval in `_meta.nextPollMs`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
+
+`ci_rerun` starts new attempts of a commit's failed GitHub Actions runs with the person's GitHub token once all of
+the commit's runs finished. It returns `started` (0) with `repository`, `sha`, an opaque `handle`, `runs` and
+`skipped`, `pending` (2) while a run is still going, `not_applicable` (3) when no Actions workflow failed, or
+`refused` (5). A rerun from the past hour is answered, not repeated. Pass the handle and repository
+to `ci_rerun_status` for one poll. Its document identifies the commit and each attempt and returns
+`pending` (2), `green` (0) or `red` (1). A malformed handle or repository mismatch returns `refused` (7).
+
+## main_history
+
+`main_history` lists commits on the default branch in landing order, oldest first. Use the first red item's
+`sha` to identify the failing merge. If any item has `landedDuringPrevious: true`, the pipelines overlapped
+and the returned SHAs are candidates for a bisect.
+
+Pass `repository` as `owner/repo`. The walk starts at `through` (inclusive, defaulting to the branch head)
+and stops at `since` (exclusive). The default `last-green` stops at the first green commit encountered walking
+backwards. A SHA stops the walk at that commit regardless of its verdict. One GraphQL request reads a
+30-commit history page and follows first-parent links within it. A named `through` must be on the default
+branch's first-parent path within the head page, or the answer is `not_applicable` (exit 3).
+
+A successful read returns `listed` (exit 0) with `repository`, the resolved `through` SHA, `since`,
+`lastGreen` (the newest green SHA encountered, or null), `truncated` (the stop was outside the walk), and
+`items`. Each item has the following fields.
+
+- `sha` and its own GitHub check rollup `verdict`, as in `main_status`: `green`, `red`, `pending` or `no_checks`.
+- `pr` with the pull request's `number` and `url`, and `issue` with its first closing issue URL. An absent
+  pull request or issue is null. Direct pushes are included.
+- `landedAt` from the PR's merge time, or the committer date for a direct push.
+- `landedDuringPrevious`, true if the first parent ran no checks, its checks are still pending, or a check
+  completed after `landedAt`: the item's own pipeline was then the first to test the parent's change. The
+  comparison includes the parent at the excluded boundary. A parent with more than 100 check contexts and no
+  overlap among the first 100 counts as overlapping, with a warning.
+
+A red item names the culprit only when no item has `landedDuringPrevious` and `truncated` is false; otherwise
+the items are candidates for a bisect.
 
 ## pr_merge
 
@@ -82,7 +132,7 @@ verdict in one call. Without a grant the call is `auth_required` as with a token
 
 ## rollout_wait
 
-`rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
+In person mode, `rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
 release's charts on the installation's management cluster, as the CLI judges them; a `pr` that releases nothing is
 followed as its merge commit. It never asks Flux to reconcile (the CLI's `--reconcile`), so it stays read-only.
 
@@ -141,6 +191,154 @@ not take, is `refused` (exit 5) naming the holder, branch and end, or git's refu
 enabled, an app it does not serve, a release of what is not reserved or an extend of nothing is `not_applicable` (exit
 3). A `progressToken` keeps a call alive past the gateway's timeout while it clones, renders and pushes.
 
+## App mode
+
+`--lane` serves App mode: the server acts on GitHub as the installation's workspace GitHub App and holds no GitHub
+credential at all. pro and `devctl serve` run once per platform installation, in their own namespace and in one pod:
+devctl is the second container, next to pro, which holds the App's key and owns one lane per App installation, a
+loopback HTTP stand-in for `https://api.github.com` that sends every request with the installation's token, one at a
+time, paced, with a conditional cache. pro's [GitHub lane](https://github.com/giantswarm/pro/blob/main/docs/github-lane.md)
+document is the contract between the two. App mode takes no person's
+token, no grant and no installations file; `--grant-app` and `--installations` are refused with it.
+
+| Flag | Default | |
+|---|---|---|
+| `--lane` | `$PRO_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Turns App mode on. |
+| `--app-organization` | | The organization the server serves, which `--app-caller-clients` stand for. Required. |
+| `--app-caller-issuer` | | The Dex issuer of the callers' tokens. Required. |
+| `--app-caller-clients` | | The organization's principal clients at that Dex, comma-separated. Required. |
+| `--app-caller-audience` | `devctl` | devctl's own client at that Dex. |
+| `--app-owner` | `$PRO_APP_OWNER` | The GitHub account of the App's home installation: what `main_status` reads when its call names no `owner`. |
+| `--app-installation` | `$DEVCTL_APP_INSTALLATION` | The local installation served by `rollout_wait`. Empty disables this tool in App mode. |
+
+### The lane
+
+The GitHub REST root is the lane, GraphQL `<lane>graphql`. No request carries `Authorization` or a cookie (the lane drops
+them too). Every request names its priority class in `X-Lane-Priority`, the call's `_meta["giantswarm.io/priority"]`:
+`merge`, `write`, `continuing` (the default), `starting` or `metrics`; any other value is `usage` (exit 7) before any
+request. A request whose path names no account (GraphQL, and REST paths outside `/repos/{owner}`, `/orgs/{org}` and
+`/users/{user}`) names the repository's owner, or `main_status`'s account, in `X-Lane-Owner`, which picks the App
+installation's lane. `X-Lane-Max-Wait-Ms` is the time the call has left, at most the lane's 20 s.
+
+When a read receives `X-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. A `main_status` refresh
+with a previous complete listing returns `listed` with the refusal in its warnings. An `unavailable` observation's
+`reason` includes the header value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's
+message. Keep the observation open and poll again after `_meta.nextPollMs`. A read must establish that no CI applies
+before it can return `not_applicable`.
+
+A 429 with a retry interval supplies `_meta.nextPollMs` directly, with a minimum of 10 seconds. For other refusals,
+including during a blocking wait, devctl reports the observation to the lane for its interval. If the report fails,
+devctl returns the 60-second fallback and a warning. GitHub responses without the refusal header use their usual
+retry handling.
+
+### Callers
+
+Every MCP request, listings included, carries `Authorization: Bearer <token>`. muster sends the organization's
+principal's ID token, renewed before it expires, on every request; muster's side of sending it lands separately. The
+token passes when
+
+- its signature verifies against the issuer's keys (`<issuer>/.well-known/openid-configuration` and its JWKS), RS256;
+- `iss` is `--app-caller-issuer`;
+- `aud` contains `--app-caller-audience` (muster sends `["devctl", "<principal client>"]`; a token for
+  `pro` alone is refused);
+- `exp` and `nbf` are current, with 30 s of skew;
+- `azp` is one of `--app-caller-clients`, which stand for `--app-organization`;
+- `sub` is Dex's subject of that client acting as itself: base64url, unpadded, of the bytes `0x0a`, the varint length of
+  the client id and the client id (`Cg9vcmctYS1wcmluY2lwYWw` for `org-a-principal`). A person who signed in
+  through the principal client has another subject and is refused.
+
+Anything else is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"` and a JSON `{"message"}`, before
+any tool runs and so before any lane request; an issuer whose discovery document does not answer is `503`. The calling
+organization comes from that token alone, never from an argument, a header or a repository's owner. A call's log line
+and metrics name the principal as `client:<id>` and log its `organization`.
+
+### Tools in App mode
+
+| Tool | Arguments | Read-only |
+|---|---|---|
+| `pr_get` | `repository`, `branch` or `number` | yes |
+| `pr_wait` | `repository`, `number`, `timeout` | yes |
+| `commit_wait` | `repository`, `ref` (default the default branch), `sha`, `timeout` | yes |
+| [`main_history`](#main_history) | `repository`, `since`, `through` | yes |
+| `main_status` | `owner` (default `--app-owner`), `limit` (default 100), `cursor` | yes |
+| `release_wait` | `repository`, `version` or `pr`, `timeout`, `images`, `charts` | yes |
+| `rollout_wait` (with `--app-installation`) | `installation`, `repository`, `version` or `pr`, `timeout`, `images`, `charts`, `helmreleases` | yes |
+| `ci_rerun` | `repository`, `sha`, `fromFailed` (default true) | no |
+| `ci_rerun_status` | `repository`, `handle` | yes |
+| `pr_open`, `pr_ready`, `pr_close`, `pr_revert` | as above | no |
+| `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
+
+Writes are off: the write tools are listed with their write annotations, so a caller can tell them from the reads, and a
+call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with `Writes are off`,
+before any GitHub request.
+
+- `release_wait` reads GitHub through the lane and CircleCI through its GitHub statuses. It probes registries
+  anonymously. A private registry denying the read sets the artifact state to `inaccessible` with a `lastProbeError`. Setting
+  `catalog: true` returns `usage`. An available release names its `tag` and each `artifacts[].kind`.
+- `rollout_wait` reads only the configured installation using the server's ServiceAccount. Another name returns
+  `not_applicable`. A PR without a release returns `no_release`. For a chart release it checks the App or
+  HelmRelease and its workloads. For a HelmRelease with a chart reference it takes the chart name from the latest
+  Helm history entry. A HelmRelease that has not reported its chart yet keeps the poll pending only when it is named in
+  `helmreleases` or its chart reference or own name is the chart's. A chart reference's version selector
+  and external Helm values are outside the ServiceAccount's read permissions. Readiness comes from the reported
+  deployed version, current generation, conditions, and workload status.
+
+- `pr_get` reads a pull request without waiting: of `branch` the newest pull request whose head is that branch of the
+  repository's owner, whatever its state (`not_applicable`, exit 3, without one). Verdict `listed`, with `number`,
+  `title`, `url`, `author`, `state`, `merged`, `mergedAt`, `draft`, `headSha`, `headRef`, `baseRef`, `mergeableState`,
+  `reviewDecision` (GitHub's, of an open one), `approvedBy` and `changesRequested` (each reviewer's latest review),
+  `comments`, `createdAt`, `updatedAt` and `claim`. The claim is the standing marker comment
+  `<!-- pro-claim {"installation":…,"organization":"…","runner":"…","host":"…","key":"…"} -->` an App (a bot user)
+  wrote, the lowest comment id winning: `{ours, installation, organization, runner, host, by, commentId, commentUrl,
+  createdAt, claims}`, `ours` when it names `--app-organization`, `claims` the standing markers; `null` without one. A
+  person's comment that copies a marker is ignored.
+- `pr_wait` is the one above; with `timeout` `0s` it is an observation.
+- `commit_wait` is `pr_wait`'s verdict for a commit without a pull request: the head of `ref`, or `sha` on `ref`. No
+  context is required of a commit already on its branch, so every check run, status, Actions run and CircleCI job of it
+  finishes without failing; CircleCI's jobs are the ones its configuration runs on `ref`. A commit younger than the
+  registration grace (a minute after its committer date) without a run of its own is still pending. Its document is
+  `commit wait`'s: `repository`, `ref`, `headSha` and `pr_wait`'s checks, without `number` and `baseRef`. With `timeout`
+  `0s` it is an observation.
+- `main_status` reads GitHub's check rollup for each default branch's head. Each repository's verdict is `green`
+  (`SUCCESS`), `red` (`FAILURE`, `ERROR`), `pending` (`PENDING`, `EXPECTED`) or `no_checks`. A sweep reads up to
+  3,000 repositories in GraphQL pages of 25, skipping archived, disabled and empty repositories. Each page has a
+  one-minute deadline and retries HTTP 5xx after one second and then two seconds.
+- Callers share one sweep per owner in this server. The call that starts a sweep sets its lane priority and waits up
+  to 20 seconds, within muster's 30-second tool timeout. Calls that join the first sweep also wait up to 20 seconds.
+  If the first sweep is still running when a call's budget expires, the call returns `pending` (exit 2) with
+  `_meta.nextPollMs` of 10,000. The sweep continues with its own ten-minute deadline.
+- A complete sweep answers `listed`. `sweptAt` is when the server finished reading the account. Once the lane's poll
+  interval has elapsed, the next call starts a refresh. If the refresh exceeds that call's budget, the call returns
+  the previous listing. A call that joins a running refresh returns the previous listing immediately. In both cases,
+  the listing keeps its `sweptAt`, sets `sweeping: true` and asks the caller to poll again in 10 seconds.
+  A failed refresh keeps the previous listing and adds a warning naming the failure.
+  Without a complete listing, a refused read answers `unavailable` (exit 15) with the lane's refusal code and message.
+  A refusal's retry interval sets the next poll, with a ten-second minimum.
+- `repositories` contains up to `limit` rows (default 100, range 1–1,000), sorted by `repository`
+  (`owner/repo`). Each row also has `branch`, `sha`, `committedAt`, `verdict` and `state`. Pass `nextCursor` as
+  `cursor` to read names strictly after it. The last page omits `nextCursor`. Both `total` and `counts` by verdict cover
+  the whole listing on every page.
+  `commit_wait` gives devctl's own verdict for one repository in App mode.
+
+### Observations
+
+The server reports one observation per `main_status` sweep, per `pr_get`, `main_history`, or `ci_rerun_status` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
+call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
+/_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
+5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
+`nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
+`devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
+`devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
+`devctl.main_status:giantswarm`, `devctl.main_history:org-a/repo-a`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
+and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
+For a fresh `main_status` listing, `_meta.nextPollMs` is the remaining interval, at least 10,000. Every App-mode
+result's `_meta.github` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
+points if it finishes within the budget. A call that joins a sweep or serves a listing from memory costs zero.
+
+An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`
+(`X-Lane-Cache: hit`); GraphQL has no conditional request, so `main_status`'s queries and `pr_get`'s review decision
+cost points each time they reach GitHub.
+
 ## What only a laptop has
 
 The server has no version gate (its deployment pins the version), reads no keychain, docker keychain or kubeconfig,
@@ -193,8 +391,9 @@ distinguish a stable tag's pipeline from its candidate's on the same commit. `re
 out naming the missing tag-pipeline verification. Use `devctl release wait` with the laptop's
 CircleCI login to verify that pipeline and its release assets.
 
-There is no `pr_rerun`, `ci_jobs`, `ci_rerun` or `release_rerun`, and no failed-log tail: they read or write CircleCI.
-A coding agent that meets a flaky job reports it, or pushes a commit that rebuilds.
+The CircleCI operations behind `devctl pr rerun`, `devctl ci jobs`, `devctl release rerun` and failed-log
+tails require the CLI's CircleCI login. The MCP tool `ci_rerun` retries GitHub Actions only. For a failed
+CircleCI check, use `devctl ci rerun` with its workflow ID.
 
 ## Tracing
 
@@ -213,7 +412,12 @@ a version (its MCP `serverInfo.version`). One values change registers it with mu
 `providerApps: [<grantApp>]`, `timeout` 30 s and `progress.maxDuration` 3600 s. It runs one replica: a merge lives in
 the memory of the replica that runs it.
 
-`installations`, by name, are what `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
+In App mode, set `appInstallation` to the local installation name and configure the lane and caller flags using
+`extraArgs` or their supported environment variables. This value enables the ServiceAccount token mount and binds
+the chart's ServiceAccount to a read-only ClusterRole for HelmReleases, Apps, Deployments, StatefulSets and
+DaemonSets. When the Cilium policy is enabled it also permits egress to the Kubernetes API.
+
+In person mode, `installations`, by name, are what `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
 and the Dex (`https://dex.<baseDomain>`), and the exchange client is the hub muster's Secret
 `<name>-token-exchange-credentials` in the release namespace, mounted into the pod. With installations, the
 `MCPServer`'s `requiredAudiences` carry `dex-k8s-authenticator`, the audience the installations' Dex connectors accept.

@@ -82,7 +82,9 @@ devctl auth status
 
 `pr wait`, `pr merge` and `release wait` recover from a CircleCI 401 by pausing two seconds,
 re-reading the keychain once and retrying the read. A persistent CircleCI error is exit 13
-(`remote_error`); missing credentials remain exit 8.
+(`remote_error`); missing credentials remain exit 8, except that `pr wait` and `pr merge` without
+`--failed-log` judge CircleCI from the commit statuses its jobs post to GitHub when no CircleCI token
+is usable, and say so in a warning.
 
 ### Waiting for a pull request's CI (`devctl pr wait`)
 
@@ -189,7 +191,7 @@ refused, and the repository must allow rebase merging. See [carrying a colleague
 
 ### The agent-facing commands as MCP tools (`devctl serve`)
 
-`devctl serve` serves the agent-facing commands as MCP tools over streamable HTTP at `/mcp`: `pr_wait`, `pr_merge`, `pr_merge_status` and `release_wait` (and `release_promote` with `--release-promote`), the read-only ones with the MCP read-only annotation. A tool answers the command's JSON document as structured content, exit code included; the call is an MCP error only for `auth_required`. A wait is one call kept alive by `notifications/progress` on the caller's `progressToken`, which a gateway such as muster takes to restart its timeout; a wait without one answers within `--no-progress-timeout` (20s) with the verdict it reached, `timeout` while still pending, for the caller to call again. The server acts on GitHub as the person who calls it, with the token handed to it for them, and has no version gate, keychain, on-disk state, SIGHUP handling or `DEVCTL_TIME_SCALE`. See [docs/serve.md](docs/serve.md).
+`devctl serve` serves the agent-facing commands as MCP tools over streamable HTTP at `/mcp`: `pr_wait`, `pr_merge`, `pr_merge_status` and `release_wait` (and `release_promote` with `--release-promote`), the read-only ones with the MCP read-only annotation. A tool answers the command's JSON document as structured content, exit code included; the call is an MCP error only for `auth_required`. A wait is one call kept alive by `notifications/progress` on the caller's `progressToken`, which a gateway such as muster takes to restart its timeout; a wait without one answers within `--no-progress-timeout` (20s) with the verdict it reached, `timeout` while still pending, for the caller to call again. The server acts on GitHub as the person who calls it, with the token handed to it for them, and has no version gate, keychain, on-disk state, SIGHUP handling or `DEVCTL_TIME_SCALE`. In App mode (`--lane`) it acts as the installation's workspace GitHub App through pro's lane instead, for one organization's verified principal alone, with `pr_get`, `commit_wait` and `main_status` besides `pr_wait`, and its writes off. See [docs/serve.md](docs/serve.md).
 
 ### Repository set-up (`devctl repo`)
 
@@ -205,6 +207,10 @@ devctl repo watch my-service --pull-request 4711
 devctl repo list --scope unassigned --inactive-days 365
 devctl repo set-lifecycle old-tool archived --reason "replaced by new-tool" --dry-run
 ```
+
+### GitHub Apps (`devctl app`)
+
+The organisation's GitHub Apps are declared in [giantswarm/github](https://github.com/giantswarm/github) (`apps/<name>/manifest.json` and `installation.json`). `devctl app create <name> --vault <vault>` creates a declared App through GitHub's manifest flow, on your laptop: you click Create and Install on GitHub's pages, and devctl writes the App's credentials into the 1Password item `<name>` in one write, through your signed-in 1Password CLI, printing none. `devctl app installation <name> --vault <vault>` makes an App's installation match `installation.json`. See [docs/app.md](docs/app.md).
 
 ### Reserving an MC for a branch (`devctl reservation`)
 

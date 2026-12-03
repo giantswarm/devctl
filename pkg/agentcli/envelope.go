@@ -10,6 +10,7 @@
 package agentcli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,12 @@ const (
 	// VerdictTagPipelineEmpty: the tag pipeline settled without workflows
 	// although its configuration admits the tag; re-trigger the pipeline.
 	VerdictTagPipelineEmpty Verdict = "tag_pipeline_empty"
+	// VerdictPending: a single poll (devctl serve's waits with timeout 0s)
+	// found the subject undecided, or could not read it this time: no
+	// verdict yet, poll again. Its exit code is ExitTimeout's.
+	VerdictPending Verdict = "pending"
+	// VerdictUnavailable: an App-mode read could not observe its source. Poll again for a verdict.
+	VerdictUnavailable Verdict = "unavailable"
 )
 
 // The exit codes of every agent-facing command. 6, 9 and 14 say that devctl pr
@@ -112,6 +119,8 @@ const (
 	// although its configuration admits the tag. After pr merge, the merge
 	// already happened: re-trigger the tag pipeline, never merge again.
 	ExitTagPipelineEmpty = 14
+	// ExitUnavailable: an App-mode read could not observe its source.
+	ExitUnavailable = 15
 )
 
 // Envelope is the head of every command's JSON document. A command's document
@@ -247,6 +256,43 @@ func (e *ExitError) ExitCode() int { return e.Code }
 
 // ExitVerdict implements [ExitCoder].
 func (e *ExitError) ExitVerdict() Verdict { return e.Verdict }
+
+// Deferred is an outcome that asks to be read again later, as pro's lane
+// does when it is busy (429): a single poll answers it as pending.
+type Deferred interface {
+	Deferred() bool
+}
+
+// SinglePollOutcome keeps a decided outcome, and reports an exhausted read,
+// a deferred read or a poll deadline as pending. Keep the cause available to
+// the caller.
+func SinglePollOutcome(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	code, verdict := Outcome(err)
+	var classified ExitCoder
+	var deferred Deferred
+	switch {
+	case verdict == VerdictPending:
+		return err
+	case code == ExitTimeout:
+		return &pendingError{err: err}
+	case errors.As(err, &deferred) && deferred.Deferred():
+		return &pendingError{err: err}
+	case ctx.Err() != nil && !errors.As(err, &classified):
+		return &pendingError{err: err}
+	default:
+		return err
+	}
+}
+
+type pendingError struct{ err error }
+
+func (e *pendingError) Error() string        { return e.err.Error() }
+func (e *pendingError) Unwrap() error        { return e.err }
+func (e *pendingError) ExitCode() int        { return ExitTimeout }
+func (e *pendingError) ExitVerdict() Verdict { return VerdictPending }
 
 // Exit maps err to the process exit code: 0 for nil, the code of an
 // [ExitCoder] anywhere in the chain, [ExitTimeout] for an exhausted read,

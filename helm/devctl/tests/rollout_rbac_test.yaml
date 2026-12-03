@@ -1,0 +1,60 @@
+suite: App-mode rollout access
+templates:
+  - templates/rollout-rbac.yaml
+  - templates/deployment.yaml
+release:
+  name: tools
+  namespace: ns-a
+tests:
+  - it: omits rollout access without a local installation
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/rollout-rbac.yaml
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+        template: templates/deployment.yaml
+  - it: binds only the rollout reads to the configured ServiceAccount
+    set:
+      appInstallation: inst-a
+      serviceAccount.name: reader-a
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["helm.toolkit.fluxcd.io"]
+              resources: ["helmreleases"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["application.giantswarm.io"]
+              resources: ["apps"]
+              verbs: ["get", "list", "watch"]
+            - apiGroups: ["apps"]
+              resources: ["deployments", "statefulsets", "daemonsets"]
+              verbs: ["get", "list", "watch"]
+        template: templates/rollout-rbac.yaml
+        documentIndex: 0
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: ns-a-tools-devctl-rollout
+        template: templates/rollout-rbac.yaml
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: reader-a
+              namespace: ns-a
+        template: templates/rollout-rbac.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+        template: templates/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --app-installation=inst-a
+        template: templates/deployment.yaml

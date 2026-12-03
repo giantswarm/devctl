@@ -188,11 +188,11 @@ func TestToolsListReadOnlyAnnotations(t *testing.T) {
 		want   map[string]bool
 	}{
 		"default": {
-			want: map[string]bool{mcpserver.ToolPRWait: true, mcpserver.ToolPRMerge: false, mcpserver.ToolPRMergeStatus: true, mcpserver.ToolReleaseWait: true, mcpserver.ToolRolloutWait: true, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationList: true, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false},
+			want: map[string]bool{mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true, mcpserver.ToolPRWait: true, mcpserver.ToolMainHistory: true, mcpserver.ToolPROpen: false, mcpserver.ToolPRReady: false, mcpserver.ToolPRClose: false, mcpserver.ToolPRRevert: false, mcpserver.ToolPRMerge: false, mcpserver.ToolPRMergeStatus: true, mcpserver.ToolReleaseWait: true, mcpserver.ToolRolloutWait: true, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationList: true, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false},
 		},
 		"with release_promote": {
 			config: mcpserver.Config{ReleasePromote: true},
-			want:   map[string]bool{mcpserver.ToolPRWait: true, mcpserver.ToolPRMerge: false, mcpserver.ToolPRMergeStatus: true, mcpserver.ToolReleaseWait: true, mcpserver.ToolRolloutWait: true, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationList: true, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false, mcpserver.ToolReleasePromote: false},
+			want:   map[string]bool{mcpserver.ToolCIRerun: false, mcpserver.ToolCIRerunStatus: true, mcpserver.ToolPRWait: true, mcpserver.ToolMainHistory: true, mcpserver.ToolPROpen: false, mcpserver.ToolPRReady: false, mcpserver.ToolPRClose: false, mcpserver.ToolPRRevert: false, mcpserver.ToolPRMerge: false, mcpserver.ToolPRMergeStatus: true, mcpserver.ToolReleaseWait: true, mcpserver.ToolRolloutWait: true, mcpserver.ToolReservationReserve: false, mcpserver.ToolReservationList: true, mcpserver.ToolReservationExtend: false, mcpserver.ToolReservationRelease: false, mcpserver.ToolReleasePromote: false},
 		},
 	}
 	for name, tt := range tests {
@@ -252,6 +252,16 @@ func TestPRWaitVerdicts(t *testing.T) {
 			}},
 			timeout: "5m",
 			verdict: agentcli.VerdictTimeout,
+			exit:    agentcli.ExitTimeout,
+		},
+		{
+			name: "pending after one poll",
+			github: &prwaittest.GitHub{Heads: []prwaittest.Head{
+				{CheckRuns: []*github.CheckRun{prwaittest.CheckRun("test", "in_progress", "")}},
+				{CheckRuns: []*github.CheckRun{prwaittest.CheckRun("test", "completed", "success")}},
+			}},
+			timeout: "0s",
+			verdict: agentcli.VerdictPending,
 			exit:    agentcli.ExitTimeout,
 		},
 		{

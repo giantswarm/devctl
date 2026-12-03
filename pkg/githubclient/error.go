@@ -6,6 +6,12 @@ var executionError = &microerror.Error{
 	Kind: "executionError",
 }
 
+// graphQLServerError marks an HTTP 5xx for read-only retries and preserves
+// the execution error that callers report.
+type graphQLServerError struct{ error }
+
+func (e *graphQLServerError) Unwrap() error { return e.error }
+
 // IsExecution asserts executionError.
 func IsExecution(err error) bool {
 	return microerror.Cause(err) == executionError

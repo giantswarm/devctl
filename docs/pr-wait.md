@@ -19,7 +19,9 @@ it reads the head's CircleCI configuration from GitHub, lists the jobs that run 
 and waits for every one to post a commit status and finish successfully. A downstream job behind
 `requires:` that has posted nothing keeps the head pending, even when all posted statuses are green.
 The verdict comes from GitHub statuses; CircleCI pipeline and workflow details are absent from the
-document. Without the flag, the CircleCI API is used as described below.
+document. Without the flag, the CircleCI API is used as described below, while a CircleCI token is
+usable. Without one (none in the keychain, or an expired one), the wait reads the statuses as with
+the flag and warns, naming `devctl auth login --circleci-only`, instead of ending with exit 8.
 `--failed-log` takes precedence over `--circleci-from-statuses`: it uses the CircleCI API and requires
 `devctl auth login --circleci-only` when the head carries a CircleCI configuration, so CircleCI log
 tails can be read. GitHub Actions logs alone require no CircleCI token on a head without CircleCI.
@@ -57,7 +59,9 @@ fallback. Signed step-output URLs continue to be read without a token.
 The tokens come from the OS keychain (`devctl auth login`, see [auth.md](auth.md)). The GitHub
 token is required before the first request; the CircleCI token only once the head turns out to
 carry a CircleCI configuration for a repository CircleCI builds and the wait uses the CircleCI API.
-`--circleci-from-statuses` without `--failed-log` never reads the CircleCI keychain entry or API.
+A missing or expired CircleCI token is exit 8 only with `--failed-log`; otherwise the wait falls back
+to the commit statuses. `--circleci-from-statuses` without `--failed-log` never reads the CircleCI
+keychain entry or API.
 The GitHub identity follows the repository's owner: the
 App login for giantswarm, where the devctl App is installed, and your own `gh` login (`gh auth token` of the
 real `gh`, never a `gh` link to devctl, and no environment variable) for every other owner, with the same
@@ -352,6 +356,7 @@ reset`). Any other `403` is an answer: a permission the token lacks.
 | 7 | `usage` | Wrong arguments or flags, a newer devctl released (the reason names `devctl version update`), or a tooling failure: GitHub answered with an error other than a 5xx. A read that fails every try is no tooling failure: the wait polls again (Polling). |
 | 8 | `auth_required` | No usable token; `reason` names the `devctl auth login` to run. |
 | 13 | `remote_error` | A CircleCI request failed. The command line was valid; the reason preserves the service error. Existing timeout and post-merge outcomes take precedence. |
+| 15 | `unavailable` | In `devctl serve` App mode, pro's lane refused a read. The reason includes the lane's refusal code and message. Poll again after `_meta.nextPollMs`. |
 
 ## Environment
 

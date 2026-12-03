@@ -17,6 +17,8 @@ Writes and unknown tools are not retried: their outcome may be unknown, so check
 
 Declares a new repository: the team-file pull request the reconciler creates the repository from.
 
+Use `--draft` to keep the declaration pending review. A draft cannot merge, so the reconciler cannot create or release the repository until the declaration is made ready and merged.
+
 ```nohighlight
 devctl repo create --team bumblebee --name my-service \
   --component-type service --flavour app --language go \
@@ -446,7 +448,7 @@ What only the local engine does takes `--local`: existing mode, `--schema`, `--a
 | Mode | Applies | Default when |
 |---|---|---|
 | `create` | the schema, the creation rules (`gen.flavours` and `gen.language` set, a template for them, a job for generated CI, the chart-name convention) and a free name on GitHub; the guard notices say what review the change gets | `--entry` names the entries being added |
-| `existing` | the schema alone -- an entry the schema accepts is valid however it predates the creation rules, and it is rendered as declared: no default is written, `gen.ci` left out keeps the repository's own CircleCI configuration; the name check's verdict is reported and never refuses, a missing repository being the reconciler's finding; the local engine's (`--local`) | no `--entry`: the whole file is on main already |
+| `existing` | the schema, plus `gen.ci.releaseWorkflow: none` refused on the fork and multi-image flavours -- an entry the schema accepts is otherwise valid however it predates the creation rules, and it is rendered as declared: no default is written, `gen.ci` left out keeps the repository's own CircleCI configuration; the name check's verdict is reported and never refuses, a missing repository being the reconciler's finding; the local engine's (`--local`) | no `--entry`: the whole file is on main already |
 
 `repo status` and `repo reconcile` validate a declared repository's entry in existing mode (`repo
 reconcile --added` in create mode: the repository is created). See `devctl repo validate --help`.

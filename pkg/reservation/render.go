@@ -21,7 +21,10 @@ const (
 // would drop every field the type does not know.
 type object map[string]any
 
-func (o object) kind() string { s, _ := o["kind"].(string); return s }
+// kindKey is the key of an object's kind, and of a patch target's kind.
+const kindKey = "kind"
+
+func (o object) kind() string { s, _ := o[kindKey].(string); return s }
 
 func (o object) metadata() map[string]any {
 	m, _ := o["metadata"].(map[string]any)
@@ -61,7 +64,11 @@ func (o object) nested(path ...string) any {
 // does nothing on the cluster, so it is the only trustworthy check available
 // before the push.
 func renderDir(dir string) ([]object, error) {
-	m, err := krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(filesys.MakeFsOnDisk(), dir)
+	return renderFS(filesys.MakeFsOnDisk(), dir)
+}
+
+func renderFS(fs filesys.FileSystem, dir string) ([]object, error) {
+	m, err := krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(fs, dir)
 	if err != nil {
 		return nil, microerror.Maskf(renderError, "rendering %s: %v", dir, err)
 	}

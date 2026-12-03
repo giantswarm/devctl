@@ -1,0 +1,24 @@
+{
+  "installation": 4201,
+  "owner": "giantswarm",
+  "restPointsPerMinute": 600,
+  "graphqlPointsPerMinute": 1000,
+  "roundPoints": {
+    "rest": 12,
+    "graphql": 1
+  },
+  "observations": 1,
+  "nextPollMs": 10000,
+  "pausedForMs": 0,
+  "queued": 0,
+  "writes": false,
+  "stats": {
+    "sent": 26,
+    "notModified": 12,
+    "refused": 0,
+    "points": {
+      "rest": 24,
+      "graphql": 2
+    }
+  }
+}

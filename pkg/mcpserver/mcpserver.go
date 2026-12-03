@@ -1,5 +1,7 @@
 // Package mcpserver is devctl serve: the agent-facing commands as MCP tools
-// over streamable HTTP, acting on GitHub as the person who calls them.
+// over streamable HTTP, acting on GitHub as the person who calls them, or,
+// in App mode ([AppMode]), as the installation's workspace GitHub App through
+// pro's lane, for one organization's principal alone.
 //
 // A tool answers with the command's JSON document, devctl's envelope
 // included, as structured content: the exit code is a field, and the call is
@@ -20,13 +22,17 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"k8s.io/client-go/rest"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/mergejob"
+	"github.com/giantswarm/devctl/v8/pkg/prlifecycle"
 )
 
 // Name is the server's name in its MCP implementation info.
@@ -107,6 +113,11 @@ type Config struct {
 	Metrics *Metrics
 	// Logger logs one line per call; nil logs nothing.
 	Logger *slog.Logger
+	// App, when set, serves App mode instead of acting as a person:
+	// Credentials, Clusters and Sources are not used, every GitHub request
+	// goes to the lane, and every MCP request needs the token App.Callers
+	// verify. [AppMode.Check] must pass.
+	App *AppMode
 }
 
 // recorder is a [mergejob.Jobs] pr_merge records its merges in.
@@ -129,7 +140,12 @@ type Server struct {
 	merges            mergejob.Jobs
 	metrics           *Metrics
 	logger            *slog.Logger
-	// pulls serialize the merges of one pull request, by owner/repo#number.
+	// app is App mode's; nil in person mode.
+	app *AppMode
+	// sweepMu guards the per-owner main_status state in App mode.
+	sweepMu sync.Mutex
+	sweeps  map[string]*mainStatusOwner
+	// pulls serialize writes to one pull request or head branch.
 	pulls pulls
 }
 
@@ -146,6 +162,20 @@ func New(config Config) *Server {
 	}
 	if config.Endpoints == (agentcli.Endpoints{}) {
 		config.Endpoints = agentcli.DefaultEndpoints()
+	}
+	if config.App != nil {
+		// No person's token: the lane is GitHub, and it
+		// authorizes every request with the App installation's token.
+		config.Credentials, config.Clusters = appCredentials{}, NoClusters{}
+		if config.App.Installation != "" {
+			inCluster := config.App.InClusterConfig
+			if inCluster == nil {
+				inCluster = rest.InClusterConfig
+			}
+			config.Clusters = localCluster{name: config.App.Installation, config: inCluster}
+		}
+		config.Endpoints.GitHubAPIURL = strings.TrimRight(config.App.Lane.String(), "/")
+		config.Sources = GitHubSources{Endpoints: config.Endpoints, NoAuthorization: true}
 	}
 	if config.Sources == nil {
 		config.Sources = GitHubSources{Endpoints: config.Endpoints}
@@ -178,13 +208,26 @@ func New(config Config) *Server {
 		merges:            config.Merges,
 		metrics:           config.Metrics,
 		logger:            config.Logger,
+		app:               config.App,
 	}
 	s.mcp = server.NewMCPServer(Name, config.Version, server.WithToolCapabilities(false), server.WithIcons(Icon()), server.WithToolHandlerMiddleware(s.observe))
+	if s.app != nil {
+		s.sweeps = make(map[string]*mainStatusOwner)
+		s.addAppTools(config.ReleasePromote)
+		return s
+	}
+	s.mcp.AddTool(ciRerunTool(), s.ciRerun)
+	s.mcp.AddTool(ciRerunStatusTool(), s.ciRerunStatus)
 	s.mcp.AddTool(prWaitTool(s.noProgressTimeout), s.prWait)
+	s.mcp.AddTool(mainHistoryTool(), s.mainHistory)
+	s.mcp.AddTool(prOpenTool(), s.prLifecycle(prlifecycle.Open))
+	s.mcp.AddTool(prReadyTool(), s.prLifecycle(prlifecycle.Ready))
+	s.mcp.AddTool(prCloseTool(), s.prLifecycle(prlifecycle.Close))
+	s.mcp.AddTool(prRevertTool(), s.prLifecycle(prlifecycle.Revert))
 	s.mcp.AddTool(prMergeTool(s.noProgressTimeout), s.prMerge)
 	s.mcp.AddTool(prMergeStatusTool(), s.prMergeStatus)
-	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout), s.releaseWait)
-	s.mcp.AddTool(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations()), s.rolloutWait)
+	s.mcp.AddTool(releaseWaitTool(s.noProgressTimeout, false), s.releaseWait)
+	s.mcp.AddTool(rolloutWaitTool(s.noProgressTimeout, s.clusters.Installations(), false), s.rolloutWait)
 	s.mcp.AddTool(reservationReserveTool(), s.reservationReserve)
 	s.mcp.AddTool(reservationListTool(), s.reservationList)
 	s.mcp.AddTool(reservationExtendTool(), s.reservationExtend)
@@ -197,9 +240,15 @@ func New(config Config) *Server {
 
 // Handler is the streamable HTTP handler of the server, at every path.
 // Sessions and listings need no grant, so a person who has not granted the
-// App yet sees the tools; every tool call is refused without one.
+// App yet sees the tools; every tool call is refused without one. In App
+// mode every request needs the organization's principal token, listings
+// included: one that does not verify is answered 401 before any tool runs.
 func (s *Server) Handler() http.Handler {
-	return server.NewStreamableHTTPServer(s.mcp, server.WithHTTPContextFunc(httpContext))
+	h := server.NewStreamableHTTPServer(s.mcp, server.WithHTTPContextFunc(httpContext))
+	if s.app == nil {
+		return h
+	}
+	return s.verifyCallers(s.app.Callers, h)
 }
 
 // MCP is the server's MCP server, for in-process clients.
