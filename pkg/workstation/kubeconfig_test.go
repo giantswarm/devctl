@@ -84,9 +84,12 @@ func TestKubeconfigStalePinnedTsh(t *testing.T) {
 	if r.Status != StatusFail || r.Path != path {
 		t.Fatalf("%s %s: %s %q", r.Status, r.Path, r.Found, r.Problems)
 	}
-	want := "sed -i.bak -e 's|: " + sedPattern(stale) + "$|: " + current + "|' -e 's|: /opt/gone/tsh$|: " + current + "|' " + path
-	if got := fix(r); !strings.HasPrefix(got, want) {
-		t.Errorf("fix:\n%s\nwant:\n%s", got, want)
+	want := "sed -i.bak -e 's|: " + sedPattern(stale) + "$|: " + current + "|' -e 's|: /opt/gone/tsh$|: " + current + "|' " + path + " && rm " + path + ".bak"
+	if r.Fix == nil || len(r.Fix.Commands) == 0 || r.Fix.Commands[0] != want {
+		t.Errorf("fix:\n%s\nwant:\n%s", fix(r), want)
+	}
+	if strings.Contains(strings.Join(r.Notes, "\n"), ".bak") {
+		t.Errorf("no backup is left to mention: %q", r.Notes)
 	}
 	for _, p := range []string{"for teleport.example.io-alpha and teleport.example.io-beta. Built with go1.23.6", "/opt/gone/tsh for teleport.example.io-gamma, which is not there."} {
 		if !strings.Contains(strings.Join(r.Problems, "\n"), p) {
