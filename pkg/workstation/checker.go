@@ -1,10 +1,11 @@
 // Package workstation inspects the local machine against the manifest
 // released with devctl: whether the CLIs, OpenSSH, TLS libraries, the
 // Teleport and VPN clients and the kubeconfig's credential plugins offer
-// hybrid post-quantum key exchange, and which SSH keys are in use. It is read-only: it reads files, runs tools to print
-// their versions, reads the Teleport cluster's public ping endpoint and,
-// when a key is weak, the public SSH keys of the user's GitHub account; it
-// never installs, changes or deletes anything and sends no results anywhere.
+// hybrid post-quantum key exchange, and which SSH keys are in use. It is
+// read-only: it reads files, runs tools to print their versions and
+// configuration, reads the Teleport cluster's public ping endpoint and, when
+// a key is weak, the public SSH keys of the user's GitHub account; it never
+// installs, changes or deletes anything and sends no results anywhere.
 package workstation
 
 import (
