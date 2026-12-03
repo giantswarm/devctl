@@ -86,6 +86,32 @@ goBinaries:
         windows: marge self-update
     - name: konfigure
       docs: https://github.com/giantswarm/konfigure/releases/latest
+    - name: platformctl
+      install:
+        darwin: platformctl self-update
+        linux: platformctl self-update
+        windows: platformctl self-update
+    # MCP servers muster starts on the laptop, which read the installations
+    # as the person.
+    - name: mcp-prometheus
+      docs: https://github.com/giantswarm/mcp-prometheus/releases/latest
+    - name: mcp-capi
+      install:
+        darwin: mcp-capi self-update
+        linux: mcp-capi self-update
+        windows: mcp-capi self-update
+    # 1Password's CLI, which hands our CLIs their secrets, and GitHub's,
+    # whose login devctl uses when it has none of its own.
+    - name: op
+      install:
+        darwin: brew install --cask 1password-cli
+        windows: winget install --id AgileBits.1Password.CLI
+      docs: https://developer.1password.com/docs/cli/get-started/
+    - name: gh
+      install:
+        darwin: brew install gh
+        linux: brew install gh
+        windows: winget install --id GitHub.cli
 
 openssh:
   minVersion: "10.4"

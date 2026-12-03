@@ -158,7 +158,7 @@ func TestDefaultManifestParses(t *testing.T) {
 	for _, tool := range m.GoBinaries.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"kubectl", "helm", "flux", "devctl", "opsctl", "tsh", "cilium", "hubble", "kubectl-gs", "muster", "mctl", "agentlab", "mcp-kubernetes", "marge", "konfigure"} {
+	for _, want := range []string{"kubectl", "helm", "flux", "devctl", "opsctl", "tsh", "cilium", "hubble", "kubectl-gs", "muster", "mctl", "agentlab", "mcp-kubernetes", "marge", "konfigure", "platformctl", "mcp-prometheus", "mcp-capi", "op", "gh"} {
 		if !names[want] {
 			t.Errorf("manifest lacks %s", want)
 		}
@@ -855,7 +855,7 @@ func TestCheckAndRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 23 were skipped. Use --verbose for more details.\n") {
+	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 29 were skipped. Use --verbose for more details.\n") {
 		t.Errorf("each block starts with an empty line:\n%q", out)
 	}
 	for _, want := range []string{"  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n"} {
