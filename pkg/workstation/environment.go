@@ -129,16 +129,17 @@ func parentName(run Runner) func(context.Context) string {
 
 // setIn names the shell startup files that set the variable, with the
 // line: ~/.zshrc:12. Every shell's files are read, whichever one runs.
+// Always a list, empty when none does.
 func (c *Checker) setIn(name string) []string {
+	where := []string{}
 	if c.OS == windows || c.Home == "" {
-		return nil
+		return where
 	}
 	q := regexp.QuoteMeta(name)
 	assign := regexp.MustCompile(`^\s*(?:export\s+|typeset\s+-\w+\s+|declare\s+-\w+\s+|local\s+)?` + q + `=`)
 	fishSet := regexp.MustCompile(`^\s*set\s+(?:-\w+\s+)*` + q + `(?:\s|$)`)
 	cshSet := regexp.MustCompile(`^\s*setenv\s+` + q + `(?:\s|$)`)
 
-	var where []string
 	for _, file := range c.startupFiles() {
 		b, err := os.ReadFile(file) // #nosec G304 -- the user's shell startup files
 		if err != nil {

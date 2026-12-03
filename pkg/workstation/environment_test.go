@@ -74,6 +74,9 @@ func TestEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(b), `{"name":"GITHUB_TOKEN","format":"GitHub token","setIn":[]}`) {
+		t.Errorf("setIn is a list, empty when no startup file sets the variable: %s", b)
+	}
 	for _, secret := range []string{fakeGitHubToken, "notarealsecret123"} {
 		if strings.Contains(string(b), secret) {
 			t.Errorf("a value is in the result: %s", b)
