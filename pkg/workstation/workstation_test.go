@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -53,6 +54,8 @@ type fakeMachine struct {
 	imports   map[string][]string
 	ran       []string
 	path      []string
+	// parent is the name of the program that started devctl.
+	parent string
 }
 
 func newFakeMachine(t *testing.T, goos string) *fakeMachine {
@@ -104,6 +107,15 @@ func newFakeMachine(t *testing.T, goos string) *fakeMachine {
 			return nil, errors.New("not a Mach-O file")
 		},
 		HTTP: http.DefaultClient,
+		Environ: func() []string {
+			var kv []string
+			for k, v := range f.env {
+				kv = append(kv, k+"="+v)
+			}
+			sort.Strings(kv)
+			return kv
+		},
+		ParentName: func(context.Context) string { return f.parent },
 	}
 	return f
 }
@@ -924,7 +936,7 @@ func TestCheckAndRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 29 were skipped. Use --verbose for more details.\n") {
+	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n2 checks are OK, 29 were skipped. Use --verbose for more details.\n") {
 		t.Errorf("each block starts with an empty line:\n%q", out)
 	}
 	for _, want := range []string{"  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n"} {
