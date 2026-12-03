@@ -169,7 +169,7 @@ devctl rollout wait myinstallation giantswarm/app-operator v7.5.4 --progress
 
 ### Checking a laptop for post-quantum readiness (`devctl workstation check`)
 
-`devctl workstation check` checks whether the CLIs, OpenSSH, TLS libraries, and the Teleport and VPN clients on this machine offer hybrid post-quantum key exchange, and prints the command that fixes each finding on this OS. It is read-only and sends no results anywhere; `--output json` prints a versioned document. See [docs/workstation.md](docs/workstation.md).
+`devctl workstation check` checks whether the CLIs, OpenSSH, TLS libraries, the Teleport and VPN clients and the kubeconfig's credential plugins on this machine offer hybrid post-quantum key exchange, and prints the command that fixes each finding on this OS. It is read-only and sends no results anywhere; `--output json` prints a versioned document. See [docs/workstation.md](docs/workstation.md).
 
 ```nohighlight
 devctl workstation check

@@ -100,9 +100,7 @@ func checkBundleChart(req Request, memberChart string, resolved blockResolution)
 	if req.Bundle == "" {
 		return nil
 	}
-	if len(resolved.sources) == 0 {
-		return microerror.Maskf(appNotFoundError, "the bundle %q resolved to no %s", req.Bundle, ociRepositoryKind)
-	}
+	// Both lookups refuse a bundle with no source before this check.
 	source := resolved.sources[0]
 	url, _ := source.nested("spec", "url").(string)
 	ref := strings.TrimPrefix(url, "oci://")
@@ -166,10 +164,27 @@ func bundleTag(list func(ref string) ([]string, error), ref string, source objec
 }
 
 // checkBundleMember checks c for a member of memberChart: in c rendered with its
-// default values, or in the text of its templates when it does not render.
+// default values and the member enabled, or in the text of its templates when it
+// does not render.
 func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 	at := fmt.Sprintf("%s %s", bundle, tag)
-	objects, renderErr, err := renderBundle(c, bundle, at)
+	apps, _ := c.Values["apps"].(map[string]any)
+	var charts []string
+	// memberOn enables each apps.<key> of the member chart in the render, as a
+	// cluster that runs the member does. It is empty when the chart is no member.
+	memberOn := map[string]any{}
+	for key, a := range apps {
+		m, _ := a.(map[string]any) // nil for a null or non-map apps.<key> entry
+		name, _ := m["chartName"].(string)
+		if name == "" {
+			continue
+		}
+		charts = append(charts, name)
+		if name == memberChart {
+			memberOn[key] = map[string]any{"enabled": true}
+		}
+	}
+	objects, renderErr, err := renderBundle(c, bundle, at, map[string]any{"apps": memberOn})
 	if err != nil {
 		return microerror.Mask(err)
 	}
@@ -195,7 +210,7 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 		sources := templateSources(c)
 		appCRs = appCRKindLine.MatchString(sources) && strings.Contains(sources, appCRGroup)
 		labelled = strings.Contains(sources, memberChartLabel)
-		fallbackNote = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render with its default values: %v)", renderErr)
+		fallbackNote = fmt.Sprintf(" (devctl read the template files of the chart, as it does not render offline: %v)", renderErr)
 	}
 
 	if appCRs {
@@ -203,19 +218,7 @@ func checkBundleMember(c *chart.Chart, bundle, tag, memberChart string) error {
 			"bundle %s has App CRs, and only a Flux-style bundle (OCIRepository and HelmRelease per member) can be reserved. Use a bundle version that is Flux-style%s", at, fallbackNote)
 	}
 
-	apps, _ := c.Values["apps"].(map[string]any)
-	var charts []string
-	member := false
-	for _, a := range apps {
-		m, _ := a.(map[string]any) // nil for a null or non-map apps.<key> entry
-		name, _ := m["chartName"].(string)
-		if name == "" {
-			continue
-		}
-		charts = append(charts, name)
-		member = member || name == memberChart
-	}
-	if !member {
+	if len(memberOn) == 0 {
 		sort.Strings(charts)
 		return microerror.Maskf(appNotFoundError,
 			"chart %q is not a member of bundle %s: no apps.<key>.chartName in its values.yaml is %q (it lists %s). Check --app and --bundle",
@@ -237,11 +240,11 @@ const appCRGroup = "application.giantswarm.io/"
 // appCRKindLine finds the kind line of an App CR in template text.
 var appCRKindLine = regexp.MustCompile(`(?m)^\s*(-\s*)?kind:\s*["']?App["']?\s*(#.*)?$`)
 
-// renderBundle renders c with its default values and decodes the objects of its
-// YAML files. renderErr is why c does not render with its default values, and err is
-// a rendered file that is not valid YAML.
-func renderBundle(c *chart.Chart, bundle, at string) (objects []object, renderErr, err error) {
-	vals, renderErr := util.ToRenderValues(c, nil, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
+// renderBundle renders c with its default values merged with values and decodes
+// the objects of its YAML files. renderErr is why c does not render, and err is a
+// rendered file that is not valid YAML.
+func renderBundle(c *chart.Chart, bundle, at string, values map[string]any) (objects []object, renderErr, err error) {
+	vals, renderErr := util.ToRenderValues(c, values, common.ReleaseOptions{Name: bundle, Namespace: Namespace, IsInstall: true}, nil)
 	if renderErr != nil {
 		return nil, renderErr, nil
 	}

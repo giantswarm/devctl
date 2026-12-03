@@ -55,7 +55,7 @@ devctl refuses a bundle that doesn't qualify:
 - no `apps.<key>.chartName` in the bundle's `values.yaml` names the chart
 - a member `OCIRepository` has no label `bundle.giantswarm.io/member-chart: <chart>`
 
-devctl reads these from the bundle rendered with its default values. When the bundle doesn't render with its default values (for example, it needs the cluster name), devctl reads the template files of the chart and of its subcharts instead, and a refusal from the templates shows the render error. It refuses the bundle when the templates have both a `kind: App` line and the text `application.giantswarm.io/`, and it accepts the bundle when a template names the label `bundle.giantswarm.io/member-chart`. This check is weaker, as it also reads comments, helpers and `NOTES.txt`, and a template can name the label and still not set it on the member `OCIRepository`.
+devctl reads these from the bundle rendered with its default values and the member enabled (`apps.<key>.enabled: true`), as a cluster that runs the member enables it. When the bundle doesn't render that way (for example, it needs the cluster name), devctl reads the template files of the chart and of its subcharts instead, and a refusal from the templates shows the render error. It refuses the bundle when the templates have both a `kind: App` line and the text `application.giantswarm.io/`, and it accepts the bundle when a template names the label `bundle.giantswarm.io/member-chart`. This check is weaker, as it also reads comments, helpers and `NOTES.txt`, and a template can name the label and still not set it on the member `OCIRepository`.
 
 ## Check what's reserved
 

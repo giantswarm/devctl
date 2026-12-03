@@ -36,9 +36,11 @@ const (
 	KindCurl     = "curl"
 	KindGitHTTPS = "git-https"
 	KindTeleport = "teleport"
-	KindVPN      = "vpn"
-	KindCloudCLI = "cloud-cli"
-	KindSSHKeys  = "ssh-keys"
+	// KindKubeconfig: the credential plugins the kubeconfig runs.
+	KindKubeconfig = "kubeconfig"
+	KindVPN        = "vpn"
+	KindCloudCLI   = "cloud-cli"
+	KindSSHKeys    = "ssh-keys"
 )
 
 // Result is one check's outcome.
@@ -67,6 +69,8 @@ type Result struct {
 	Copies []Copy `json:"copies,omitempty"`
 	// Keys: for ssh-keys, every public key found.
 	Keys []Key `json:"keys,omitempty"`
+	// Plugins: for kubeconfig, every credential plugin its users run.
+	Plugins []Plugin `json:"plugins,omitempty"`
 }
 
 // Fix is what to do about a check that warns or fails.
@@ -98,6 +102,27 @@ type Copy struct {
 	Error string `json:"error,omitempty"`
 	// Script: the copy is a script, such as a version manager's shim.
 	Script bool `json:"script,omitempty"`
+}
+
+// Plugin is a credential plugin a kubeconfig runs: the program kubectl
+// runs to sign in to a user's clusters.
+type Plugin struct {
+	// Kubeconfig is the file whose users run it.
+	Kubeconfig string `json:"kubeconfig"`
+	// Command is the plugin as the kubeconfig names it, without its
+	// arguments, which can carry a secret: "kubectl oidc-login" for a
+	// kubectl plugin.
+	Command string `json:"command"`
+	// Users are the kubeconfig's users that run it.
+	Users []string `json:"users"`
+	// Path is the file kubectl runs; empty when there is none.
+	Path string `json:"path,omitempty"`
+	// Target, GoVersion, HybridKex, Error and Script are as for a Copy.
+	Target    string `json:"target,omitempty"`
+	GoVersion string `json:"goVersion,omitempty"`
+	HybridKex bool   `json:"hybridKex"`
+	Error     string `json:"error,omitempty"`
+	Script    bool   `json:"script,omitempty"`
 }
 
 // Key is one SSH public key.
@@ -209,6 +234,19 @@ func (r *Result) instruct(text string) {
 	}
 	r.run()
 	r.Fix.Text = text
+}
+
+// addText adds text to the fix's text, for a check with several things to
+// do that are not commands.
+func (r *Result) addText(text string) {
+	r.run()
+	switch {
+	case text == "" || strings.Contains(r.Fix.Text, text):
+	case r.Fix.Text == "":
+		r.Fix.Text = text
+	default:
+		r.Fix.Text += " " + text
+	}
 }
 
 // install adds a manifest fix: a command, or the pointer to the docs when
