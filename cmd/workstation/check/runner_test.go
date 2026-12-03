@@ -43,8 +43,8 @@ func emptyMachine(t *testing.T, manifest func(*workstation.Manifest)) func() (*w
 
 func TestJSONDocument(t *testing.T) {
 	var stdout bytes.Buffer
-	r := &runner{flag: &flag{Output: outputJSON}, stdout: &stdout, newChecker: emptyMachine(t, nil)}
-	if err := r.run(t.Context()); err != nil {
+	r := &runner{flag: &flag{Output: outputJSON}, stdout: &stdout, gate: noGate, newChecker: emptyMachine(t, nil)}
+	if err := r.run(t.Context(), nil); err != nil {
 		t.Fatalf("exit: %v", err)
 	}
 	var doc workstation.Document
@@ -69,7 +69,7 @@ func TestFailingCheckExitsOne(t *testing.T) {
 		t.Run(output, func(t *testing.T) {
 			var stdout bytes.Buffer
 			// A Go binary built before Go 1.24 fails its check.
-			r := &runner{flag: &flag{Output: output}, stdout: &stdout, newChecker: func() (*workstation.Checker, error) {
+			r := &runner{flag: &flag{Output: output}, stdout: &stdout, gate: noGate, newChecker: func() (*workstation.Checker, error) {
 				c, err := emptyMachine(t, nil)()
 				if err != nil {
 					return nil, err
@@ -87,7 +87,7 @@ func TestFailingCheckExitsOne(t *testing.T) {
 				writeExecutable(t, dir, "helm")
 				return c, nil
 			}}
-			err := r.run(t.Context())
+			err := r.run(t.Context(), nil)
 			var exit *agentcli.ExitError
 			if !errors.As(err, &exit) || exit.Code != agentcli.ExitRed {
 				t.Fatalf("want exit 1, got %v", err)
@@ -100,7 +100,57 @@ func TestFailingCheckExitsOne(t *testing.T) {
 }
 
 func TestOutputFlag(t *testing.T) {
-	if err := (&flag{Output: "yaml"}).Validate(); !IsInvalidFlag(err) {
-		t.Errorf("want an invalid flag, got %v", err)
+	var stdout, stderr bytes.Buffer
+	r := &runner{flag: &flag{Output: "yaml"}, stdout: &stdout, stderr: &stderr, gate: noGate, newChecker: emptyMachine(t, nil)}
+	err := r.run(t.Context(), nil)
+	var exit *agentcli.ExitError
+	if !errors.As(err, &exit) || exit.Code != agentcli.ExitUsage {
+		t.Fatalf("want exit 7, got %v", err)
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), `--output "yaml"`) {
+		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+func noGate(bool) error { return nil }
+
+// An outdated devctl, a wrong argument and an unparsable flag end with exit
+// 7 and, under --output json, the document naming the reason.
+func TestEarlyEndsReportTheDocument(t *testing.T) {
+	outdated := func(bool) error {
+		return errors.New("version 9.0.0 of devctl is released; this is 8.0.0: update with `devctl version update`")
+	}
+	for _, tc := range []struct {
+		name   string
+		gate   func(bool) error
+		args   []string
+		flag   error
+		reason string
+	}{
+		{"outdated devctl", outdated, nil, nil, "devctl version update"},
+		{"an argument", noGate, []string{"extra"}, nil, "takes no arguments"},
+		{"a bad flag", noGate, nil, errors.New("unknown flag: --bogus"), "--bogus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			r := &runner{flag: &flag{Output: outputJSON}, stdout: &stdout, stderr: &stderr, gate: tc.gate, newChecker: emptyMachine(t, nil)}
+			var err error
+			if tc.flag != nil {
+				err = r.FlagError(nil, tc.flag)
+			} else {
+				err = r.run(t.Context(), tc.args)
+			}
+			var exit *agentcli.ExitError
+			if !errors.As(err, &exit) || exit.Code != agentcli.ExitUsage {
+				t.Fatalf("want exit 7, got %v", err)
+			}
+			var doc workstation.Document
+			if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+				t.Fatalf("not one JSON document: %v\n%s", err, stdout.String())
+			}
+			if doc.ExitCode != agentcli.ExitUsage || doc.Verdict != agentcli.VerdictUsage || !strings.Contains(doc.Reason, tc.reason) || doc.Checks == nil || stderr.Len() != 0 {
+				t.Errorf("document %+v, stderr %q", doc, stderr.String())
+			}
+		})
 	}
 }

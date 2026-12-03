@@ -635,3 +635,21 @@ func TestCheckAndRender(t *testing.T) {
 		t.Error("a buffer is not a terminal: no colour")
 	}
 }
+
+func TestQuote(t *testing.T) {
+	for _, tc := range []struct {
+		quote    func(string) string
+		in, want string
+	}{
+		{posixQuote, "/usr/local/bin/flux", "/usr/local/bin/flux"},
+		{posixQuote, "/home/o'brien/bin/helm", `'/home/o'\''brien/bin/helm'`},
+		{posixQuote, `/tmp/a\b`, `'/tmp/a\b'`},
+		{posixQuote, "/Users/me/My Tools/helm", "'/Users/me/My Tools/helm'"},
+		{powerShellQuote, `C:\Users\me\go\bin\helm.exe`, `C:\Users\me\go\bin\helm.exe`},
+		{powerShellQuote, `C:\Users\O'Brien\go\bin\helm.exe`, `'C:\Users\O''Brien\go\bin\helm.exe'`},
+	} {
+		if got := tc.quote(tc.in); got != tc.want {
+			t.Errorf("quote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

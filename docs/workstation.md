@@ -20,7 +20,7 @@ The client decides whether a connection can use hybrid key exchange, because the
 | Check | What it checks | Fails when |
 | --- | --- | --- |
 | `go-binary/<tool>` | Every copy of each CLI on `PATH`, in `PATH` order. Each copy's Go version comes from its build information (`debug/buildinfo`). | The first copy (the one that runs) was built with Go older than 1.24, or its default `GODEBUG` sets `tlsmlkem=0` (a main module whose `go` line predates 1.24). An older version than the manifest's minimum (flux 2.7), a shadowed copy without hybrid key exchange, or a first copy that isn't a Go binary is a warning. |
-| `openssh` | `ssh -V` of the `ssh` first on `PATH`. | It's older than OpenSSH 10.6. |
+| `openssh` | `ssh -V` of the `ssh` first on `PATH`. | It's older than OpenSSH 10.4. |
 | `openssh-kex` | `ssh -Q kex`, and `ssh -G github.com` for a `KexAlgorithms` override. | `mlkem768x25519-sha256` isn't supported, or the configuration for github.com drops it. |
 | `openssl` | `openssl version` of the copy first on `PATH`. | It's LibreSSL, or OpenSSL older than 3.5. |
 | `curl` | The default TLS backend in `curl -V`. | Never fails. It warns when the backend isn't OpenSSL 3.5 or newer, BoringSSL or AWS-LC. |
@@ -40,8 +40,7 @@ The minimums, the list of CLIs and the fix commands are in the manifest [`pkg/wo
 | --- | --- |
 | 0 | No check failed. Warnings are allowed. |
 | 1 | At least one check failed. |
-| 2 | A wrong call, for example an unknown `--output`. |
-| 7 | devctl is outdated. Run `devctl version update`. |
+| 7 | A wrong call, for example an unknown `--output`, or an outdated devctl. The reason says which; for the latter, run `devctl version update`. |
 
 ## Output
 
@@ -68,7 +67,7 @@ teleport (fail)
 
 ### JSON (`--output json`)
 
-`--output json` prints one JSON document on stdout. It starts with the envelope that devctl's agent-facing commands share ([auth.md](auth.md#exit-codes-and-the-json-envelope)), and `schemaVersion` is the envelope's version: a breaking change to this document increases it. Fields are only added within a schema version.
+`--output json` prints one JSON document on stdout for every outcome, including a wrong call and an outdated devctl: then `checks` is empty and `reason` says what went wrong. It starts with the envelope that devctl's agent-facing commands share ([auth.md](auth.md#exit-codes-and-the-json-envelope)), and `schemaVersion` is the envelope's version: a breaking change to this document increases it. Fields are only added within a schema version.
 
 ```json
 {

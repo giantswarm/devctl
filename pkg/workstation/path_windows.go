@@ -25,5 +25,5 @@ func (c *Checker) executableNames(name string) []string {
 func isExecutable(fs.FileInfo) bool { return true }
 
 func removeCommand(path string) string {
-	return "Remove-Item " + shellQuote(path)
+	return "Remove-Item " + powerShellQuote(path)
 }

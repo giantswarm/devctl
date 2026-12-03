@@ -87,7 +87,7 @@ goBinaries:
       docs: https://github.com/giantswarm/konfigure/releases/latest
 
 openssh:
-  minVersion: "10.6"
+  minVersion: "10.4"
   kex: mlkem768x25519-sha256
   # ssh -G resolves this host's configuration, to find a KexAlgorithms
   # override that drops the hybrid key exchange.

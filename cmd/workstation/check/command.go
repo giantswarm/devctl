@@ -6,6 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/giantswarm/devctl/v8/internal/versiongate"
+	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 	"github.com/giantswarm/devctl/v8/pkg/workstation"
 )
 
@@ -23,7 +25,7 @@ Checks:
                     its build information without running it; the first
                     copy must be built with Go 1.24 or newer, and shadowed
                     older copies are flagged
-  openssh           ssh -V meets the minimum version
+  openssh           ssh -V is OpenSSH 10.4 or newer
   openssh-kex       ssh offers mlkem768x25519-sha256 and the configuration
                     for github.com does not drop it
   openssl           the openssl first on PATH is OpenSSL 3.5 or newer
@@ -51,8 +53,9 @@ docs/workstation.md for its schema).
 Exit codes:
   0  no check failed (warnings allowed)
   1  at least one check failed
-  2  a wrong call, such as an unknown --output
-  7  devctl is outdated: run devctl version update
+  7  a wrong call (an unknown --output, an argument), or devctl is
+     outdated: the reason says which; run devctl version update for the
+     latter
 
 Examples:
   devctl workstation check
@@ -76,6 +79,8 @@ func New(config Config) (*cobra.Command, error) {
 	r := &runner{
 		flag:   f,
 		stdout: config.Stdout,
+		stderr: config.Stderr,
+		gate:   versiongate.Check,
 		newChecker: func() (*workstation.Checker, error) {
 			m, err := workstation.DefaultManifest()
 			if err != nil {
@@ -89,9 +94,13 @@ func New(config Config) (*cobra.Command, error) {
 		Use:   name,
 		Short: description,
 		Long:  long,
-		Args:  cobra.NoArgs,
-		RunE:  r.Run,
+		// Arguments, flags and the version check are judged by the runner:
+		// exit 7, with the document under --output json.
+		Args:        cobra.ArbitraryArgs,
+		RunE:        r.Run,
+		Annotations: agentcli.AgentFacing(),
 	}
+	c.SetFlagErrorFunc(r.FlagError)
 	f.Init(c)
 
 	return c, nil

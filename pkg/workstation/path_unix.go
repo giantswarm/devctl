@@ -17,7 +17,7 @@ func isExecutable(info fs.FileInfo) bool { return info.Mode()&0o111 != 0 }
 // cannot write its directory.
 func removeCommand(path string) string {
 	if unix.Access(filepath.Dir(path), unix.W_OK) == nil {
-		return "rm " + shellQuote(path)
+		return "rm " + posixQuote(path)
 	}
-	return "sudo rm " + shellQuote(path)
+	return "sudo rm " + posixQuote(path)
 }

@@ -1,8 +1,9 @@
 package check
 
 import (
-	"github.com/giantswarm/microerror"
 	"github.com/spf13/cobra"
+
+	"github.com/giantswarm/devctl/v8/pkg/agentcli"
 )
 
 const (
@@ -18,10 +19,13 @@ func (f *flag) Init(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&f.Output, "output", "o", outputTable, "Output format: table, or json for the document described in docs/workstation.md.")
 }
 
+// Validate refuses an unknown --output with exit 7; the report is a table.
 func (f *flag) Validate() error {
 	switch f.Output {
 	case outputTable, outputJSON:
 		return nil
 	}
-	return microerror.Maskf(invalidFlagError, "--output %q: want %s or %s", f.Output, outputTable, outputJSON)
+	err := agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "--output %q: want %s or %s", f.Output, outputTable, outputJSON)
+	f.Output = outputTable
+	return err
 }
