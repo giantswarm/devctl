@@ -27,9 +27,8 @@ func memberSelector(chart string) string {
 // spec.postRenderers, after any entry already there. The post-renderer patches
 // the member OCIRepository with the same patches as every other mode.
 func bundleBlock(chart string, before []object, resolved blockResolution, semverFilter string, annotations map[string]string) ([]string, error) {
-	if len(resolved.sources) == 0 {
-		return nil, microerror.Maskf(appNotFoundError, "the bundle %q resolved to no %s", chart, ociRepositoryKind)
-	}
+	// reserveInPlace gets only resolutions with sources: both lookups refuse a
+	// bundle with no source.
 	// A member source is not in the GitOps repo, so the apiVersion comes from
 	// the bundle's own source, which the member shares.
 	ref, merge, err := sourcePatches(ignoredName, "", resolved.sources[0]["apiVersion"], semverFilter, annotations)

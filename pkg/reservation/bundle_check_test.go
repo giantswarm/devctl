@@ -314,3 +314,17 @@ func TestReserveBundleRefusesAPostRendererAfterTheReservationOne(t *testing.T) {
 	_, err := reservation.Reserve(bundleRequest(dir))
 	assertRefused(t, dir, head, err, reservation.IsAppNotSupported, fixtureBundle, "after a reservation post-renderer", "patchesJson6902")
 }
+
+// TestReserveBundleChecksAMemberTheBundleDisablesByDefault: the check renders the
+// bundle with the member enabled, as a cluster that runs the member enables it.
+func TestReserveBundleChecksAMemberTheBundleDisablesByDefault(t *testing.T) {
+	values := strings.ReplaceAll(bundleValues, "    version:", "    enabled: false\n    version:")
+	template := strings.Replace(labelledTemplate, "{{- range $key, $app := .Values.apps }}", "{{- range $key, $app := .Values.apps }}{{- if $app.enabled }}", 1) + "{{- end }}\n"
+	dir := bundleFixture(t, reservation.GitOpsSourceCollections, "")
+	req := bundleRequest(dir)
+	bundleAt(bundleChart(values, template)).serve(&req)
+
+	if _, err := reservation.Reserve(req); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+}
