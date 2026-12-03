@@ -94,6 +94,10 @@ goBinaries:
     # MCP servers muster starts on the laptop, which read the installations
     # as the person.
     - name: mcp-prometheus
+      install:
+        darwin: mcp-prometheus self-update
+        linux: mcp-prometheus self-update
+        windows: mcp-prometheus self-update
       docs: https://github.com/giantswarm/mcp-prometheus/releases/latest
     - name: mcp-capi
       install:
@@ -269,5 +273,5 @@ environment:
     linux: 'Keep each secret in 1Password and delete the line that sets it. Where a tool needs one in its environment, export a reference instead, export NAME="op://<vault>/<item>/<field>", and run the tool with op run -- <tool>, which resolves it for that program alone. Then open a new shell.'
     windows: 'Keep each secret in 1Password and delete it from your environment variables (Settings > System > About > Advanced system settings > Environment Variables). Where a tool needs one, set a reference instead (op://<vault>/<item>/<field>) and run the tool with op run -- <tool>. Then open a new shell.'
   instead:
-    GITHUB_TOKEN: devctl and gh keep their GitHub login in the system keychain (devctl auth login, gh auth login), so neither needs GITHUB_TOKEN.
+    GITHUB_TOKEN: devctl and gh keep their GitHub login in the system keychain (devctl auth login, gh auth login), so neither needs GITHUB_TOKEN exported. The devctl commands that still read GITHUB_TOKEN, devctl repo setup, repo checks, repo reconcile and app installation, get it from gh auth token for that run alone.
     GH_TOKEN: gh keeps its login in the system keychain (gh auth login), so it needs no GH_TOKEN.

@@ -73,7 +73,7 @@ func (c *Checker) checkKubeconfig() Result {
 		r.note("%v, so the credential plugins it runs are unknown.", err)
 	}
 	// The replacements of a plugin's path, per kubeconfig file: one sed per
-	// file, so its backup is the file before any of them.
+	// file, so each file is edited once.
 	repoint := map[string][][2]string{}
 	var found []string
 	for _, p := range plugins {
@@ -164,10 +164,11 @@ func (c *Checker) fixPlugin(r *Result, p credentialPlugin, onPath string) (to st
 }
 
 // pointKubeconfig points the kubeconfig file's plugins at other copies,
-// each pair the path it names and the copy to name instead. sed -i.bak is
-// the in-place edit GNU and BSD sed both take, and the backup it writes is
-// removed once the edit succeeds; kubectl config set-credentials would drop
-// the plugin's arguments.
+// each pair the path it names and the copy to name instead. sed -i is the
+// in-place edit GNU and BSD sed both take; it replaces a symlink with a
+// file, so the edit is of the file the link names. Only a command: line
+// changes, its path quoted or not, in YAML or JSON. kubectl config
+// set-credentials would drop the plugin's arguments.
 func (c *Checker) pointKubeconfig(r *Result, file string, pairs [][2]string) {
 	if c.OS == windows {
 		var changes []string
@@ -177,11 +178,40 @@ func (c *Checker) pointKubeconfig(r *Result, file string, pairs [][2]string) {
 		r.addText(sprintf("In %s, change the command %s.", file, strings.Join(changes, ", and ")))
 		return
 	}
-	cmd := "sed -i.bak"
-	for _, p := range pairs {
-		cmd += " -e " + posixQuote(sprintf("s|: %s$|: %s|", sedPattern(p[0]), sedReplacement(p[1])))
+	target := file
+	if info, err := os.Lstat(file); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if target, err = filepath.EvalSymlinks(file); err != nil {
+			target = file
+		}
 	}
-	r.run(cmd + " " + posixQuote(file) + " && rm " + posixQuote(file+".bak"))
+	if target != file {
+		r.note("%s is a link to %s, so the fix edits %s.", file, target, target)
+	}
+	suffix := backupSuffix(target)
+	cmd := "sed -i" + suffix
+	for _, p := range pairs {
+		expr := `s|^\([[:space:]]*["']\{0,1\}command["']\{0,1\}[[:space:]]*:[[:space:]]*\)\(["']\{0,1\}\)` +
+			sedPattern(p[0]) + `\2\(,\{0,1\}[[:space:]]*\(#.*\)\{0,1\}\)$|\1\2` + sedReplacement(p[1]) + `\2\3|`
+		cmd += " -e " + posixQuote(expr)
+	}
+	// The test refuses a second run, which would replace the backup with
+	// the edited file.
+	r.run("test ! -e " + posixQuote(target+suffix) + " && " + cmd + " " + posixQuote(target))
+	r.note("The fix keeps the kubeconfig as it was in %s. Run this check again to confirm the change.", target+suffix)
+}
+
+// backupSuffix is a suffix for sed -i that names no file next to file yet,
+// so the backup sed writes replaces none of the user's. Only a name that
+// exists is taken; the fix's own test refuses one that turns out to be.
+func backupSuffix(file string) string {
+	suffix := ".devctl-backup"
+	for i := 2; i <= 100; i++ {
+		if _, err := os.Lstat(file + suffix); err != nil {
+			return suffix
+		}
+		suffix = sprintf(".devctl-backup-%d", i)
+	}
+	return suffix
 }
 
 // credentialPlugins reads the kubeconfig files, in KUBECONFIG order, and
