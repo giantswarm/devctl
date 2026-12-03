@@ -18,7 +18,8 @@ var statusColor = map[Status]color.Attribute{
 // RenderTable writes the results for a person: each check that fails, then
 // each that warns, with its problems and the fix to copy, and one line for
 // the checks that are ok or skipped. --output json has the details of every
-// check.
+// check. Every block starts with an empty line, so none sits against what
+// was printed before it.
 func RenderTable(w io.Writer, results []Result) error {
 	var b strings.Builder
 	for _, status := range []Status{StatusFail, StatusWarn} {
@@ -28,37 +29,37 @@ func RenderTable(w io.Writer, results []Result) error {
 			}
 		}
 	}
-	b.WriteString(summaryLine(Summarize(results)) + "\n")
+	b.WriteString("\n" + summaryLine(Summarize(results)) + "\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
 func renderFinding(b *strings.Builder, w io.Writer, r Result) {
-	fmt.Fprintf(b, "%s\n\n", termout.Paint(w, r.Title, statusColor[r.Status]))
+	fmt.Fprintf(b, "\n%s\n", termout.Paint(w, r.Title, statusColor[r.Status]))
 	if r.Path != "" {
-		fmt.Fprintf(b, "  Path %s\n\n", r.Path)
-	}
-	for _, p := range r.Problems {
-		fmt.Fprintf(b, "  - %s\n", p)
+		fmt.Fprintf(b, "\n  Path %s\n", r.Path)
 	}
 	if len(r.Problems) > 0 {
 		b.WriteString("\n")
 	}
+	for _, p := range r.Problems {
+		fmt.Fprintf(b, "  - %s\n", p)
+	}
 	for _, n := range r.Notes {
-		fmt.Fprintf(b, "  %s\n\n", n)
+		fmt.Fprintf(b, "\n  %s\n", n)
 	}
 	if r.Fix == nil {
 		return
 	}
-	b.WriteString("  Fix:\n\n")
-	for _, c := range r.Fix.Commands {
-		fmt.Fprintf(b, "    %s\n", c)
-	}
+	b.WriteString("\n  Fix:\n")
 	if len(r.Fix.Commands) > 0 {
 		b.WriteString("\n")
 	}
+	for _, c := range r.Fix.Commands {
+		fmt.Fprintf(b, "    %s\n", c)
+	}
 	if r.Fix.Text != "" {
-		fmt.Fprintf(b, "  %s\n\n", r.Fix.Text)
+		fmt.Fprintf(b, "\n  %s\n", r.Fix.Text)
 	}
 }
 

@@ -754,7 +754,10 @@ func TestCheckAndRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	for _, want := range []string{"helm\n\n  Path ", "  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n", "1 check is OK, 23 were skipped.\n"} {
+	if !strings.HasPrefix(out, "\nhelm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 23 were skipped.\n") {
+		t.Errorf("each block starts with an empty line:\n%q", out)
+	}
+	for _, want := range []string{"  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table lacks %q:\n%s", want, out)
 		}
