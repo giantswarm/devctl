@@ -1,0 +1,189 @@
+# What `devctl workstation check` requires of a laptop. Released with devctl:
+# changing a minimum or a fix command needs only a change here and a release.
+#
+# The minimums follow the post-quantum (PQC) target profile: every key
+# exchange we control uses hybrid ML-KEM (X25519MLKEM768 for TLS,
+# mlkem768x25519-sha256 for SSH). See docs/workstation.md.
+#
+# Fixes are keyed by GOOS (darwin, linux, windows). install, fix and the
+# openssl and curl entries are commands, one per line, printed as one block
+# to copy; configFix, buildFix and instructions are text. An OS without an
+# entry gets docs, the page that says how to install the tool there.
+
+goBinaries:
+  # Go 1.24 is the first release whose crypto/tls offers X25519MLKEM768 by
+  # default.
+  minGoVersion: "1.24"
+  tools:
+    - name: kubectl
+      install:
+        darwin: brew install kubectl
+        linux: brew install kubectl
+        windows: winget install --id Kubernetes.kubectl
+    - name: helm
+      install:
+        darwin: brew install helm
+        linux: brew install helm
+        windows: winget install --id Helm.Helm
+    - name: flux
+      # The flux release our runbooks require.
+      minVersion: "2.7.0"
+      versionArgs: ["--version"]
+      install:
+        darwin: brew install fluxcd/tap/flux
+        linux: brew install fluxcd/tap/flux
+        windows: winget install --id FluxCD.Flux
+    - name: devctl
+      install:
+        darwin: devctl version update
+        linux: devctl version update
+        windows: devctl version update
+    - name: opsctl
+      install:
+        darwin: opsctl version update
+        linux: opsctl version update
+        windows: opsctl version update
+    - name: tsh
+      # The cluster decides tsh's version: the Teleport (tsh) check names
+      # how to install it.
+      docs: the fix of the Teleport (tsh) check
+    - name: cilium
+      install:
+        darwin: brew install cilium-cli
+        linux: brew install cilium-cli
+      docs: https://docs.cilium.io/en/stable/gettingstarted/k8s-install-default/#install-the-cilium-cli
+    - name: hubble
+      install:
+        darwin: brew install hubble
+        linux: brew install hubble
+      docs: https://docs.cilium.io/en/stable/observability/hubble/setup/#install-the-hubble-client
+    - name: kubectl-gs
+      install:
+        darwin: kubectl krew upgrade gs
+        linux: kubectl krew upgrade gs
+        windows: kubectl krew upgrade gs
+    - name: muster
+      install:
+        darwin: brew install giantswarm/muster/muster
+        linux: muster self-update
+        windows: muster self-update
+    - name: mctl
+      docs: https://github.com/giantswarm/mctl/releases/latest
+    - name: agentlab
+      install:
+        darwin: agentlab self-update
+        linux: agentlab self-update
+        windows: agentlab self-update
+    - name: mcp-kubernetes
+      install:
+        darwin: go install github.com/giantswarm/mcp-kubernetes@latest
+        linux: go install github.com/giantswarm/mcp-kubernetes@latest
+        windows: go install github.com/giantswarm/mcp-kubernetes@latest
+    - name: marge
+      install:
+        darwin: marge self-update
+        linux: marge self-update
+        windows: marge self-update
+    - name: konfigure
+      docs: https://github.com/giantswarm/konfigure/releases/latest
+
+openssh:
+  minVersion: "10.4"
+  kex: mlkem768x25519-sha256
+  # ssh -G resolves this host's configuration, to find a KexAlgorithms
+  # override that drops the hybrid key exchange.
+  host: github.com
+  install:
+    darwin: brew install openssh
+    linux: brew install openssh
+    windows: winget install --id Microsoft.OpenSSH.Preview
+  # The fix when the configuration for host drops the key exchange.
+  configFix:
+    darwin: "remove or extend the KexAlgorithms line in ~/.ssh/config (or a file it includes) so it lists mlkem768x25519-sha256 first"
+    linux: "remove or extend the KexAlgorithms line in ~/.ssh/config (or a file it includes) so it lists mlkem768x25519-sha256 first"
+    windows: "remove or extend the KexAlgorithms line in %USERPROFILE%\\.ssh\\config so it lists mlkem768x25519-sha256 first"
+
+tls:
+  # The first OpenSSL release with ML-KEM.
+  minOpenSSLVersion: "3.5"
+  # install puts the tool in place; binDir, where there is one, is put
+  # first on PATH in the profile of the user's shell.
+  openssl:
+    install:
+      darwin: brew install openssl@3
+      linux: brew install openssl@3
+      windows: winget install --id ShiningLight.OpenSSL.Light
+    binDir:
+      darwin: $(brew --prefix openssl@3)/bin
+      linux: $(brew --prefix openssl@3)/bin
+  curl:
+    install:
+      darwin: brew install curl
+      linux: brew install curl
+      windows: winget install --id cURL.cURL
+    binDir:
+      darwin: $(brew --prefix curl)/bin
+      linux: $(brew --prefix curl)/bin
+  # macOS: git's HTTPS helper links the system libcurl (LibreSSL).
+  gitHTTPS:
+    darwin: git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+teleport:
+  pingURL: https://teleport.giantswarm.io/webapi/ping
+  # The cluster names the client version it wants (tools_version). With
+  # client tool updates on (tools_auto_update), tsh update installs it;
+  # otherwise tsh update does nothing, and install puts that version in
+  # place: {version} is tools_version.
+  update:
+    darwin: tsh update
+    linux: tsh update
+    windows: tsh update
+  install:
+    darwin: |
+      curl -fsSLO https://cdn.teleport.dev/teleport-{version}.pkg
+      sudo installer -pkg teleport-{version}.pkg -target /
+      rm teleport-{version}.pkg
+    linux: curl -fsSL https://cdn.teleport.dev/install.sh | bash -s {version}
+  instructions:
+    windows: "download https://cdn.teleport.dev/teleport-v{version}-windows-amd64-bin.zip and put its tsh.exe first on PATH"
+
+vpn:
+  minOpenSSLVersion: "3.5"
+  tunnelblick:
+    app: /Applications/Tunnelblick.app
+    minVersion: "10.0.3"
+    install:
+      darwin: brew upgrade --cask tunnelblick
+    # The fix when the default or a connection's OpenVPN build uses an older
+    # OpenSSL.
+    buildFix:
+      darwin: "in Tunnelblick, open VPN Details > Configurations > <connection> > Settings > Advanced > OpenVPN version, and choose an openssl-3.5 build (or the default)"
+  openvpn:
+    instructions:
+      linux: "update openvpn with your distribution's package manager, e.g. sudo apt install --only-upgrade openvpn or sudo dnf upgrade openvpn"
+
+cloudCLIs:
+  minOpenSSLVersion: "3.5"
+  tools:
+    - name: aws
+      install:
+        darwin: brew upgrade awscli
+        linux: brew upgrade awscli
+        windows: winget upgrade --id Amazon.AWSCLI
+    - name: az
+      install:
+        darwin: brew upgrade azure-cli
+        linux: brew upgrade azure-cli
+        windows: winget upgrade --id Microsoft.AzureCLI
+
+sshKeys:
+  minRSABits: 3072
+  # The key type a key used for GitHub is replaced with, until GitHub
+  # accepts hybrid keys, and the one for any other use when ssh can make it.
+  gitHubKeyType: ed25519
+  hybridKeyType: mldsa44-ed25519
+  # GitHub's public lists of a user's keys, read to tell GitHub keys from
+  # others; {login} is the user's GitHub login.
+  gitHubKeys:
+    authentication: /users/{login}/keys
+    signing: /users/{login}/ssh_signing_keys

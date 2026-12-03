@@ -24,6 +24,7 @@ import (
 	"github.com/giantswarm/devctl/v8/cmd/rollout"
 	"github.com/giantswarm/devctl/v8/cmd/serve"
 	"github.com/giantswarm/devctl/v8/cmd/version"
+	"github.com/giantswarm/devctl/v8/cmd/workstation"
 	"github.com/giantswarm/devctl/v8/pkg/project"
 )
 
@@ -217,6 +218,11 @@ func New(config Config) (*cobra.Command, error) {
 		}
 	}
 
+	workstationCmd, err := workstation.New(workstation.Config{Stderr: config.Stderr, Stdout: config.Stdout})
+	if err != nil {
+		return nil, microerror.Mask(err)
+	}
+
 	var deployCmd *cobra.Command
 	{
 		c := deploy.Config{
@@ -267,6 +273,7 @@ func New(config Config) (*cobra.Command, error) {
 	c.AddCommand(repoCmd)
 	c.AddCommand(reservationCmd)
 	c.AddCommand(versionCmd)
+	c.AddCommand(workstationCmd)
 
 	guardUsage(c)
 

@@ -38,3 +38,7 @@ func paint(w io.Writer, text string, attr color.Attribute) string {
 	c.EnableColor()
 	return c.Sprint(text)
 }
+
+// Paint is text in attr when w is an ANSI-capable terminal and NO_COLOR is
+// empty, and text as it is otherwise.
+func Paint(w io.Writer, text string, attr color.Attribute) string { return paint(w, text, attr) }
