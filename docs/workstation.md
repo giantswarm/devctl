@@ -48,10 +48,10 @@ The minimums, the list of CLIs and the fix commands are in the manifest [`pkg/wo
 
 ## Output
 
-By default the command prints what needs to be done: each check that fails, then each that warns. A finding names what it's about and its path, lists its problems, and gives its fix as one block of commands to copy, run in order. One line counts the checks that are OK or skipped; `--output json` has their details.
+By default the command prints what needs to be done: each check that fails, then each that warns. A finding starts with its status, FAIL or WARN, and what it's about, then gives its path, lists its problems, and gives its fix as one block of commands to copy, run in order. One line counts the checks that are OK or skipped; `--output json` has their details.
 
 ```nohighlight
-flux
+FAIL  flux
 
   Path /usr/local/bin/flux
 
@@ -63,7 +63,7 @@ flux
     brew install fluxcd/tap/flux
     rm /usr/local/bin/flux
 
-Teleport (tsh)
+FAIL  Teleport (tsh)
 
   Path /usr/local/bin/tsh
 
@@ -73,7 +73,7 @@ Teleport (tsh)
 
     tsh update
 
-curl
+WARN  curl
 
   Path /usr/bin/curl
 

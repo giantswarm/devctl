@@ -15,6 +15,13 @@ var statusColor = map[Status]color.Attribute{
 	StatusFail: color.FgRed,
 }
 
+// badge is a finding's status in words, so the headline does not depend on
+// its colour.
+var badge = map[Status]string{
+	StatusWarn: "WARN",
+	StatusFail: "FAIL",
+}
+
 // RenderTable writes the results for a person: each check that fails, then
 // each that warns, with its problems and the fix to copy, and one line for
 // the checks that are ok or skipped. --output json has the details of every
@@ -35,7 +42,7 @@ func RenderTable(w io.Writer, results []Result) error {
 }
 
 func renderFinding(b *strings.Builder, w io.Writer, r Result) {
-	fmt.Fprintf(b, "\n%s\n", termout.Paint(w, r.Title, statusColor[r.Status]))
+	fmt.Fprintf(b, "\n%s\n", termout.Paint(w, badge[r.Status]+"  "+r.Title, statusColor[r.Status]))
 	if r.Path != "" {
 		fmt.Fprintf(b, "\n  Path %s\n", r.Path)
 	}
