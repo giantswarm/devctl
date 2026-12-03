@@ -55,10 +55,17 @@ type OpenSSH struct {
 }
 
 type TLS struct {
-	MinOpenSSLVersion string `json:"minOpenSSLVersion"`
-	OpenSSL           PerOS  `json:"openssl"`
-	Curl              PerOS  `json:"curl"`
-	GitHTTPS          PerOS  `json:"gitHTTPS"`
+	MinOpenSSLVersion string   `json:"minOpenSSLVersion"`
+	OpenSSL           PathTool `json:"openssl"`
+	Curl              PathTool `json:"curl"`
+	GitHTTPS          PerOS    `json:"gitHTTPS"`
+}
+
+// PathTool is installed with Install and then put first on PATH: BinDir, a
+// shell expression, in the profile of the user's shell.
+type PathTool struct {
+	Install PerOS `json:"install"`
+	BinDir  PerOS `json:"binDir,omitempty"`
 }
 
 type Teleport struct {

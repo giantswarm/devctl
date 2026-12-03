@@ -18,6 +18,7 @@ import (
 // gitHubAccount is the public SSH keys of the user's GitHub account, by
 // fingerprint: authentication keys with their IDs, and signing keys.
 type gitHubAccount struct {
+	login          string
 	authentication map[string]int64
 	signing        map[string]int64
 }
@@ -57,7 +58,7 @@ func (c *Checker) readGitHubKeys(ctx context.Context) (gitHubAccount, error) {
 	if err != nil {
 		return gitHubAccount{}, err
 	}
-	return gitHubAccount{authentication: auth, signing: signing}, nil
+	return gitHubAccount{login: login, authentication: auth, signing: signing}, nil
 }
 
 func (c *Checker) fetchGitHubKeys(ctx context.Context, path, login, token string) (map[string]int64, error) {

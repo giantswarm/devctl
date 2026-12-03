@@ -10,9 +10,9 @@ import (
 	"strings"
 )
 
-// checkTeleport compares tsh's major and minor version with the cluster's
-// server_version from its public ping endpoint: the only request the checks
-// make, and it carries nothing about the machine.
+// checkTeleport compares tsh's major and minor version with the client
+// version the cluster names in its public ping endpoint, its server_version
+// when it names none. The request carries nothing about the machine.
 func (c *Checker) checkTeleport(ctx context.Context) Result {
 	path := c.lookPath("tsh")
 	if path == "" {
@@ -34,14 +34,19 @@ func (c *Checker) checkTeleport(ctx context.Context) Result {
 		return r
 	}
 	r.Found = sprintf("%s: tsh %s, cluster %s", path, client, cluster.server)
+	if cluster.toolsVersion != cluster.server {
+		r.Found += sprintf(", client version %s", cluster.toolsVersion)
+	}
+	// The fix installs toolsVersion, so that is what tsh must match.
+	want := cluster.toolsVersion
 	cv, _ := parseVersion(client)
-	sv, _ := parseVersion(cluster.server)
-	switch cmp := version(cv[:min(2, len(cv))]).compare(sv[:min(2, len(sv))]); {
+	wv, _ := parseVersion(want)
+	switch cmp := version(cv[:min(2, len(cv))]).compare(wv[:min(2, len(wv))]); {
 	case cmp < 0:
-		r.problem(StatusFail, "tsh %s is older than the cluster's %s. Its major and minor version must match the cluster's.", client, cluster.server)
+		r.problem(StatusFail, "tsh %s is older than the cluster's %s. Its major and minor version must match the cluster's.", client, want)
 		c.teleportFix(&r, cluster)
 	case cmp > 0:
-		r.problem(StatusWarn, "tsh %s is newer than the cluster's %s. Its major and minor version must match the cluster's.", client, cluster.server)
+		r.problem(StatusWarn, "tsh %s is newer than the cluster's %s. Its major and minor version must match the cluster's.", client, want)
 		c.teleportFix(&r, cluster)
 	}
 	return r

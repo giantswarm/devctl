@@ -21,7 +21,7 @@ func (c *Checker) checkOpenSSL(ctx context.Context) Result {
 	if err != nil {
 		r.Found = sprintf("%s: openssl version failed: %v", path, err)
 		r.problem(StatusFail, "openssl version failed, so its TLS library is unknown.")
-		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
+		c.installOnPath(&r, c.Manifest.TLS.OpenSSL)
 		return r
 	}
 	// OpenSSL 3 prints the library it runs with in parentheses, the same as
@@ -38,7 +38,7 @@ func (c *Checker) checkOpenSSL(ctx context.Context) Result {
 	}
 	if lib, ok := tlsLibraryOK(banner, minimum); !ok {
 		r.problem(StatusFail, "This openssl is %s, which has no post-quantum key exchange. Use OpenSSL %s or newer.", c.describeLibrary(path, lib), minimum)
-		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
+		c.installOnPath(&r, c.Manifest.TLS.OpenSSL)
 	}
 	return r
 }
@@ -61,13 +61,13 @@ func (c *Checker) checkCurl(ctx context.Context) Result {
 	if lib == "" {
 		r.Found = path + ": cannot tell its TLS library"
 		r.problem(StatusWarn, "curl's TLS library is unknown. Use curl with OpenSSL %s or newer.", minimum)
-		r.install(c.Manifest.TLS.Curl, c.OS, "")
+		c.installOnPath(&r, c.Manifest.TLS.Curl)
 		return r
 	}
 	r.Found = path + ": " + lib
 	if name, ok := tlsLibraryOK(lib, minimum); !ok {
 		r.problem(StatusWarn, "This version of curl is insecure, as it uses %s. Use curl with OpenSSL %s or newer.", c.describeLibrary(path, name), minimum)
-		r.install(c.Manifest.TLS.Curl, c.OS, "")
+		c.installOnPath(&r, c.Manifest.TLS.Curl)
 	}
 	return r
 }
@@ -169,4 +169,34 @@ func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
 	}
 	r.Found = helper + " links no libcurl"
 	return r
+}
+
+// installOnPath adds t's install and the command that puts its directory
+// first on PATH, once, in the profile of the user's shell; for a shell it
+// does not know, the text that asks for it.
+func (c *Checker) installOnPath(r *Result, t PathTool) {
+	r.install(t.Install, c.OS, "")
+	dir := t.BinDir[c.OS]
+	if dir == "" {
+		return
+	}
+	var profile string
+	switch filepath.Base(c.Getenv("SHELL")) {
+	case "zsh":
+		profile = "~/.zshrc"
+	case "bash":
+		profile = "~/.bashrc"
+		if c.OS == darwin {
+			profile = "~/.bash_profile"
+		}
+	case "fish":
+		r.run("fish_add_path " + dir)
+		return
+	default:
+		r.instruct(sprintf("Then put %s first on PATH in your shell's profile, and open a new shell.", dir))
+		return
+	}
+	line := `export PATH="` + dir + `:$PATH"`
+	r.run(sprintf("grep -qsF %s %s || echo %s >> %s", posixQuote(dir), profile, posixQuote(line), profile))
+	r.instruct("Then open a new shell.")
 }

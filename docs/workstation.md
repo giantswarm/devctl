@@ -23,16 +23,16 @@ The client decides whether a connection can use hybrid key exchange, because the
 
 | Check | What it checks | Fails when |
 | --- | --- | --- |
-| `go-binary/<tool>` | Every copy of each CLI on `PATH`, in `PATH` order. Each copy's Go version comes from its build information (`debug/buildinfo`). | The first copy (the one that runs) was built with Go older than 1.24, or its default `GODEBUG` sets `tlsmlkem=0` (a main module whose `go` line predates 1.24). An older version than the manifest's minimum (flux 2.7), a shadowed copy without hybrid key exchange, or a first copy that isn't a Go binary is a warning. |
+| `go-binary/<tool>` | Every copy of each CLI on `PATH`, in `PATH` order. Each copy's Go version comes from its build information (`debug/buildinfo`). | The first copy (the one that runs) was built with Go older than 1.24, or its default `GODEBUG` sets `tlsmlkem=0` (a main module whose `go` line predates 1.24). An older version than the manifest's minimum (flux 2.7), a shadowed copy without hybrid key exchange, or a first copy that isn't a Go binary is a warning. A first copy that is a script, such as a version manager's shim, gets no install, which wouldn't change what runs: install a new release with the version manager. |
 | `openssh` | `ssh -V` of the `ssh` first on `PATH`. | It's older than OpenSSH 10.4. |
 | `openssh-kex` | `ssh -Q kex`, and `ssh -G github.com` for a `KexAlgorithms` override. | `mlkem768x25519-sha256` isn't supported, or the configuration for github.com drops it. |
 | `openssl` | `openssl version` of the copy first on `PATH`. | It's LibreSSL, or OpenSSL older than 3.5. |
 | `curl` | The default TLS backend in `curl -V`. | Never fails. It warns when the backend isn't OpenSSL 3.5 or newer, BoringSSL or AWS-LC. |
 | `git-https` | macOS only: the libcurl that git's `git-remote-https` links. | Never fails. It warns when that's the system libcurl (LibreSSL) and suggests SSH remotes. |
-| `teleport` | `tsh`'s version against the cluster's `server_version`. | `tsh`'s major and minor version are behind the cluster's. Ahead of the cluster is a warning, and so is a cluster that can't be reached. The fix is `tsh update` only when the cluster updates client tools (`auto_update.tools_auto_update` in its ping); otherwise `tsh update` changes nothing, and the fix installs the client version the cluster names (`auto_update.tools_version`): Teleport's package on macOS, Teleport's install script on Linux, a download link on Windows. |
+| `teleport` | `tsh`'s version against the client version the cluster names (`auto_update.tools_version` in its ping, its `server_version` when it names none). | `tsh`'s major and minor version are behind that version. Ahead of the cluster is a warning, and so is a cluster that can't be reached. The fix is `tsh update` only when the cluster updates client tools (`auto_update.tools_auto_update` in its ping); otherwise `tsh update` changes nothing, and the fix installs the client version the cluster names: Teleport's package on macOS, Teleport's install script on Linux, a download link on Windows. |
 | `vpn` | macOS: the Tunnelblick version, its default OpenVPN build and every connection's OpenVPN version setting. Linux: the OpenSSL in `openvpn --version`. | Tunnelblick is older than 10.0.3, or an OpenVPN build in use links OpenSSL older than 3.5. |
 | `cloud-cli/<tool>` | Best effort: the OpenSSL of the Python that `aws` and `az` run, found through their wrapper script. A CLI that bundles Python in a binary is skipped. | That OpenSSL is older than 3.5. |
-| `ssh-keys` | The keys in `~/.ssh/*.pub` and in the agent (`ssh-add -L`). A weak key is compared with the public keys of your GitHub account. | Never fails. RSA keys under 3072 bits and DSA keys are a warning. A key on your GitHub account is to be replaced with an Ed25519 key, because GitHub doesn't accept post-quantum keys yet; any other with a hybrid key (`mldsa44-ed25519`), or with Ed25519 when this ssh can't make one. Ed25519 and ECDSA keys aren't flagged. Certificates, and a key whose certificate is in the agent (Teleport's, after `tsh login`), aren't flagged either: their issuer replaces them. |
+| `ssh-keys` | The keys in `~/.ssh/*.pub` and in the agent (`ssh-add -L`). A weak key is compared with the public keys of your GitHub account. | Never fails. RSA keys under 3072 bits and DSA keys are a warning. A key on your GitHub account is to be replaced with an Ed25519 key, because GitHub doesn't accept post-quantum keys yet; any other with a hybrid key (`mldsa44-ed25519`), or with Ed25519 when this ssh can't make one. The fix makes the key only when neither it nor its `.pub` exists. Its `gh ssh-key` commands need scopes gh's default login lacks, so the fix starts them with `gh auth refresh`. Ed25519 and ECDSA keys aren't flagged. Certificates, and a key whose certificate is in the agent (Teleport's, after `tsh login`), aren't flagged either: their issuer replaces them. |
 
 A check is `skipped` when the tool isn't installed or the check doesn't apply on this OS.
 
@@ -86,12 +86,14 @@ WARN  curl
   Fix:
 
     brew install curl
-    echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
+    grep -qsF '$(brew --prefix curl)/bin' ~/.zshrc || echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
+
+  Then open a new shell.
 
 17 checks are OK, 3 were skipped. Use --verbose for more details.
 ```
 
-A stale copy of a CLI is removed in the same block when the update installs the tool elsewhere: `brew install` doesn't replace `/usr/local/bin/flux` unless that is Homebrew's own link. When a newer copy is already further down `PATH`, the fix is only the removal.
+A stale copy of a CLI is removed in the same block when the update installs the tool elsewhere: `brew install` doesn't replace `/usr/local/bin/flux` unless that is Homebrew's own link. When a newer copy is already further down `PATH`, the fix is only the removal; a shadowed copy that the update replaces in place is kept. The line that puts a newly installed openssl or curl first on `PATH` goes to the profile of the shell in `$SHELL` (zsh, bash or fish), and only once.
 
 ### JSON (`--output json`)
 
@@ -148,5 +150,5 @@ A stale copy of a CLI is removed in the same block when the update installs the 
 | `checks[].problems` | What's wrong, one sentence each. Always a list, empty on `ok` and `skipped`. |
 | `checks[].notes` | Further information, one sentence each. Always a list, possibly empty. |
 | `checks[].fix` | What to do on this OS. Absent on `ok` and `skipped`, and when nothing can be suggested. `commands` are run in order, as one block; `text` is an instruction when the fix isn't a command (a setting in an app, a URL when there's no command for this OS), or what to know about the commands. |
-| `checks[].copies[]` | `go-binary` only. Each entry is one copy on `PATH`: `path`, `target` (where a symlink resolves to), `goVersion`, `version`, `hybridKex`, `shadowed` (an earlier copy runs instead) and `error` (why the build information couldn't be read, for example because the copy isn't a Go binary). |
+| `checks[].copies[]` | `go-binary` only. Each entry is one copy on `PATH`: `path`, `target` (where a symlink resolves to), `goVersion`, `version`, `hybridKex`, `shadowed` (an earlier copy runs instead), `error` (why the build information couldn't be read, for example because the copy isn't a Go binary) and `script` (the copy is a script, such as a version manager's shim). |
 | `checks[].keys[]` | `ssh-keys` only. Each entry is one public key: `source` (the `.pub` file, or `agent`), `file` (the key's `.pub` file, for a key in the agent the one with its fingerprint or the path the agent names it by), `comment` (keys in the agent only: the agent's name for the key), `type`, `bits` (RSA), `fingerprint` (SHA256, of the key inside a certificate), `certificate`, `certified` (a certificate for the key is in the agent), `weak`, and `github` (`authentication`, `signing` or `both` when the key is on your GitHub account; absent when it isn't, or when the account wasn't read: it's read only when a key is weak). Comments of keys in files aren't included. |

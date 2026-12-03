@@ -143,33 +143,49 @@ func (c *Checker) checkSSHKeys(ctx context.Context) Result {
 func (c *Checker) replaceGitHubKeys(r *Result, account gitHubAccount, weak []Key, auth, signing bool) []string {
 	m := c.Manifest.SSHKeys
 	name := "id_" + m.GitHubKeyType
-	private, public := c.sshFile(name), c.sshFile(name+".pub")
+	public := c.sshFile(name + ".pub")
 	existing := ""
 	if b, err := os.ReadFile(filepath.Join(c.Home, ".ssh", name+".pub")); err == nil { // #nosec G304 -- the user's own public key
 		if k, ok := parseKey(b, "", m.MinRSABits); ok {
 			existing = account.use(k.Fingerprint)
 		}
-	} else {
-		r.run("ssh-keygen -t " + m.GitHubKeyType + " -f " + private)
 	}
+	c.makeKey(r, m.GitHubKeyType, name)
+
+	// gh's default login has neither scope these commands need.
+	var gh, scopes []string
 	if auth && existing != GitHubAuthentication && existing != GitHubBoth {
-		r.run("gh ssh-key add " + public)
+		gh = append(gh, "gh ssh-key add "+public)
+		scopes = append(scopes, "admin:public_key")
 	}
 	if signing && existing != GitHubSigning && existing != GitHubBoth {
-		r.run("gh ssh-key add " + public + " --type signing")
+		gh = append(gh, "gh ssh-key add "+public+" --type signing")
+		scopes = append(scopes, "admin:ssh_signing_key")
 	}
-	if signing {
-		r.run("git config --global user.signingkey " + public)
-	}
-	var texts []string
+	var deletes, texts []string
 	for _, k := range weak {
 		if id, ok := account.authentication[k.Fingerprint]; ok {
-			r.run(sprintf("gh ssh-key delete %d", id))
+			deletes = append(deletes, sprintf("gh ssh-key delete %d", id))
+			scopes = append(scopes, "admin:public_key")
 		}
 		if _, ok := account.signing[k.Fingerprint]; ok && len(texts) == 0 {
 			texts = append(texts, "Then delete the old signing key at https://github.com/settings/keys.")
 		}
 	}
+	if len(scopes) > 0 {
+		slices.Sort(scopes)
+		refresh := "gh auth refresh -h github.com"
+		for _, s := range slices.Compact(scopes) {
+			refresh += " -s " + s
+		}
+		r.run(refresh)
+		texts = append([]string{sprintf("The gh commands act on the GitHub account gh is signed in to, which must be %s.", account.login)}, texts...)
+	}
+	r.run(gh...)
+	if signing {
+		r.run("git config --global user.signingkey " + public)
+	}
+	r.run(deletes...)
 	return texts
 }
 
@@ -184,9 +200,7 @@ func (c *Checker) replaceOtherKeys(ctx context.Context, r *Result, unknown bool)
 		texts = append(texts, sprintf("This ssh can't make post-quantum keys: update OpenSSH (see the OpenSSH check) for %s keys.", m.HybridKeyType))
 	}
 	name := "id_" + strings.ReplaceAll(keyType, "-", "_")
-	if _, err := os.Stat(filepath.Join(c.Home, ".ssh", name)); err != nil {
-		r.run("ssh-keygen -t " + keyType + " -f " + c.sshFile(name))
-	}
+	c.makeKey(r, keyType, name)
 	texts = append(texts, sprintf("Authorize %s where the old key is authorized, then remove the old key.", c.sshFile(name+".pub")))
 	if keyType == m.HybridKeyType {
 		texts = append(texts, sprintf("The servers must run an OpenSSH that accepts ssh-%s.", keyType))
@@ -195,6 +209,26 @@ func (c *Checker) replaceOtherKeys(ctx context.Context, r *Result, unknown bool)
 		texts = append(texts, sprintf("For a key you use with GitHub, make an %s key instead: GitHub doesn't accept post-quantum keys yet.", m.GitHubKeyType))
 	}
 	return texts
+}
+
+// makeKey adds what puts ~/.ssh/<name>.pub in place: ssh-keygen when there
+// is neither the key nor its .pub, the .pub from the key when only that is
+// missing. A .pub without its key may be one an agent holds: it is used.
+func (c *Checker) makeKey(r *Result, keyType, name string) {
+	dir := filepath.Join(c.Home, ".ssh")
+	if _, err := os.Stat(filepath.Join(dir, name+".pub")); err == nil {
+		return
+	}
+	private, public := c.sshFile(name), c.sshFile(name+".pub")
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		r.run("ssh-keygen -t " + keyType + " -f " + private)
+		return
+	}
+	if c.OS == "windows" {
+		r.run("ssh-keygen -y -f " + private + " | Set-Content -Encoding ascii " + public)
+		return
+	}
+	r.run("ssh-keygen -y -f " + private + " > " + public)
 }
 
 // sshSupportsKey reports whether the ssh first on PATH knows keyType.

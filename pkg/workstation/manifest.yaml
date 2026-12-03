@@ -106,22 +106,24 @@ openssh:
 tls:
   # The first OpenSSL release with ML-KEM.
   minOpenSSLVersion: "3.5"
+  # install puts the tool in place; binDir, where there is one, is put
+  # first on PATH in the profile of the user's shell.
   openssl:
-    darwin: |
-      brew install openssl@3
-      echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.zshrc
-    linux: |
-      brew install openssl@3
-      echo 'export PATH="$(brew --prefix openssl@3)/bin:$PATH"' >> ~/.bashrc
-    windows: winget install --id ShiningLight.OpenSSL.Light
+    install:
+      darwin: brew install openssl@3
+      linux: brew install openssl@3
+      windows: winget install --id ShiningLight.OpenSSL.Light
+    binDir:
+      darwin: $(brew --prefix openssl@3)/bin
+      linux: $(brew --prefix openssl@3)/bin
   curl:
-    darwin: |
-      brew install curl
-      echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
-    linux: |
-      brew install curl
-      echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.bashrc
-    windows: winget install --id cURL.cURL
+    install:
+      darwin: brew install curl
+      linux: brew install curl
+      windows: winget install --id cURL.cURL
+    binDir:
+      darwin: $(brew --prefix curl)/bin
+      linux: $(brew --prefix curl)/bin
   # macOS: git's HTTPS helper links the system libcurl (LibreSSL).
   gitHTTPS:
     darwin: git config --global url."git@github.com:".insteadOf "https://github.com/"

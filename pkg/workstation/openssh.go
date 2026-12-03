@@ -29,7 +29,11 @@ func (c *Checker) checkOpenSSH(ctx context.Context) []Result {
 		version.Found = sprintf("%s: ssh -V failed: %v", path, err)
 		version.problem(StatusFail, "ssh -V failed, so its version is unknown.")
 		version.install(m.Install, c.OS, "")
-	case !ok || !atLeast(banner, m.MinVersion):
+	case !ok:
+		version.Found = sprintf("%s: %s", path, banner)
+		version.problem(StatusFail, "ssh -V printed no OpenSSH version (%q), so whether it is %s or newer is unknown.", banner, m.MinVersion)
+		version.install(m.Install, c.OS, "")
+	case !atLeast(banner, m.MinVersion):
 		version.Found = sprintf("%s: %s", path, banner)
 		version.problem(StatusFail, "OpenSSH %s is older than the required %s.", v, m.MinVersion)
 		version.install(m.Install, c.OS, "")

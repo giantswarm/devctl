@@ -96,6 +96,8 @@ type Copy struct {
 	Shadowed bool `json:"shadowed"`
 	// Error is why the build information could not be read.
 	Error string `json:"error,omitempty"`
+	// Script: the copy is a script, such as a version manager's shim.
+	Script bool `json:"script,omitempty"`
 }
 
 // Key is one SSH public key.
