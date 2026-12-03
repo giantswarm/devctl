@@ -11,24 +11,32 @@ import (
 )
 
 var statusColor = map[Status]color.Attribute{
-	StatusWarn: color.FgYellow,
-	StatusFail: color.FgRed,
+	StatusOK:      color.FgGreen,
+	StatusSkipped: color.Faint,
+	StatusWarn:    color.FgYellow,
+	StatusFail:    color.FgRed,
 }
 
-// badge is a finding's status in words, so the headline does not depend on
-// its colour.
+// badge is a check's status in words, so a line does not depend on its
+// colour.
 var badge = map[Status]string{
-	StatusWarn: "WARN",
-	StatusFail: "FAIL",
+	StatusOK:      "OK",
+	StatusSkipped: "SKIP",
+	StatusWarn:    "WARN",
+	StatusFail:    "FAIL",
 }
 
 // RenderTable writes the results for a person: each check that fails, then
-// each that warns, with its problems and the fix to copy, and one line for
-// the checks that are ok or skipped. --output json has the details of every
-// check. Every block starts with an empty line, so none sits against what
-// was printed before it.
-func RenderTable(w io.Writer, results []Result) error {
+// each that warns, with its problems and the fix to copy, and one line
+// counting the checks that are ok or skipped. verbose lists those first,
+// one line each with what was found. --output json has the details of
+// every check. Every block starts with an empty line, so none sits against
+// what was printed before it.
+func RenderTable(w io.Writer, results []Result, verbose bool) error {
 	var b strings.Builder
+	if verbose {
+		renderPassed(&b, w, results)
+	}
 	for _, status := range []Status{StatusFail, StatusWarn} {
 		for _, r := range results {
 			if r.Status == status {
@@ -36,9 +44,39 @@ func RenderTable(w io.Writer, results []Result) error {
 			}
 		}
 	}
-	b.WriteString("\n" + summaryLine(Summarize(results)) + "\n")
+	summary := summaryLine(Summarize(results))
+	if !verbose {
+		summary += " Use --verbose for more details."
+	}
+	b.WriteString("\n" + summary + "\n")
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// renderPassed lists the checks that are ok or skipped, one line each: the
+// status, what the check is about and what was found, notes below.
+func renderPassed(b *strings.Builder, w io.Writer, results []Result) {
+	var passed []Result
+	width := 0
+	for _, status := range []Status{StatusOK, StatusSkipped} {
+		for _, r := range results {
+			if r.Status == status {
+				passed = append(passed, r)
+				width = max(width, len(r.Title))
+			}
+		}
+	}
+	if len(passed) == 0 {
+		return
+	}
+	b.WriteString("\n")
+	for _, r := range passed {
+		status := termout.Paint(w, fmt.Sprintf("%-4s", badge[r.Status]), statusColor[r.Status])
+		fmt.Fprintf(b, "%s  %-*s  %s\n", status, width, r.Title, r.Found)
+		for _, n := range r.Notes {
+			fmt.Fprintf(b, "%*s%s\n", 4+2+width+2, "", n)
+		}
+	}
 }
 
 func renderFinding(b *strings.Builder, w io.Writer, r Result) {

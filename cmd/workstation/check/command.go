@@ -50,8 +50,9 @@ public ping endpoint for its version and, when a key is weak, the public SSH
 keys of your GitHub account (your devctl or gh login), to compare them here.
 
 Output: what needs to be done, check by check, and one line counting the
-checks that are OK or skipped; with --output json one JSON document with
-every check's details (see docs/workstation.md for its schema).
+checks that are OK or skipped; --verbose lists those first, one line each
+with what was found. With --output json one JSON document with every
+check's details (see docs/workstation.md for its schema).
 
 Exit codes:
   0  no check failed (warnings allowed)
@@ -62,6 +63,7 @@ Exit codes:
 
 Examples:
   devctl workstation check
+  devctl workstation check --verbose
   devctl workstation check --output json`
 )
 

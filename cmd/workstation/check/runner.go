@@ -82,7 +82,7 @@ func (r *runner) report(doc workstation.Document, outcome error, results []works
 	}
 	doc.Finish(time.Now(), agentcli.VerdictGreen, outcome)
 	if results != nil {
-		if err := workstation.RenderTable(r.stdout, results); err != nil {
+		if err := workstation.RenderTable(r.stdout, results, r.flag.Verbose); err != nil {
 			return err
 		}
 	} else if doc.Reason != "" {

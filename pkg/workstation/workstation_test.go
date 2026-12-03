@@ -757,11 +757,11 @@ func TestCheckAndRender(t *testing.T) {
 	}
 
 	var b bytes.Buffer
-	if err := RenderTable(&b, results); err != nil {
+	if err := RenderTable(&b, results, false); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()
-	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 23 were skipped.\n") {
+	if !strings.HasPrefix(out, "\nFAIL  helm\n\n  Path ") || !strings.HasSuffix(out, "\n\n1 check is OK, 23 were skipped. Use --verbose for more details.\n") {
 		t.Errorf("each block starts with an empty line:\n%q", out)
 	}
 	for _, want := range []string{"  - Built with go1.23.0", "  Fix:\n\n    brew install helm\n"} {
@@ -825,5 +825,28 @@ func TestSummaryLine(t *testing.T) {
 		if got := summaryLine(tc.s); got != tc.want {
 			t.Errorf("summaryLine(%+v) = %q, want %q", tc.s, got, tc.want)
 		}
+	}
+}
+
+func TestRenderVerbose(t *testing.T) {
+	results := []Result{
+		{ID: "go-binary/helm", Title: "helm", Status: StatusOK, Found: "/opt/homebrew/bin/helm: go1.27.4", Notes: []string{}},
+		{ID: "openssh-kex", Title: "SSH key exchange", Status: StatusOK, Found: "offered", Notes: []string{"a note"}},
+		{ID: "go-binary/mctl", Title: "mctl", Status: StatusSkipped, Found: "mctl is not on PATH", Notes: []string{}},
+		{ID: "curl", Title: "curl", Status: StatusWarn, Problems: []string{"insecure"}, Notes: []string{}},
+	}
+	var b bytes.Buffer
+	if err := RenderTable(&b, results, true); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n" +
+		"OK    helm              /opt/homebrew/bin/helm: go1.27.4\n" +
+		"OK    SSH key exchange  offered\n" +
+		"                        a note\n" +
+		"SKIP  mctl              mctl is not on PATH\n" +
+		"\nWARN  curl\n\n  - insecure\n" +
+		"\n2 checks are OK, 1 was skipped.\n"
+	if got := b.String(); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

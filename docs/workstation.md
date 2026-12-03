@@ -1,7 +1,7 @@
 # Checking a laptop for post-quantum readiness: `devctl workstation check`
 
 ```nohighlight
-devctl workstation check [--output table|json]
+devctl workstation check [--verbose] [--output table|json]
 ```
 
 The command checks whether the tools on this machine that connect to Giant Swarm infrastructure offer hybrid post-quantum key exchange: X25519MLKEM768 for TLS and mlkem768x25519-sha256 for SSH. For each check that warns or fails, it prints the command (or the steps) that fixes it on this OS. It runs on macOS, Linux and Windows.
@@ -48,7 +48,7 @@ The minimums, the list of CLIs and the fix commands are in the manifest [`pkg/wo
 
 ## Output
 
-By default the command prints what needs to be done: each check that fails, then each that warns. A finding starts with its status, FAIL or WARN, and what it's about, then gives its path, lists its problems, and gives its fix as one block of commands to copy, run in order. One line counts the checks that are OK or skipped; `--output json` has their details.
+By default the command prints what needs to be done: each check that fails, then each that warns. A finding starts with its status, FAIL or WARN, and what it's about, then gives its path, lists its problems, and gives its fix as one block of commands to copy, run in order. One line counts the checks that are OK or skipped. `--verbose` (`-v`) lists those first, one line each with its status (`OK` or `SKIP`) and what was found; `--output json` has every check's details.
 
 ```nohighlight
 FAIL  flux
@@ -88,7 +88,7 @@ WARN  curl
     brew install curl
     echo 'export PATH="$(brew --prefix curl)/bin:$PATH"' >> ~/.zshrc
 
-17 checks are OK, 3 were skipped.
+17 checks are OK, 3 were skipped. Use --verbose for more details.
 ```
 
 A stale copy of a CLI is removed in the same block when the update installs the tool elsewhere: `brew install` doesn't replace `/usr/local/bin/flux` unless that is Homebrew's own link. When a newer copy is already further down `PATH`, the fix is only the removal.
