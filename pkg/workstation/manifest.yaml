@@ -44,10 +44,9 @@ goBinaries:
         linux: opsctl version update
         windows: opsctl version update
     - name: tsh
-      install:
-        darwin: tsh update
-        linux: tsh update
-        windows: tsh update
+      # The cluster decides tsh's version: the Teleport (tsh) check names
+      # how to install it.
+      docs: the fix of the Teleport (tsh) check
     - name: cilium
       install:
         darwin: brew install cilium-cli
@@ -129,10 +128,22 @@ tls:
 
 teleport:
   pingURL: https://teleport.giantswarm.io/webapi/ping
-  fix:
+  # The cluster names the client version it wants (tools_version). With
+  # client tool updates on (tools_auto_update), tsh update installs it;
+  # otherwise tsh update does nothing, and install puts that version in
+  # place: {version} is tools_version.
+  update:
     darwin: tsh update
     linux: tsh update
     windows: tsh update
+  install:
+    darwin: |
+      curl -fsSLO https://cdn.teleport.dev/teleport-{version}.pkg
+      sudo installer -pkg teleport-{version}.pkg -target /
+      rm teleport-{version}.pkg
+    linux: curl -fsSL https://cdn.teleport.dev/install.sh | bash -s {version}
+  instructions:
+    windows: "download https://cdn.teleport.dev/teleport-v{version}-windows-amd64-bin.zip and put its tsh.exe first on PATH"
 
 vpn:
   minOpenSSLVersion: "3.5"

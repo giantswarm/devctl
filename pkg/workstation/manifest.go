@@ -63,7 +63,12 @@ type TLS struct {
 
 type Teleport struct {
 	PingURL string `json:"pingURL"`
-	Fix     PerOS  `json:"fix"`
+	// Update is the fix when the cluster updates client tools.
+	Update PerOS `json:"update"`
+	// Install and Instructions put the cluster's client version in place
+	// when it does not; {version} is that version.
+	Install      PerOS `json:"install"`
+	Instructions PerOS `json:"instructions"`
 }
 
 type VPN struct {
@@ -148,6 +153,11 @@ func (m Manifest) validate() error {
 	}
 	if m.Teleport.PingURL == "" {
 		errs = append(errs, errors.New("teleport.pingURL is required"))
+	}
+	for goos, cmd := range m.Teleport.Install {
+		if !strings.Contains(cmd, "{version}") {
+			errs = append(errs, fmt.Errorf("teleport.install.%s has no {version}", goos))
+		}
 	}
 	if m.SSHKeys.MinRSABits <= 0 {
 		errs = append(errs, errors.New("sshKeys.minRSABits must be positive"))

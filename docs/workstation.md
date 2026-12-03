@@ -13,7 +13,7 @@ The client decides whether a connection can use hybrid key exchange, because the
 - It's read-only. It never installs, updates, changes or deletes anything. It only prints commands for you to run.
 - It runs the tools it checks only to print their versions (`ssh -V`, `openssl version`, `tsh version --client`, and similar). It reads Go binaries' versions from their build information without running them.
 - No results leave the machine. It makes two kinds of read-only requests, and neither carries anything about the machine:
-  - A GET to the Teleport cluster's public ping endpoint (`https://teleport.giantswarm.io/webapi/ping`), to read the cluster's version.
+  - A GET to the Teleport cluster's public ping endpoint (`https://teleport.giantswarm.io/webapi/ping`), to read the cluster's version and the client version it wants.
   - When an SSH key is weak, GETs of the public SSH keys of your GitHub account (`/users/<login>/keys` and `/users/<login>/ssh_signing_keys`), which GitHub publishes for every account. The keys are compared on the machine. The login comes from `devctl auth login`, or from `gh` when devctl has none; without either, the check says so and names both possible replacements.
 
   Like every devctl command, it also runs devctl's version check, which reads the latest devctl release from GitHub.
@@ -29,7 +29,7 @@ The client decides whether a connection can use hybrid key exchange, because the
 | `openssl` | `openssl version` of the copy first on `PATH`. | It's LibreSSL, or OpenSSL older than 3.5. |
 | `curl` | The default TLS backend in `curl -V`. | Never fails. It warns when the backend isn't OpenSSL 3.5 or newer, BoringSSL or AWS-LC. |
 | `git-https` | macOS only: the libcurl that git's `git-remote-https` links. | Never fails. It warns when that's the system libcurl (LibreSSL) and suggests SSH remotes. |
-| `teleport` | `tsh`'s version against the cluster's `server_version`. | `tsh`'s major and minor version are behind the cluster's. Ahead of the cluster is a warning, and so is a cluster that can't be reached. |
+| `teleport` | `tsh`'s version against the cluster's `server_version`. | `tsh`'s major and minor version are behind the cluster's. Ahead of the cluster is a warning, and so is a cluster that can't be reached. The fix is `tsh update` only when the cluster updates client tools (`auto_update.tools_auto_update` in its ping); otherwise `tsh update` changes nothing, and the fix installs the client version the cluster names (`auto_update.tools_version`): Teleport's package on macOS, Teleport's install script on Linux, a download link on Windows. |
 | `vpn` | macOS: the Tunnelblick version, its default OpenVPN build and every connection's OpenVPN version setting. Linux: the OpenSSL in `openvpn --version`. | Tunnelblick is older than 10.0.3, or an OpenVPN build in use links OpenSSL older than 3.5. |
 | `cloud-cli/<tool>` | Best effort: the OpenSSL of the Python that `aws` and `az` run, found through their wrapper script. A CLI that bundles Python in a binary is skipped. | That OpenSSL is older than 3.5. |
 | `ssh-keys` | The keys in `~/.ssh/*.pub` and in the agent (`ssh-add -L`). A weak key is compared with the public keys of your GitHub account. | Never fails. RSA keys under 3072 bits and DSA keys are a warning. A key on your GitHub account is to be replaced with an Ed25519 key, because GitHub doesn't accept post-quantum keys yet; any other with a hybrid key (`mldsa44-ed25519`), or with Ed25519 when this ssh can't make one. Ed25519 and ECDSA keys aren't flagged. Certificates, and a key whose certificate is in the agent (Teleport's, after `tsh login`), aren't flagged either: their issuer replaces them. |
@@ -69,9 +69,13 @@ FAIL  Teleport (tsh)
 
   - tsh 18.6.1 is older than the cluster's 18.11.13. Its major and minor version must match the cluster's.
 
+  The cluster doesn't update client tools, so tsh update changes nothing: install tsh 18.11.13, the version the cluster names.
+
   Fix:
 
-    tsh update
+    curl -fsSLO https://cdn.teleport.dev/teleport-18.11.13.pkg
+    sudo installer -pkg teleport-18.11.13.pkg -target /
+    rm teleport-18.11.13.pkg
 
 WARN  curl
 

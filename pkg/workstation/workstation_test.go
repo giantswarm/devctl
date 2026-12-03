@@ -392,34 +392,41 @@ func TestTLS(t *testing.T) {
 }
 
 func TestTeleport(t *testing.T) {
+	autoUpdate := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/webapi/ping" {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`{"server_version":"18.11.13","min_client_version":"17.0.0"}`))
+		_, _ = fmt.Fprintf(w, `{"server_version":"18.11.13","auto_update":{"tools_version":"18.11.14","tools_auto_update":%t}}`, autoUpdate)
 	}))
 	defer srv.Close()
 
 	for _, tc := range []struct {
-		client string
-		want   Status
+		goos, client string
+		autoUpdate   bool
+		want         Status
+		fix          string
 	}{
-		{"18.6.1", StatusFail},
-		{"18.11.2", StatusOK},
-		{"19.0.0", StatusWarn},
+		{"darwin", "18.6.1", false, StatusFail, "curl -fsSLO https://cdn.teleport.dev/teleport-18.11.14.pkg\nsudo installer -pkg teleport-18.11.14.pkg -target /\nrm teleport-18.11.14.pkg"},
+		{"linux", "18.6.1", false, StatusFail, "curl -fsSL https://cdn.teleport.dev/install.sh | bash -s 18.11.14"},
+		{"windows", "18.6.1", false, StatusFail, "download https://cdn.teleport.dev/teleport-v18.11.14-windows-amd64-bin.zip and put its tsh.exe first on PATH"},
+		{"darwin", "18.6.1", true, StatusFail, "tsh update"},
+		{"darwin", "18.11.2", false, StatusOK, ""},
+		{"darwin", "19.0.0", true, StatusWarn, "tsh update"},
 	} {
-		t.Run(tc.client, func(t *testing.T) {
-			f := newFakeMachine(t, "darwin")
+		t.Run(fmt.Sprintf("%s %s auto-update %t", tc.goos, tc.client, tc.autoUpdate), func(t *testing.T) {
+			autoUpdate = tc.autoUpdate
+			f := newFakeMachine(t, tc.goos)
 			f.checker.Manifest.Teleport.PingURL = srv.URL + "/webapi/ping"
 			tsh := f.tool(f.bin(), "tsh", "")
 			f.out(`{"version":"`+tc.client+`","gitref":"v`+tc.client+`","runtime":"go1.24.11"}`, tsh, "version", "--client", "--format=json")
 			r := f.checker.checkTeleport(t.Context())
-			if r.Status != tc.want {
-				t.Errorf("got %s (%s), want %s", r.Status, r.Found, tc.want)
+			if r.Status != tc.want || fix(r) != tc.fix {
+				t.Errorf("got %s fix %q, want %s fix %q", r.Status, fix(r), tc.want, tc.fix)
 			}
-			if tc.want != StatusOK && fix(r) != "tsh update" {
-				t.Errorf("fix %q", fix(r))
+			if !tc.autoUpdate && tc.want != StatusOK && !strings.Contains(strings.Join(r.Notes, " "), "tsh update changes nothing") {
+				t.Errorf("notes %q", r.Notes)
 			}
 		})
 	}
