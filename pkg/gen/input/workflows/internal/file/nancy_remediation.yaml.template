@@ -33,7 +33,7 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
-      actions: write
+      actions: read
     secrets:
       CIRCLECI_TOKEN: ${{ secrets.CIRCLECI_TOKEN }}
       HERALD_APP_ID: ${{ secrets.HERALD_APP_ID }}

@@ -25,7 +25,7 @@ func TestNancyRemediationWorkflow(t *testing.T) {
 	require.NotContains(t, workflow.On, "schedule", "idle repositories need no recurring controller")
 	require.NotContains(t, workflow.On, "pull_request_target")
 	require.Empty(t, workflow.Permissions)
-	require.Equal(t, "write", workflow.Jobs["remediate"].Permissions["actions"])
+	require.Equal(t, "read", workflow.Jobs["remediate"].Permissions["actions"])
 	require.Equal(t, "read", workflow.Jobs["remediate"].Permissions["contents"])
 	require.Contains(t, workflow.Jobs["remediate"].Secrets, "CIRCLECI_TOKEN")
 	require.Contains(t, renderInput(t, w.FixVulnerabilities()), "guarded_merge: true")
