@@ -31,7 +31,8 @@ Checks:
   openssl           the openssl first on PATH is OpenSSL 3.5 or newer
   curl              the TLS library behind curl
   git-https         macOS: whether git's HTTPS helper links the system
-                    libcurl (LibreSSL)
+                    libcurl (LibreSSL), unless git rewrites GitHub's HTTPS
+                    URLs to SSH
   teleport          tsh's major and minor version match the cluster's
   vpn               Tunnelblick and its OpenVPN builds (macOS), openvpn's
                     OpenSSL (Linux)
@@ -44,7 +45,9 @@ Each check is ok, warn, fail or skipped (not installed, or not applicable on
 this OS). Every warn and fail names the fix as one block of commands to copy.
 
 The command is read-only: it never installs, changes or deletes anything. It
-runs the tools it checks only to print their versions. No results leave the
+runs the tools it checks only to print their versions and configuration
+(ssh -G, git ls-remote --get-url); neither opens a connection, though ssh -G
+runs any Match exec commands in your ssh config. No results leave the
 machine. Besides devctl's own version check it reads the Teleport cluster's
 public ping endpoint for its version and, when a key is weak, the public SSH
 keys of your GitHub account (your devctl or gh login), to compare them here.

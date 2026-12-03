@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
@@ -440,16 +441,84 @@ func TestTLS(t *testing.T) {
 			}
 		}
 	})
-	t.Run("git links the system libcurl", func(t *testing.T) {
+	// gitWithSystemCurl is a macOS git whose HTTPS helper links the system
+	// libcurl, and the command that asks it how it rewrites GitHub's URLs.
+	gitWithSystemCurl := func(t *testing.T) (*fakeMachine, []string) {
 		f := newFakeMachine(t, "darwin")
 		git := f.tool(f.bin(), "git", "")
 		f.out("/opt/git-core\n", git, "--exec-path")
 		f.imports["/opt/git-core/git-remote-https"] = []string{"/usr/lib/libz.1.dylib", "/usr/lib/libcurl.4.dylib"}
+		return f, []string{git, "-C", "/", "ls-remote", "--get-url", "https://github.com/example/example"}
+	}
+	t.Run("git links the system libcurl and doesn't rewrite GitHub", func(t *testing.T) {
+		f, probe := gitWithSystemCurl(t)
+		f.out("https://github.com/example/example\n", probe...)
 		r := f.checker.checkGitHTTPS(t.Context())
-		if r.Status != StatusWarn || !strings.Contains(fix(r), "insteadOf") {
+		if r.Status != StatusWarn || !strings.Contains(fix(r), "insteadOf") || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "for all of https://github.com/") {
+			t.Errorf("got %+v", r)
+		}
+		if !slices.Contains(f.ran, strings.Join(probe, " ")) {
+			t.Errorf("ran %q, want the probe %q", f.ran, strings.Join(probe, " "))
+		}
+	})
+	t.Run("git links the system libcurl and the probe fails", func(t *testing.T) {
+		f, probe := gitWithSystemCurl(t)
+		f.outputs[strings.Join(probe, " ")] = output{stderr: "fatal: unable to access '/': Operation not permitted\n", err: errors.New("exit status 128")}
+		r := f.checker.checkGitHTTPS(t.Context())
+		if r.Status != StatusWarn || !strings.Contains(fix(r), "insteadOf") || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "unknown: exit status 128: fatal: unable to access") {
 			t.Errorf("got %+v", r)
 		}
 	})
+	t.Run("git links the system libcurl and the probe prints nothing", func(t *testing.T) {
+		f, probe := gitWithSystemCurl(t)
+		f.out("\n", probe...)
+		r := f.checker.checkGitHTTPS(t.Context())
+		if r.Status != StatusWarn || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "printed no URL") {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("git rewrites GitHub's URL to one with a token", func(t *testing.T) {
+		f, probe := gitWithSystemCurl(t)
+		f.out("https://x-access-token:ghp_secret@github.com/example/example\n", probe...)
+		r := f.checker.checkGitHTTPS(t.Context())
+		if r.Status != StatusWarn || len(r.Notes) != 1 || strings.Contains(r.Notes[0], "ghp_secret") || strings.Contains(r.Notes[0], "x-access-token") || !strings.Contains(r.Notes[0], "https://***@github.com/example/example") {
+			t.Errorf("got %+v", r)
+		}
+		// The suggested rule changes nothing while this one comes first.
+		if !strings.Contains(fix(r), "insteadOf") || !strings.Contains(fix(r), "First remove the rule") || !strings.Contains(fix(r), "--show-origin") {
+			t.Errorf("fix %q", fix(r))
+		}
+	})
+	for rewritten, want := range map[string]Status{
+		"git@github.com:example/example\n":             StatusOK,
+		"github.com:example/example\n":                 StatusOK,
+		"ssh://git@github.com/example/example\n":       StatusOK,
+		"git+ssh://git@github.com/example/example\n":   StatusOK,
+		"https://mirror.example.com/example/example\n": StatusWarn,
+		"http://github.com/example/example\n":          StatusWarn,
+		"git://github.com/example/example\n":           StatusWarn,
+		"file:///srv/mirror/example/example\n":         StatusWarn,
+		"/srv/mirror/example/example\n":                StatusWarn,
+		"SSH://git@github.com/example/example\n":       StatusWarn,
+		"ssh::github.com/example/example\n":            StatusWarn,
+	} {
+		t.Run("git rewrites GitHub's URL to "+strings.TrimSpace(rewritten), func(t *testing.T) {
+			f, probe := gitWithSystemCurl(t)
+			f.out(rewritten, probe...)
+			r := f.checker.checkGitHTTPS(t.Context())
+			if r.Status != want {
+				t.Errorf("status %s, want %s: %+v", r.Status, want, r)
+			}
+			// ok names the rewrite and that other hosts still use
+			// LibreSSL; warn names the rewrite that isn't SSH.
+			if len(r.Notes) == 0 || !strings.Contains(r.Notes[0], strings.TrimSpace(rewritten)) {
+				t.Errorf("notes %q don't name %q", r.Notes, strings.TrimSpace(rewritten))
+			}
+			if want == StatusOK && (r.Fix != nil || len(r.Notes) != 2) {
+				t.Errorf("got %+v", r)
+			}
+		})
+	}
 	t.Run("git is only checked on macOS", func(t *testing.T) {
 		f := newFakeMachine(t, "linux")
 		if r := f.checker.checkGitHTTPS(t.Context()); r.Status != StatusSkipped {

@@ -3,6 +3,7 @@ package workstation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -124,7 +125,8 @@ func curlTLSLibrary(line string) string {
 const systemLibcurl = "/usr/lib/libcurl"
 
 // checkGitHTTPS checks, on macOS, whether git's HTTPS helper links the
-// system libcurl and so speaks TLS through LibreSSL.
+// system libcurl and so speaks TLS through LibreSSL. It's ok when git
+// rewrites all of GitHub's HTTPS URLs to SSH.
 func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
 	const title = "git over HTTPS"
 	if c.OS != darwin {
@@ -161,14 +163,97 @@ func (c *Checker) checkGitHTTPS(ctx context.Context) Result {
 			continue
 		}
 		r.Found = sprintf("%s links %s", helper, lib)
-		if strings.HasPrefix(lib, systemLibcurl) {
-			r.problem(StatusWarn, "git uses the macOS LibreSSL for HTTPS, which is insecure. Use SSH remotes for GitHub.")
-			r.install(c.Manifest.TLS.GitHTTPS, c.OS, "")
+		if !strings.HasPrefix(lib, systemLibcurl) {
+			return r
+		}
+		rewritten, err := c.gitHubRewrite(ctx, git)
+		if err == nil && isSSHURL(rewritten) {
+			r.note("git rewrites GitHub's HTTPS URLs to SSH (url.<base>.insteadOf): %s becomes %s.", gitHubProbeURL, redactUserinfo(rewritten))
+			r.note("HTTPS remotes on other hosts still use the macOS LibreSSL.")
+			return r
+		}
+		r.problem(StatusWarn, "git uses the macOS LibreSSL for HTTPS, which is insecure. Use SSH remotes for GitHub.")
+		r.install(c.Manifest.TLS.GitHTTPS, c.OS, "")
+		switch {
+		case err != nil:
+			r.note("Whether git rewrites GitHub's HTTPS URLs is unknown: %v.", err)
+		case rewritten == gitHubProbeURL:
+			r.note("No url.<base>.insteadOf rule for all of https://github.com/ applies outside a repository; a rule for one organisation, in a repository or in an includeIf doesn't count.")
+		default:
+			r.note("git rewrites GitHub's HTTPS URLs, but not to SSH: %s becomes %s.", gitHubProbeURL, redactUserinfo(rewritten))
+			// git keeps the first of two rules for the same URL, so the
+			// suggested rule changes nothing while that one is there.
+			r.instruct(`First remove the rule that rewrites https://github.com/ now; git keeps the first of two rules for the same URL. git config --show-origin --get-regexp '^url\..*\.insteadof$' shows where it is.`)
 		}
 		return r
 	}
 	r.Found = helper + " links no libcurl"
 	return r
+}
+
+// gitHubProbeURL is the GitHub HTTPS URL git's url.<base>.insteadOf rules
+// are applied to. It's in no organisation anyone has a rule for, so only a
+// rule for all of GitHub, the fix this check suggests, rewrites it.
+const gitHubProbeURL = "https://github.com/example/example"
+
+// gitHubRewrite is the URL git turns gitHubProbeURL into. git ls-remote
+// --get-url only prints it and connects to nothing. It runs in /, outside
+// any repository, so the user's and the system's configuration count, and
+// any the environment sets (GIT_CONFIG_*), but not a repository's own or an
+// includeIf for the current directory, unless GIT_DIR names a repository.
+func (c *Checker) gitHubRewrite(ctx context.Context, git string) (string, error) {
+	out, stderr, err := c.Run(ctx, git, "-C", "/", "ls-remote", "--get-url", gitHubProbeURL)
+	if err != nil {
+		if line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n"); line != "" {
+			return "", fmt.Errorf("%w: %s", err, line)
+		}
+		return "", err
+	}
+	rewritten := strings.TrimSpace(out)
+	if rewritten == "" {
+		return "", errors.New("git ls-remote --get-url printed no URL")
+	}
+	return rewritten, nil
+}
+
+// isSSHURL reports whether git reaches u over SSH: ssh://, git+ssh:// and
+// ssh+git:// URLs, and the scp-like [user@]host:path, which has no :// and
+// a colon before the first slash. git matches schemes case-sensitively, and
+// sends <transport>::<address> to a remote helper, not to SSH.
+func isSSHURL(u string) bool {
+	for _, scheme := range []string{"ssh://", "git+ssh://", "ssh+git://"} {
+		if strings.HasPrefix(u, scheme) {
+			return true
+		}
+	}
+	if strings.Contains(u, "://") {
+		return false
+	}
+	colon := strings.Index(u, ":")
+	slash := strings.Index(u, "/")
+	if colon <= 0 || (slash >= 0 && slash < colon) {
+		return false
+	}
+	return !strings.HasPrefix(u[colon:], "::")
+}
+
+// redactUserinfo hides the user and password of a scheme://user:pass@host
+// URL, where an insteadOf rule may keep a token; git@ stays.
+func redactUserinfo(u string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	rest := u[i+3:]
+	host := rest
+	if slash := strings.Index(rest, "/"); slash >= 0 {
+		host = rest[:slash]
+	}
+	at := strings.LastIndex(host, "@")
+	if at < 0 || host[:at] == "git" {
+		return u
+	}
+	return u[:i+3] + "***" + rest[at:]
 }
 
 // installOnPath adds t's install and the command that puts its directory
