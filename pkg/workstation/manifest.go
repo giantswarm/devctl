@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -25,6 +26,8 @@ type Manifest struct {
 	VPN        VPN        `json:"vpn"`
 	CloudCLIs  CloudCLIs  `json:"cloudCLIs"`
 	SSHKeys    SSHKeys    `json:"sshKeys"`
+	// Environment is the check for credentials in the environment.
+	Environment Environment `json:"environment"`
 }
 
 type GoBinaries struct {
@@ -107,6 +110,36 @@ type SSHKeys struct {
 	GitHubKeys    GitHubKeys `json:"gitHubKeys"`
 }
 
+// Environment says which environment variables hold credentials.
+type Environment struct {
+	// Formats are credential formats, matched against every value.
+	Formats []CredentialFormat `json:"formats"`
+	// Names is a regular expression of names a credential goes by, for a
+	// value in no known format.
+	Names string `json:"names"`
+	// IgnoreNames are variables that hold no credential of the person's.
+	IgnoreNames []string `json:"ignoreNames"`
+	// MinLength is the shortest value judged by its name.
+	MinLength int `json:"minLength"`
+	// References are prefixes of values that point at a secret instead of
+	// holding it (op://).
+	References []string `json:"references"`
+	// Wrappers are programs that run a command with the secrets they
+	// resolve in its environment: under one, the check is skipped.
+	Wrappers []string `json:"wrappers"`
+	// Fix is what to do, per OS; Instead what a variable is replaced
+	// with, by its name.
+	Fix     PerOS             `json:"fix"`
+	Instead map[string]string `json:"instead"`
+}
+
+// CredentialFormat is a credential's format: a regular expression of its
+// value.
+type CredentialFormat struct {
+	Name    string `json:"name"`
+	Pattern string `json:"pattern"`
+}
+
 // GitHubKeys are the API paths of a user's public SSH keys.
 type GitHubKeys struct {
 	Authentication string `json:"authentication"`
@@ -176,6 +209,17 @@ func (m Manifest) validate() error {
 		if !strings.Contains(p, "{login}") {
 			errs = append(errs, fmt.Errorf("sshKeys.gitHubKeys: %q has no {login}", p))
 		}
+	}
+	for _, f := range m.Environment.Formats {
+		if _, err := regexp.Compile(f.Pattern); err != nil || f.Name == "" {
+			errs = append(errs, fmt.Errorf("environment.formats[%s]: a name and a pattern that compiles are required", f.Name))
+		}
+	}
+	if _, err := regexp.Compile(m.Environment.Names); err != nil || m.Environment.Names == "" {
+		errs = append(errs, errors.New("environment.names: a pattern that compiles is required"))
+	}
+	if m.Environment.MinLength <= 0 {
+		errs = append(errs, errors.New("environment.minLength must be positive"))
 	}
 	return errors.Join(errs...)
 }

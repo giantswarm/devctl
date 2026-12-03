@@ -213,3 +213,61 @@ sshKeys:
   gitHubKeys:
     authentication: /users/{login}/keys
     signing: /users/{login}/ssh_signing_keys
+
+environment:
+  # A variable holds a credential when its value has one of these formats,
+  # whatever its name; or when its name matches names, has no PUBLIC in it
+  # and is none of ignoreNames, and its value is at least minLength long,
+  # no reference (references) and no file's path. Values are never printed.
+  formats:
+    - name: GitHub token
+      pattern: '^(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})$'
+    - name: GitLab token
+      pattern: '^glpat-[A-Za-z0-9_-]{20,}$'
+    - name: CircleCI token
+      pattern: '^CCIPAT_[A-Za-z0-9_]{20,}$'
+    - name: Slack token
+      pattern: '^xox[abposr]-[A-Za-z0-9-]{10,}$'
+    - name: Anthropic API key
+      pattern: '^sk-ant-[A-Za-z0-9_-]{20,}$'
+    - name: OpenAI API key
+      pattern: '^sk-(proj-|svcacct-)?[A-Za-z0-9_-]{20,}$'
+    - name: 1Password service account token
+      pattern: '^ops_[A-Za-z0-9_-]{20,}$'
+    - name: Vault token
+      pattern: '^hv[sbr]\.[A-Za-z0-9_-]{20,}$'
+    - name: npm token
+      pattern: '^npm_[A-Za-z0-9]{36}$'
+    - name: Docker Hub token
+      pattern: '^dckr_pat_[A-Za-z0-9_-]{20,}$'
+    - name: Hugging Face token
+      pattern: '^hf_[A-Za-z0-9]{30,}$'
+    - name: Google API key
+      pattern: '^AIza[0-9A-Za-z_-]{35}$'
+    - name: age secret key
+      pattern: '^AGE-SECRET-KEY-'
+    - name: private key
+      pattern: '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
+    - name: JSON web token
+      pattern: '^eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+$'
+  names: '(?i)(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|APIKEY|API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|CREDENTIALS?|PAT)($|_)'
+  ignoreNames:
+    # The ID of an AWS access key, not the secret that goes with it.
+    - AWS_ACCESS_KEY_ID
+    # Hyprland's workspace token, and the Claude desktop app's token for
+    # one session's messages.
+    - HL_INITIAL_WORKSPACE_TOKEN
+    - CLAUDE_CODE_MESSAGING_TOKEN
+  minLength: 8
+  references:
+    - op://
+  # Under op run, devctl's environment holds the secrets op resolved for it.
+  wrappers:
+    - op
+  fix:
+    darwin: 'Keep each secret in 1Password and delete the line that sets it. Where a tool needs one in its environment, export a reference instead, export NAME="op://<vault>/<item>/<field>", and run the tool with op run -- <tool>, which resolves it for that program alone. Then open a new shell.'
+    linux: 'Keep each secret in 1Password and delete the line that sets it. Where a tool needs one in its environment, export a reference instead, export NAME="op://<vault>/<item>/<field>", and run the tool with op run -- <tool>, which resolves it for that program alone. Then open a new shell.'
+    windows: 'Keep each secret in 1Password and delete it from your environment variables (Settings > System > About > Advanced system settings > Environment Variables). Where a tool needs one, set a reference instead (op://<vault>/<item>/<field>) and run the tool with op run -- <tool>. Then open a new shell.'
+  instead:
+    GITHUB_TOKEN: devctl and gh keep their GitHub login in the system keychain (devctl auth login, gh auth login), so neither needs GITHUB_TOKEN.
+    GH_TOKEN: gh keeps its login in the system keychain (gh auth login), so it needs no GH_TOKEN.

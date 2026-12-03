@@ -41,6 +41,8 @@ const (
 	KindVPN        = "vpn"
 	KindCloudCLI   = "cloud-cli"
 	KindSSHKeys    = "ssh-keys"
+	// KindEnvironment: credentials in the environment.
+	KindEnvironment = "environment"
 )
 
 // Result is one check's outcome.
@@ -71,6 +73,21 @@ type Result struct {
 	Keys []Key `json:"keys,omitempty"`
 	// Plugins: for kubeconfig, every credential plugin its users run.
 	Plugins []Plugin `json:"plugins,omitempty"`
+	// Variables: for environment, every variable that holds a credential,
+	// without its value.
+	Variables []Variable `json:"variables,omitempty"`
+}
+
+// Variable is an environment variable that holds a credential. Its value
+// is never in a result.
+type Variable struct {
+	Name string `json:"name"`
+	// Format is the credential format its value has; empty when it is
+	// judged by its name.
+	Format string `json:"format,omitempty"`
+	// SetIn are the shell startup files that set it, with the line:
+	// ~/.zshrc:12.
+	SetIn []string `json:"setIn"`
 }
 
 // Fix is what to do about a check that warns or fails.

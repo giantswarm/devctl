@@ -61,6 +61,10 @@ type Checker struct {
 	// read.
 	GitHubLogin  func(ctx context.Context) (login, token string, err error)
 	GitHubAPIURL string
+	// Environ is the environment devctl runs with, KEY=value each.
+	Environ func() []string
+	// ParentName is the name of the program that started devctl, or "".
+	ParentName func(ctx context.Context) string
 }
 
 // New is a Checker of this machine.
@@ -78,6 +82,8 @@ func New(m Manifest) *Checker {
 		ImportedLibraries: machoImports,
 		GitHubLogin:       gitHubLogin(run),
 		GitHubAPIURL:      agentcli.EndpointsFromEnv().GitHubAPIURL,
+		Environ:           os.Environ,
+		ParentName:        parentName(run),
 	}
 }
 
@@ -99,7 +105,7 @@ func (c *Checker) Check(ctx context.Context) []Result {
 	for _, t := range c.Manifest.CloudCLIs.Tools {
 		results = append(results, c.checkCloudCLI(ctx, t))
 	}
-	results = append(results, c.checkSSHKeys(ctx))
+	results = append(results, c.checkSSHKeys(ctx), c.checkEnvironment(ctx))
 	return results
 }
 
