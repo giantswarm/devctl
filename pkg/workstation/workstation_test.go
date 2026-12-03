@@ -1,0 +1,637 @@
+package workstation
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"debug/buildinfo"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// output is what a fake tool prints.
+type output struct {
+	stdout, stderr string
+	err            error
+}
+
+// fakeMachine is a Checker over temporary directories: tools are files in
+// bin directories on PATH, their build information and output are given.
+type fakeMachine struct {
+	t         *testing.T
+	checker   *Checker
+	buildInfo map[string]*buildinfo.BuildInfo
+	outputs   map[string]output
+	imports   map[string][]string
+	ran       []string
+	path      []string
+}
+
+func newFakeMachine(t *testing.T, goos string) *fakeMachine {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake PATH relies on executable bits")
+	}
+	m, err := DefaultManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeMachine{
+		t:         t,
+		buildInfo: map[string]*buildinfo.BuildInfo{},
+		outputs:   map[string]output{},
+		imports:   map[string][]string{},
+	}
+	f.checker = &Checker{
+		Manifest: m,
+		OS:       goos,
+		Arch:     "arm64",
+		Home:     t.TempDir(),
+		Getenv: func(k string) string {
+			if k == "PATH" {
+				return strings.Join(f.path, string(os.PathListSeparator))
+			}
+			return ""
+		},
+		Run: func(_ context.Context, name string, args ...string) (string, string, error) {
+			key := strings.TrimSpace(name + " " + strings.Join(args, " "))
+			f.ran = append(f.ran, key)
+			o, ok := f.outputs[key]
+			if !ok {
+				return "", "", fmt.Errorf("%s: not faked", key)
+			}
+			return o.stdout, o.stderr, o.err
+		},
+		ReadBuildInfo: func(path string) (*buildinfo.BuildInfo, error) {
+			if bi, ok := f.buildInfo[path]; ok {
+				return bi, nil
+			}
+			return nil, errors.New("not a Go executable")
+		},
+		ImportedLibraries: func(path string) ([]string, error) {
+			if libs, ok := f.imports[path]; ok {
+				return libs, nil
+			}
+			return nil, errors.New("not a Mach-O file")
+		},
+		HTTP: http.DefaultClient,
+	}
+	return f
+}
+
+// bin adds a directory to the end of PATH.
+func (f *fakeMachine) bin() string {
+	dir := f.t.TempDir()
+	f.path = append(f.path, dir)
+	return dir
+}
+
+// tool writes an executable at dir/name with content.
+func (f *fakeMachine) tool(dir, name, content string) string {
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil { // #nosec G306 -- an executable fixture
+		f.t.Fatal(err)
+	}
+	return path
+}
+
+// goTool writes a Go binary built with goVersion, main module version
+// mainVersion, and optional settings.
+func (f *fakeMachine) goTool(dir, name, goVersion, mainVersion string, settings ...debug.BuildSetting) string {
+	path := f.tool(dir, name, "binary")
+	f.buildInfo[path] = &buildinfo.BuildInfo{GoVersion: goVersion, Main: debug.Module{Version: mainVersion}, Settings: settings}
+	return path
+}
+
+func (f *fakeMachine) out(stdout string, cmd ...string) {
+	f.outputs[strings.Join(cmd, " ")] = output{stdout: stdout}
+}
+
+func (f *fakeMachine) stderr(stderr string, cmd ...string) {
+	f.outputs[strings.Join(cmd, " ")] = output{stderr: stderr}
+}
+
+func onlyTool(f *fakeMachine, name string) Tool {
+	for _, t := range f.checker.Manifest.GoBinaries.Tools {
+		if t.Name == name {
+			return t
+		}
+	}
+	f.t.Fatalf("no tool %s in the manifest", name)
+	return Tool{}
+}
+
+func TestDefaultManifestParses(t *testing.T) {
+	m, err := DefaultManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tool := range m.GoBinaries.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"kubectl", "helm", "flux", "devctl", "opsctl", "tsh", "cilium", "hubble", "kubectl-gs", "muster", "mctl", "agentlab", "mcp-kubernetes", "marge", "konfigure"} {
+		if !names[want] {
+			t.Errorf("manifest lacks %s", want)
+		}
+	}
+}
+
+func TestParseManifestRejects(t *testing.T) {
+	for name, doc := range map[string]string{
+		"unknown field": "bogus: 1\n",
+		"bad version":   string(embeddedManifest) + "\n" + "# end\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "bad version" {
+				doc = strings.Replace(doc, `minGoVersion: "1.24"`, `minGoVersion: "soon"`, 1)
+			}
+			if _, err := ParseManifest([]byte(doc)); err == nil {
+				t.Error("want an error")
+			}
+		})
+	}
+}
+
+func TestVersions(t *testing.T) {
+	for _, tc := range []struct {
+		found, minimum string
+		want           bool
+	}{
+		{"go1.24.0", "1.24", true},
+		{"go1.23.6", "1.24", false},
+		{"devel go1.25-abcdef", "1.24", true},
+		{"OpenSSH_10.6p2, OpenSSL 4.1.1", "10.6", true},
+		{"OpenSSH_9.9p1, LibreSSL 3.3.6", "10.6", false},
+		{"OpenSSL 3.5.10 1 Dec 2026", "3.5", true},
+		{"10.0.3 (build 6610)", "10.0.3", true},
+		{"v2.5.1", "2.7.0", false},
+		{"(devel)", "1.0", false},
+	} {
+		if got := atLeast(tc.found, tc.minimum); got != tc.want {
+			t.Errorf("atLeast(%q, %q) = %v, want %v", tc.found, tc.minimum, got, tc.want)
+		}
+	}
+}
+
+func TestGoBinary(t *testing.T) {
+	t.Run("not on PATH", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusSkipped || r.ID != "go-binary/helm" {
+			t.Errorf("got %s %s", r.ID, r.Status)
+		}
+	})
+
+	t.Run("new enough", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		f.goTool(f.bin(), "helm", "go1.27.4", "v4.3.2")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusOK || r.Fix != "" || !r.Copies[0].HybridKex || r.Copies[0].Version != "4.3.2" {
+			t.Errorf("got %+v", r)
+		}
+	})
+
+	t.Run("old Go fails with the install command", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		path := f.goTool(f.bin(), "helm", "go1.23.6", "")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusFail || r.Fix != "brew install helm" {
+			t.Errorf("got %s fix %q", r.Status, r.Fix)
+		}
+		if !strings.Contains(strings.Join(r.Notes, "\n"), "rm "+path) {
+			t.Errorf("notes lack the removal of the stale copy: %q", r.Notes)
+		}
+	})
+
+	t.Run("windows install command", func(t *testing.T) {
+		f := newFakeMachine(t, "windows")
+		f.goTool(f.bin(), "helm", "go1.22.0", "")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Fix != "winget install --id Helm.Helm" {
+			t.Errorf("fix %q", r.Fix)
+		}
+	})
+
+	t.Run("no install command for the OS points to the docs", func(t *testing.T) {
+		f := newFakeMachine(t, "windows")
+		f.goTool(f.bin(), "cilium", "go1.22.0", "")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "cilium"))
+		if !strings.HasPrefix(r.Fix, "see https://") {
+			t.Errorf("fix %q", r.Fix)
+		}
+	})
+
+	t.Run("go line before 1.24 turns ML-KEM off", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		f.goTool(f.bin(), "helm", "go1.25.1", "", debug.BuildSetting{Key: "DefaultGODEBUG", Value: "asynctimerchan=1,tlsmlkem=0,x509keypairleaf=0"})
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusFail || !strings.Contains(r.Notes[0], "tlsmlkem=0") {
+			t.Errorf("got %s %q", r.Status, r.Notes)
+		}
+	})
+
+	t.Run("stale copy shadows a newer one", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		stale := f.goTool(f.bin(), "flux", "go1.23.6", "v2.5.1")
+		newer := f.goTool(f.bin(), "flux", "go1.27.1", "v2.8.0")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "flux"))
+		if r.Status != StatusFail || r.Fix != "rm "+stale {
+			t.Errorf("got %s fix %q", r.Status, r.Fix)
+		}
+		if len(r.Copies) != 2 || r.Copies[0].Shadowed || !r.Copies[1].Shadowed || r.Copies[1].Path != newer {
+			t.Errorf("copies %+v", r.Copies)
+		}
+		if !strings.Contains(r.Found, "1 more on PATH") {
+			t.Errorf("found %q", r.Found)
+		}
+	})
+
+	t.Run("shadowed older copy warns", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		f.goTool(f.bin(), "helm", "go1.27.1", "")
+		old := f.goTool(f.bin(), "helm", "go1.21.0", "")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusWarn || !strings.Contains(r.Notes[0], old) {
+			t.Errorf("got %s %q", r.Status, r.Notes)
+		}
+	})
+
+	t.Run("a directory twice on PATH counts once", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		dir := f.bin()
+		f.goTool(dir, "helm", "go1.27.1", "")
+		f.path = append(f.path, dir)
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if len(r.Copies) != 1 {
+			t.Errorf("copies %+v", r.Copies)
+		}
+	})
+
+	t.Run("not a Go binary warns and suggests no removal", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		f.tool(f.bin(), "helm", "#!/bin/sh\nexec mise x -- helm \"$@\"\n")
+		f.goTool(f.bin(), "helm", "go1.27.1", "")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "helm"))
+		if r.Status != StatusWarn || strings.Contains(r.Fix, "rm ") || !strings.Contains(r.Found, "not a Go binary") {
+			t.Errorf("got %s fix %q found %q", r.Status, r.Fix, r.Found)
+		}
+	})
+
+	t.Run("minimum version read from the tool's output", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		path := f.goTool(f.bin(), "flux", "go1.24.6", "(devel)")
+		f.out("flux version 2.6.4\n", path, "--version")
+		r := f.checker.checkGoBinary(t.Context(), onlyTool(f, "flux"))
+		if r.Status != StatusWarn || r.Copies[0].Version != "2.6.4" || r.Fix != "brew install fluxcd/tap/flux" {
+			t.Errorf("got %s version %q fix %q", r.Status, r.Copies[0].Version, r.Fix)
+		}
+	})
+}
+
+func TestOpenSSH(t *testing.T) {
+	config := "user git\nkexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256\n"
+	kex := "curve25519-sha256\nsntrup761x25519-sha512\nmlkem768x25519-sha256\n"
+	for _, tc := range []struct {
+		name               string
+		banner, kex, gconf string
+		want               map[string]Status
+		fix                string
+	}{
+		{"current", "OpenSSH_10.6p2, OpenSSL 3.5.0", kex, config, map[string]Status{KindOpenSSH: StatusOK, KindSSHKex: StatusOK}, ""},
+		{"old", "OpenSSH_9.6p1, LibreSSL 3.3.6", "curve25519-sha256\n", config, map[string]Status{KindOpenSSH: StatusFail, KindSSHKex: StatusFail}, "brew install openssh"},
+		{"config drops the kex", "OpenSSH_10.6p2", kex, "kexalgorithms curve25519-sha256\n", map[string]Status{KindOpenSSH: StatusOK, KindSSHKex: StatusFail}, "KexAlgorithms"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin")
+			ssh := f.tool(f.bin(), "ssh", "")
+			f.stderr(tc.banner+"\n", ssh, "-V")
+			f.out(tc.kex, ssh, "-Q", "kex")
+			f.out(tc.gconf, ssh, "-G", "github.com")
+			for _, r := range f.checker.checkOpenSSH(t.Context()) {
+				if r.Status != tc.want[r.ID] {
+					t.Errorf("%s: %s, want %s (%s)", r.ID, r.Status, tc.want[r.ID], r.Found)
+				}
+				if r.Status == StatusFail && !strings.Contains(r.Fix, tc.fix) {
+					t.Errorf("%s: fix %q lacks %q", r.ID, r.Fix, tc.fix)
+				}
+			}
+		})
+	}
+}
+
+func TestTLS(t *testing.T) {
+	t.Run("LibreSSL openssl fails", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		openssl := f.tool(f.bin(), "openssl", "")
+		f.out("LibreSSL 3.3.6\n", openssl, "version")
+		r := f.checker.checkOpenSSL(t.Context())
+		if r.Status != StatusFail || !strings.Contains(r.Fix, "openssl@3") {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("OpenSSL 3.5 passes", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		openssl := f.tool(f.bin(), "openssl", "")
+		f.out("OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)\n", openssl, "version")
+		if r := f.checker.checkOpenSSL(t.Context()); r.Status != StatusOK {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("curl's default backend", func(t *testing.T) {
+		for line, want := range map[string]string{
+			"curl 8.7.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12": "LibreSSL/3.3.6",
+			"curl 8.17.0 (aarch64-apple-darwin25) libcurl/8.17.0 OpenSSL/3.6.0 zlib/1.2.12 brotli/1.1.0":      "OpenSSL/3.6.0",
+			"curl 8.13.0 (Windows) libcurl/8.13.0 Schannel zlib/1.3.1 WinIDN":                                 "Schannel",
+		} {
+			if got := curlTLSLibrary(line); got != want {
+				t.Errorf("curlTLSLibrary(%q) = %q, want %q", line, got, want)
+			}
+		}
+	})
+	t.Run("git links the system libcurl", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		git := f.tool(f.bin(), "git", "")
+		f.out("/opt/git-core\n", git, "--exec-path")
+		f.imports["/opt/git-core/git-remote-https"] = []string{"/usr/lib/libz.1.dylib", "/usr/lib/libcurl.4.dylib"}
+		r := f.checker.checkGitHTTPS(t.Context())
+		if r.Status != StatusWarn || !strings.Contains(r.Fix, "insteadOf") {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("git is only checked on macOS", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		if r := f.checker.checkGitHTTPS(t.Context()); r.Status != StatusSkipped {
+			t.Errorf("got %+v", r)
+		}
+	})
+}
+
+func TestTeleport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/webapi/ping" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"server_version":"18.11.13","min_client_version":"17.0.0"}`))
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		client string
+		want   Status
+	}{
+		{"18.6.1", StatusFail},
+		{"18.11.2", StatusOK},
+		{"19.0.0", StatusWarn},
+	} {
+		t.Run(tc.client, func(t *testing.T) {
+			f := newFakeMachine(t, "darwin")
+			f.checker.Manifest.Teleport.PingURL = srv.URL + "/webapi/ping"
+			tsh := f.tool(f.bin(), "tsh", "")
+			f.out(`{"version":"`+tc.client+`","gitref":"v`+tc.client+`","runtime":"go1.24.11"}`, tsh, "version", "--client", "--format=json")
+			r := f.checker.checkTeleport(t.Context())
+			if r.Status != tc.want {
+				t.Errorf("got %s (%s), want %s", r.Status, r.Found, tc.want)
+			}
+			if tc.want != StatusOK && r.Fix != "tsh update" {
+				t.Errorf("fix %q", r.Fix)
+			}
+		})
+	}
+
+	t.Run("unreachable cluster warns", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		f.checker.Manifest.Teleport.PingURL = srv.URL + "/missing"
+		tsh := f.tool(f.bin(), "tsh", "")
+		f.out("Teleport v18.6.1 git:v18.6.1-0-g05b9362 go1.24.11\n", tsh, "version")
+		r := f.checker.checkTeleport(t.Context())
+		if r.Status != StatusWarn || !strings.Contains(r.Found, "18.6.1") {
+			t.Errorf("got %+v", r)
+		}
+	})
+}
+
+func TestTunnelblick(t *testing.T) {
+	newApp := func(t *testing.T, f *fakeMachine, version, defaultBuild string) {
+		t.Helper()
+		app := filepath.Join(t.TempDir(), "Tunnelblick.app")
+		openvpn := filepath.Join(app, "Contents", "Resources", "openvpn")
+		if err := os.MkdirAll(openvpn, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		plist := filepath.Join(app, "Contents", "Info.plist")
+		if err := os.WriteFile(plist, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(defaultBuild+"/openvpn", filepath.Join(openvpn, "default")); err != nil {
+			t.Fatal(err)
+		}
+		f.checker.Manifest.VPN.Tunnelblick.App = app
+		f.out(version+"\n", "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist)
+	}
+	prefs := func(entries ...string) string {
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>SUFeedURL</key><array><string>ignored</string></array>
+` + strings.Join(entries, "\n") + `
+<key>lastLaunchTime</key><date>2026-12-01T10:00:00Z</date>
+</dict></plist>`
+	}
+
+	t.Run("current", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		newApp(t, f, "10.0.3 (build 6610)", "openvpn-2.7.9-openssl-3.5.9")
+		f.out(prefs(`<key>gs-openvpnVersion</key><string></string>`), "/usr/bin/defaults", "export", "net.tunnelblick.tunnelblick", "-")
+		if r := f.checker.checkVPN(t.Context()); r.Status != StatusOK {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("old Tunnelblick and default build", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		newApp(t, f, "4.0.1 (build 5971)", "openvpn-2.6.12-openssl-3.0.15")
+		r := f.checker.checkVPN(t.Context())
+		if r.Status != StatusFail || r.Fix != "brew upgrade --cask tunnelblick" || len(r.Notes) != 2 {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("a connection pins an old build", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		newApp(t, f, "10.0.3", "openvpn-2.7.9-openssl-3.5.9")
+		f.out(prefs(`<key>gs-vpn-openvpnVersion</key><string>2.6.23-openssl-1.1.1w</string>`), "/usr/bin/defaults", "export", "net.tunnelblick.tunnelblick", "-")
+		r := f.checker.checkVPN(t.Context())
+		if r.Status != StatusFail || !strings.Contains(r.Notes[0], `"gs-vpn"`) || !strings.Contains(r.Fix, "OpenVPN version") {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("not installed", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		f.checker.Manifest.VPN.Tunnelblick.App = filepath.Join(t.TempDir(), "Tunnelblick.app")
+		if r := f.checker.checkVPN(t.Context()); r.Status != StatusSkipped {
+			t.Errorf("got %+v", r)
+		}
+	})
+}
+
+func TestOpenVPN(t *testing.T) {
+	for library, want := range map[string]Status{
+		"OpenSSL 3.0.13 30 Jan 2024, LZO 2.10": StatusFail,
+		"OpenSSL 3.5.1 1 Jul 2025, LZO 2.10":   StatusOK,
+	} {
+		f := newFakeMachine(t, "linux")
+		openvpn := f.tool(f.bin(), "openvpn", "")
+		f.out("OpenVPN 2.6.12 x86_64-pc-linux-gnu [SSL (OpenSSL)] [LZO] [LZ4]\nlibrary versions: "+library+"\n", openvpn, "--version")
+		if r := f.checker.checkVPN(t.Context()); r.Status != want {
+			t.Errorf("%s: got %s (%s)", library, r.Status, r.Found)
+		}
+	}
+	f := newFakeMachine(t, "windows")
+	if r := f.checker.checkVPN(t.Context()); r.Status != StatusSkipped {
+		t.Errorf("windows: got %s", r.Status)
+	}
+}
+
+func TestCloudCLI(t *testing.T) {
+	t.Run("az wrapper script", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		python := "/opt/homebrew/Cellar/azure-cli/2.80.0/libexec/bin/python"
+		f.tool(f.bin(), "az", "#!/usr/bin/env bash\n\""+python+"\" -Im azure.cli \"$@\"\n")
+		f.out("OpenSSL 3.0.15 3 Sep 2024\n", python, "-I", "-c", "import ssl; print(ssl.OPENSSL_VERSION)")
+		r := f.checker.checkCloudCLI(t.Context(), f.checker.Manifest.CloudCLIs.Tools[1])
+		if r.ID != "cloud-cli/az" || r.Status != StatusFail || r.Fix != "brew upgrade azure-cli" {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("aws shebang", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		python := "/opt/homebrew/Cellar/awscli/2.43.2/libexec/bin/python"
+		f.tool(f.bin(), "aws", "#!"+python+"\nimport awscli\n")
+		f.out("OpenSSL 3.6.0 1 Oct 2025\n", python, "-I", "-c", "import ssl; print(ssl.OPENSSL_VERSION)")
+		if r := f.checker.checkCloudCLI(t.Context(), f.checker.Manifest.CloudCLIs.Tools[0]); r.Status != StatusOK {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("bundled binary is skipped", func(t *testing.T) {
+		f := newFakeMachine(t, "darwin")
+		f.tool(f.bin(), "aws", "\x7fELF\x00\x00binary")
+		if r := f.checker.checkCloudCLI(t.Context(), f.checker.Manifest.CloudCLIs.Tools[0]); r.Status != StatusSkipped {
+			t.Errorf("got %+v", r)
+		}
+	})
+}
+
+func TestSSHKeys(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	dir := filepath.Join(f.checker.Home, ".ssh")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized := func(k any) string {
+		pub, err := ssh.NewPublicKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(ssh.MarshalAuthorizedKey(pub))
+	}
+	for name, content := range map[string]string{
+		"id_ed25519.pub": authorized(edPub) + " me@laptop",
+		"id_rsa.pub":     authorized(&rsaKey.PublicKey),
+		"broken.pub":     "not a key",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sshAdd := f.tool(f.bin(), "ssh-add", "")
+	f.out(authorized(edPub), sshAdd, "-L")
+
+	r := f.checker.checkSSHKeys(t.Context())
+	if r.Status != StatusWarn || len(r.Keys) != 3 {
+		t.Fatalf("got %s with %d keys: %+v", r.Status, len(r.Keys), r)
+	}
+	var weak []Key
+	for _, k := range r.Keys {
+		if k.Weak {
+			weak = append(weak, k)
+		}
+	}
+	if len(weak) != 1 || weak[0].Bits != 2048 || weak[0].Type != ssh.KeyAlgoRSA {
+		t.Errorf("weak keys %+v", weak)
+	}
+	if !strings.Contains(r.Found, "2× ssh-ed25519") || !strings.Contains(r.Found, "ssh-rsa 2048") {
+		t.Errorf("found %q", r.Found)
+	}
+}
+
+func TestPlistStrings(t *testing.T) {
+	got, err := plistStrings([]byte(`<?xml version="1.0"?><plist version="1.0"><dict>
+<key>a-openvpnVersion</key><string>2.6.23-openssl-3.5.9</string>
+<key>nested</key><dict><key>inner</key><string>no</string></dict>
+<key>flag</key><true/>
+<key>b</key><string>yes</string>
+</dict></plist>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["a-openvpnVersion"] != "2.6.23-openssl-3.5.9" || got["b"] != "yes" {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestCheckAndRender(t *testing.T) {
+	f := newFakeMachine(t, "linux")
+	f.goTool(f.bin(), "helm", "go1.23.0", "")
+	results := f.checker.Check(t.Context())
+
+	ids := map[string]bool{}
+	for _, r := range results {
+		if ids[r.ID] {
+			t.Errorf("duplicate id %s", r.ID)
+		}
+		ids[r.ID] = true
+		if (r.Status == StatusFail || r.Status == StatusWarn) && r.Fix == "" && r.Kind != KindTeleport {
+			t.Errorf("%s: %s without a fix", r.ID, r.Status)
+		}
+		if r.Notes == nil {
+			t.Errorf("%s: notes must be a list", r.ID)
+		}
+	}
+	s := Summarize(results)
+	if s.Fail != 1 || s.OK+s.Warn+s.Fail+s.Skipped != len(results) {
+		t.Errorf("summary %+v", s)
+	}
+
+	var b bytes.Buffer
+	if err := RenderTable(&b, results); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{"CHECK", "go-binary/helm", "fix: brew install helm", "1 fail"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Error("a buffer is not a terminal: no colour")
+	}
+}
