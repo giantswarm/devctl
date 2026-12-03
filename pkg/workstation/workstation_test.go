@@ -358,7 +358,15 @@ func TestTLS(t *testing.T) {
 		f := newFakeMachine(t, "linux")
 		openssl := f.tool(f.bin(), "openssl", "")
 		f.out("OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026)\n", openssl, "version")
-		if r := f.checker.checkOpenSSL(t.Context()); r.Status != StatusOK {
+		if r := f.checker.checkOpenSSL(t.Context()); r.Status != StatusOK || r.Found != openssl+": OpenSSL 3.5.10" {
+			t.Errorf("got %+v", r)
+		}
+	})
+	t.Run("the library is judged when it differs", func(t *testing.T) {
+		f := newFakeMachine(t, "linux")
+		openssl := f.tool(f.bin(), "openssl", "")
+		f.out("OpenSSL 3.5.1 1 Jul 2025 (Library: OpenSSL 3.0.13 30 Jan 2024)\n", openssl, "version")
+		if r := f.checker.checkOpenSSL(t.Context()); r.Status != StatusFail || r.Found != openssl+": OpenSSL 3.5.1, library OpenSSL 3.0.13" || !strings.Contains(r.Problems[0], "OpenSSL 3.0.13") {
 			t.Errorf("got %+v", r)
 		}
 	})

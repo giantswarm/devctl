@@ -24,8 +24,19 @@ func (c *Checker) checkOpenSSL(ctx context.Context) Result {
 		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
 		return r
 	}
-	r.Found = path + ": " + line
-	if lib, ok := tlsLibraryOK(line, minimum); !ok {
+	// OpenSSL 3 prints the library it runs with in parentheses, the same as
+	// the program's unless they were built apart: that one does the TLS.
+	program, library, _ := strings.Cut(line, "(Library:")
+	programLib, _ := tlsLibraryOK(program, minimum)
+	r.Found = path + ": " + programLib
+	banner := program
+	if library = strings.TrimSuffix(strings.TrimSpace(library), ")"); library != "" {
+		banner = library
+		if libraryLib, _ := tlsLibraryOK(library, minimum); libraryLib != programLib {
+			r.Found += ", library " + libraryLib
+		}
+	}
+	if lib, ok := tlsLibraryOK(banner, minimum); !ok {
 		r.problem(StatusFail, "This openssl is %s, which has no post-quantum key exchange. Use OpenSSL %s or newer.", c.describeLibrary(path, lib), minimum)
 		r.install(c.Manifest.TLS.OpenSSL, c.OS, "")
 	}
