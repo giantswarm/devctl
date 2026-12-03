@@ -164,9 +164,10 @@ func (c *Checker) fixPlugin(r *Result, p credentialPlugin, onPath string) (to st
 }
 
 // pointKubeconfig points the kubeconfig file's plugins at other copies,
-// each pair the path it names and the copy to name instead. sed -i.bak
-// works with GNU and BSD sed and keeps the file as it was; kubectl config
-// set-credentials would drop the plugin's arguments.
+// each pair the path it names and the copy to name instead. sed -i.bak is
+// the in-place edit GNU and BSD sed both take, and the backup it writes is
+// removed once the edit succeeds; kubectl config set-credentials would drop
+// the plugin's arguments.
 func (c *Checker) pointKubeconfig(r *Result, file string, pairs [][2]string) {
 	if c.OS == windows {
 		var changes []string
@@ -180,8 +181,7 @@ func (c *Checker) pointKubeconfig(r *Result, file string, pairs [][2]string) {
 	for _, p := range pairs {
 		cmd += " -e " + posixQuote(sprintf("s|: %s$|: %s|", sedPattern(p[0]), sedReplacement(p[1])))
 	}
-	r.run(cmd + " " + posixQuote(file))
-	r.note("The sed command keeps the kubeconfig as it was in %s.bak.", file)
+	r.run(cmd + " " + posixQuote(file) + " && rm " + posixQuote(file+".bak"))
 }
 
 // credentialPlugins reads the kubeconfig files, in KUBECONFIG order, and
