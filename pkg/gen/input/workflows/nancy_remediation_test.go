@@ -30,4 +30,6 @@ func TestNancyRemediationWorkflow(t *testing.T) {
 	require.Contains(t, workflow.Jobs["remediate"].Secrets, "CIRCLECI_TOKEN")
 	require.Contains(t, renderInput(t, w.FixVulnerabilities()), "guarded_merge: true")
 	require.NotContains(t, renderInput(t, newWorkflows(t).FixVulnerabilities()), "guarded_merge: true")
+	require.Contains(t, renderInput(t, w.FixVulnerabilities()), "types: [nancy-remediation]")
+	require.NotContains(t, renderInput(t, newWorkflows(t).FixVulnerabilities()), "repository_dispatch")
 }

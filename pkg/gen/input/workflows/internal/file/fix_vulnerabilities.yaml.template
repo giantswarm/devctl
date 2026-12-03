@@ -3,6 +3,10 @@
 name: Fix Go vulnerabilities
 
 on:
+{{{{- if .NancyRemediation }}}}
+  repository_dispatch:
+    types: [nancy-remediation]
+{{{{- end }}}}
   schedule:
     - cron: '0 21 * * 3'
   workflow_dispatch:
