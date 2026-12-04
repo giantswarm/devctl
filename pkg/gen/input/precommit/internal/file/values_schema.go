@@ -45,8 +45,8 @@ func boolPtr(b bool) *bool { return &b }
 // k8sSchemaURL/k8sSchemaVersion split, noAdditionalProperties, etc.), and
 // values_schema_config_test.go for the guard that keeps the two from drifting apart.
 //
-// A chart with a SchemaDependency references the dependency's schema at its root and
-// leaves schemaRoot.additionalProperties unset: noAdditionalProperties then closes the
+// A chart with a SchemaDependency keeps its schemaRoot.ref and leaves
+// schemaRoot.additionalProperties unset: noAdditionalProperties then closes the
 // root with unevaluatedProperties: false, which also sees the keys the $ref contributes.
 func newSchemaGenConfig(p params.Params, chartName, output string) *schemagen.Config {
 	cfg := &schemagen.Config{
@@ -103,13 +103,11 @@ func generateValuesSchema(ctx context.Context, p params.Params, chartName string
 	cfg := newSchemaGenConfig(p, chartName, tmpPath)
 
 	if dep, ok := p.SchemaDependencies[chartName]; ok {
-		if dep.Fetched() {
-			cleanup, err := unpackSchemaDependency(p.Dir, dep)
-			if err != nil {
-				return nil, microerror.Mask(err)
-			}
-			defer cleanup()
+		cleanup, err := unpackSchemaDependency(p.Dir, dep)
+		if err != nil {
+			return nil, microerror.Mask(err)
 		}
+		defer cleanup()
 
 		// schemaRoot.ref is relative to the chart directory, where .schema.yaml is.
 		chartDir, err := filepath.Abs(filepath.Join(p.Dir, "helm", chartName))

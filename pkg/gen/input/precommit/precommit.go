@@ -21,8 +21,8 @@ import (
 const (
 	helmValuesSchemaJSONModule = "github.com/losisin/helm-values-schema-json/v2"
 	schemalintModule           = "github.com/giantswarm/schemalint/v2"
-	// helmModule is pinned the same way by the hook of a chart whose values schema
-	// references a dependency the hook fetches.
+	// helmModule is pinned the same way by the hook of a chart whose .schema.yaml
+	// references a dependency's values schema, which the hook fetches.
 	helmModule = "helm.sh/helm/v4"
 )
 
@@ -69,13 +69,18 @@ func New(config Config) (*PreCommit, error) {
 
 		p.SchemaDependencies = map[string]params.SchemaDependency{}
 		for _, chartName := range helmCharts {
-			dep, err := file.FindSchemaDependency(workingDir, chartName)
+			ref, err := file.ReadSchemaRootRef(workingDir, chartName)
 			if err != nil {
 				return nil, microerror.Mask(err)
 			}
-			if dep != nil {
-				p.SchemaDependencies[chartName] = *dep
+			if ref == "" {
+				continue
 			}
+			dep, err := file.ResolveSchemaDependency(workingDir, chartName, ref)
+			if err != nil {
+				return nil, microerror.Mask(err)
+			}
+			p.SchemaDependencies[chartName] = *dep
 		}
 	}
 

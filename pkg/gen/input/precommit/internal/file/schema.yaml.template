@@ -31,9 +31,10 @@ noDefaultGlobal: false
 
 schemaRoot:
 {{- if .SchemaRootRef }}
-  # The values schema a dependency ships for this chart's values, relative to this
-  # file. noAdditionalProperties closes the root with unevaluatedProperties: false,
-  # which, unlike additionalProperties, sees the keys the reference contributes.
+  # The chart's own: devctl keeps it when it regenerates this file. The values schema
+  # of a dependency in Chart.yaml, charts/<dependency>/<path> relative to this file.
+  # noAdditionalProperties closes the root with unevaluatedProperties: false, which,
+  # unlike additionalProperties, sees the keys the reference contributes.
   ref: {{ .SchemaRootRef }}
 {{- else }}
   additionalProperties: false

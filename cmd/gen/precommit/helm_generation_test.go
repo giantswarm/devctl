@@ -202,3 +202,35 @@ func installHelmTransport(t *testing.T, transport helmRoundTripper) {
 	http.DefaultClient = &http.Client{Transport: transport}
 	t.Cleanup(func() { http.DefaultClient = previous })
 }
+
+// TestHelmGeneration_SchemaRootRef regenerates a chart whose .schema.yaml references a
+// file:// dependency's values schema at its root: the ref survives regeneration, the
+// schema references the dependency's schema, and nothing is left in charts/.
+func TestHelmGeneration_SchemaRootRef(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeHelmFixture(t, "app", "replicaCount: 1\n")
+	require.NoError(t, os.WriteFile("helm/app/Chart.yaml", []byte("apiVersion: v2\nname: app\nversion: 0.1.0\ndependencies:\n  - name: lib\n    version: 0.1.0\n    repository: file://../../lib/lib\n"), 0o600))
+	require.NoError(t, os.MkdirAll("lib/lib/schemas", 0o750))
+	require.NoError(t, os.WriteFile("lib/lib/Chart.yaml", []byte("apiVersion: v2\nname: lib\nversion: 0.1.0\ntype: library\n"), 0o600))
+	require.NoError(t, os.WriteFile("lib/lib/schemas/values.schema.json", []byte(`{"type":"object","properties":{"image":{"type":"string"}}}`), 0o600))
+	const ref = "charts/lib/schemas/values.schema.json"
+	require.NoError(t, os.WriteFile("helm/app/.schema.yaml", []byte("schemaRoot:\n  ref: "+ref+"\n"), 0o600))
+	installHelmTransport(t, func(req *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("unexpected request: %s", req.URL)
+	})
+
+	for range 2 {
+		require.NoError(t, executeHelmCommand(t, "--language=generic", "--flavors=helmchart"))
+
+		var config struct {
+			SchemaRoot map[string]any `json:"schemaRoot"`
+		}
+		require.NoError(t, yaml.Unmarshal(readHelmFile(t, "helm/app/.schema.yaml"), &config))
+		require.Equal(t, map[string]any{"ref": ref}, config.SchemaRoot)
+
+		schema := compileHelmSchema(t, "app")
+		require.NoError(t, schema.Validate(map[string]any{"replicaCount": 1, "image": "x"}))
+		require.Error(t, schema.Validate(map[string]any{"unknown": true}))
+		require.NoDirExists(t, "helm/app/charts")
+	}
+}

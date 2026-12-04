@@ -39,36 +39,28 @@ type Params struct {
 	// values.schema.json. Set only when the helmchart flavor is active.
 	HelmValuesSchemaJSONVersion string
 	SchemalintVersion           string
-	// HelmVersion pins the helm binary the helm-schema hook of a chart with a fetched
+	// HelmVersion pins the helm binary the helm-schema hook of a chart with a
 	// SchemaDependency installs to fetch it. Set only when the helmchart flavor is active.
 	HelmVersion string
-	// SchemaDependencies maps a chart name to the dependency whose values schema is the
-	// root of the chart's own values schema. A chart without one has no entry.
+	// SchemaDependencies maps a chart name to the dependency its .schema.yaml names in
+	// schemaRoot.ref. A chart without a schemaRoot.ref has no entry.
 	SchemaDependencies map[string]SchemaDependency
 }
 
-// SchemaDependency is a dependency of a chart, declared in its Chart.yaml, that ships a
-// values schema for its parent's values at schemas/values.schema.json.
+// SchemaDependency is the dependency of a chart whose values schema the chart's
+// .schema.yaml references at its root: schemaRoot.ref is charts/<dependency>/<path>.
 type SchemaDependency struct {
-	// Name is the dependency's chart name.
-	Name string
-	// Ref is the dependency's schema, relative to the chart directory, which is where
-	// helm-values-schema-json resolves schemaRoot.ref from.
+	// Ref is schemaRoot.ref, relative to the chart directory, which is where
+	// helm-values-schema-json resolves it from.
 	Ref string
-	// Dir is the dependency's chart directory relative to the repository root, with
-	// forward slashes.
+	// Name is the dependency's chart name, which its package unpacks to.
+	Name string
+	// Dir is the dependency's directory below charts/, relative to the repository root,
+	// with forward slashes: its alias when it has one, else its name.
 	Dir string
-	// Archive is the dependency's chart package when the dependency is fetched, nil when
-	// it is on disk already. A fetched dependency is unpacked to Dir while the schema is
-	// generated, and removed afterwards.
+	// Archive is the dependency's chart package, nil when the dependency is not fetched.
 	Archive []byte
-	// HTTPRepositories are the chart's dependency repositories served over HTTP(S), which
-	// `helm dependency build` only fetches from once they are added.
-	HTTPRepositories []string
-}
-
-// Fetched reports whether the dependency has to be fetched before the schema is
-// generated.
-func (d SchemaDependency) Fetched() bool {
-	return d.Archive != nil
+	// SourceDir is the directory of a file:// dependency, relative to the repository
+	// root, with forward slashes.
+	SourceDir string
 }

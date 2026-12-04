@@ -212,21 +212,19 @@ repos:
   # lines from hello-world-app's) and CI then rejected it.
 {{- if $dep.Name }}
   #
-  # The schema's root references the values schema dependency {{ $dep.Name }} ships for
-  # this chart (schemaRoot.ref in helm/{{.}}/.schema.yaml), so the hook also runs when
-  # Chart.yaml, Chart.lock or that schema changes.
-{{- if $dep.Fetched }}
-  # The dependency is not in the repository: the hook fetches the version Chart.lock
-  # pins with `helm dependency build` on a copy of Chart.yaml and Chart.lock, unpacks
-  # it to {{ $dep.Dir }} for the generator, and removes it again on exit.
-{{- end }}
+  # helm/{{.}}/.schema.yaml references the values schema of dependency {{ $dep.Name }} at
+  # its root (schemaRoot.ref), so the hook also runs when Chart.yaml or Chart.lock
+  # changes. Unless the dependency's directory exists, the hook puts it there for the
+  # generator -- the version Chart.lock pins (the Chart.yaml version without one), fetched
+  # with `helm pull`, or copied from its file:// directory -- and removes it on exit. No
+  # other dependency is fetched. The directory is {{ $dep.Dir }}.
 {{- end }}
   - repo: local
     hooks:
       - id: helm-schema-{{.}}
         name: "verify helm/{{.}}/values.schema.json is up to date"
         language: golang
-        additional_dependencies: ['github.com/giantswarm/schemalint/v2@{{ $.SchemalintVersion }}', 'github.com/losisin/helm-values-schema-json/v2@{{ $.HelmValuesSchemaJSONVersion }}'{{ if $dep.Fetched }}, 'helm.sh/helm/v4/cmd/helm@{{ $.HelmVersion }}'{{ end }}]
+        additional_dependencies: ['github.com/giantswarm/schemalint/v2@{{ $.SchemalintVersion }}', 'github.com/losisin/helm-values-schema-json/v2@{{ $.HelmValuesSchemaJSONVersion }}'{{ if $dep.Name }}, 'helm.sh/helm/v4/cmd/helm@{{ $.HelmVersion }}'{{ end }}]
 {{- if $dep.Name }}
         files: ^(helm/{{.}}/(values\.yaml|\.schema\.yaml|values\.schema\.json|zz_generated\.app-platform\.values\.yaml|Chart\.yaml|Chart\.lock)|{{ $dep.SchemaDirPattern }}/.*)$
 {{- else }}
@@ -239,24 +237,33 @@ repos:
           - |
             set -e
             tmp=$(mktemp)
-{{- if $dep.Fetched }}
+{{- if $dep.Name }}
             deps=$(mktemp -d)
             trap 'rm -rf "$tmp" "$deps"' EXIT
             dep={{ $dep.ShellDir }}
-            if [ -e "$dep" ]; then
-              printf '%s\n' "$dep exists; remove it: the hook unpacks the version Chart.lock pins there" >&2
-              exit 1
+            if [ ! -e "$dep" ]; then
+              source=$(python3 -c '{{ $.LockedDependencyPython }}' helm/{{.}} {{ $dep.ShellName }})
+              set -- $source
+              case "$1" in
+                oci://*) helm pull "${1%/}"/{{ $dep.ShellName }} --version "$2" -d "$deps" >/dev/null ;;
+                http://*|https://*) helm pull {{ $dep.ShellName }} --repo "$1" --version "$2" -d "$deps" >/dev/null ;;
+                file://*) ;;
+                *)
+                  printf '%s\n' "dependency {{ $dep.Name }} of helm/{{.}} has repository $1, which the hook cannot fetch" >&2
+                  exit 1
+                  ;;
+              esac
+              trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/{{.}}/charts 2>/dev/null || true' EXIT
+              mkdir -p helm/{{.}}/charts
+              case "$1" in
+                file://*) cp -R "helm/{{.}}/${1#file://}" "$dep" ;;
+                *)
+                  mkdir "$deps/chart"
+                  tar -xzf "$deps"/*.tgz -C "$deps/chart"
+                  mv "$deps/chart"/{{ $dep.ShellName }} "$dep"
+                  ;;
+              esac
             fi
-            cp helm/{{.}}/Chart.yaml "$deps/"
-            if [ -f helm/{{.}}/Chart.lock ]; then cp helm/{{.}}/Chart.lock "$deps/"; fi
-            export HELM_REPOSITORY_CONFIG="$deps/repositories.yaml" HELM_REPOSITORY_CACHE="$deps/repository"
-{{- range $i, $repository := $dep.ShellHTTPRepositories }}
-            helm repo add dependency-{{ $i }} {{ $repository }} >/dev/null
-{{- end }}
-            helm dependency build "$deps" >/dev/null
-            trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/{{.}}/charts 2>/dev/null || true' EXIT
-            mkdir -p helm/{{.}}/charts
-            tar -xzf "$deps"/charts/{{ $dep.ShellName }}-[0-9]*.tgz -C helm/{{.}}/charts
 {{- else }}
             trap 'rm -f "$tmp"' EXIT
 {{- end }}

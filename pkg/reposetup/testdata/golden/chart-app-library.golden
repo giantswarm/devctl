@@ -1723,12 +1723,12 @@ repos:
   # printed "Passed" locally while rewriting the committed schema (v2.6.0 alone strips 41
   # lines from hello-world-app's) and CI then rejected it.
   #
-  # The schema's root references the values schema dependency example-lib ships for
-  # this chart (schemaRoot.ref in helm/example/.schema.yaml), so the hook also runs when
-  # Chart.yaml, Chart.lock or that schema changes.
-  # The dependency is not in the repository: the hook fetches the version Chart.lock
-  # pins with `helm dependency build` on a copy of Chart.yaml and Chart.lock, unpacks
-  # it to helm/example/charts/example-lib for the generator, and removes it again on exit.
+  # helm/example/.schema.yaml references the values schema of dependency example-lib at
+  # its root (schemaRoot.ref), so the hook also runs when Chart.yaml or Chart.lock
+  # changes. Unless the dependency's directory exists, the hook puts it there for the
+  # generator -- the version Chart.lock pins (the Chart.yaml version without one), fetched
+  # with `helm pull`, or copied from its file:// directory -- and removes it on exit. No
+  # other dependency is fetched. The directory is helm/example/charts/example-lib.
   - repo: local
     hooks:
       - id: helm-schema-example
@@ -1746,18 +1746,29 @@ repos:
             deps=$(mktemp -d)
             trap 'rm -rf "$tmp" "$deps"' EXIT
             dep='helm/example/charts/example-lib'
-            if [ -e "$dep" ]; then
-              printf '%s\n' "$dep exists; remove it: the hook unpacks the version Chart.lock pins there" >&2
-              exit 1
+            if [ ! -e "$dep" ]; then
+              source=$(python3 -c 'import os,re,sys; c,n=sys.argv[1],sys.argv[2]; r=lambda p: open(p,encoding="utf-8").read() if os.path.exists(p) else ""; ds=lambda t: [dict((k,v.strip(chr(34)+chr(39))) for k,v in re.findall(r"^[ \t]*(name|version|repository):[ \t]*(.*?)[ \t]*$",i,re.M)) for m in [re.search(r"^dependencies:[ \t]*\n((?:[ \t-].*\n?|[ \t]*\n)*)",t,re.M)] if m for i in re.split(r"^[ \t]*-[ \t]+",m.group(1),flags=re.M)[1:]]; hit=[d for f in ("Chart.lock","Chart.yaml") for d in ds(r(os.path.join(c,f))) if d.get("name")==n][:1]; hit or sys.exit("helm-schema: no dependency "+n+" in "+c+"/Chart.yaml"); print(hit[0].get("repository",""),hit[0].get("version",""))' helm/example 'example-lib')
+              set -- $source
+              case "$1" in
+                oci://*) helm pull "${1%/}"/'example-lib' --version "$2" -d "$deps" >/dev/null ;;
+                http://*|https://*) helm pull 'example-lib' --repo "$1" --version "$2" -d "$deps" >/dev/null ;;
+                file://*) ;;
+                *)
+                  printf '%s\n' "dependency example-lib of helm/example has repository $1, which the hook cannot fetch" >&2
+                  exit 1
+                  ;;
+              esac
+              trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/example/charts 2>/dev/null || true' EXIT
+              mkdir -p helm/example/charts
+              case "$1" in
+                file://*) cp -R "helm/example/${1#file://}" "$dep" ;;
+                *)
+                  mkdir "$deps/chart"
+                  tar -xzf "$deps"/*.tgz -C "$deps/chart"
+                  mv "$deps/chart"/'example-lib' "$dep"
+                  ;;
+              esac
             fi
-            cp helm/example/Chart.yaml "$deps/"
-            if [ -f helm/example/Chart.lock ]; then cp helm/example/Chart.lock "$deps/"; fi
-            export HELM_REPOSITORY_CONFIG="$deps/repositories.yaml" HELM_REPOSITORY_CACHE="$deps/repository"
-            helm repo add dependency-0 'http://chart-repository.invalid' >/dev/null
-            helm dependency build "$deps" >/dev/null
-            trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/example/charts 2>/dev/null || true' EXIT
-            mkdir -p helm/example/charts
-            tar -xzf "$deps"/charts/'example-lib'-[0-9]*.tgz -C helm/example/charts
             helm-values-schema-json --config helm/example/.schema.yaml -o "$tmp"
             python3 -c 'import json,sys; h=lambda o: {**{k:v for k,v in o.items() if k!="additionalProperties"},"unevaluatedProperties":False} if ("$ref" in o and o.get("additionalProperties") is False) else o; p=sys.argv[1]; f=open(p,encoding="utf-8"); d=json.load(f,object_hook=h); f.close(); f=open(p,"w",encoding="utf-8"); json.dump(d,f); f.close()' "$tmp"
             schemalint normalize "$tmp" -o "$tmp" --force
@@ -2616,9 +2627,10 @@ noAdditionalProperties: true
 noDefaultGlobal: false
 
 schemaRoot:
-  # The values schema a dependency ships for this chart's values, relative to this
-  # file. noAdditionalProperties closes the root with unevaluatedProperties: false,
-  # which, unlike additionalProperties, sees the keys the reference contributes.
+  # The chart's own: devctl keeps it when it regenerates this file. The values schema
+  # of a dependency in Chart.yaml, charts/<dependency>/<path> relative to this file.
+  # noAdditionalProperties closes the root with unevaluatedProperties: false, which,
+  # unlike additionalProperties, sees the keys the reference contributes.
   ref: charts/example-lib/schemas/values.schema.json
 
 --- helm/example/Chart.yaml
