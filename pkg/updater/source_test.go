@@ -31,7 +31,7 @@ func newGitHubAPI(t *testing.T, tag string) *githubAPI {
 		api.auths = append(api.auths, r.Header.Get("Authorization"))
 		_ = json.NewEncoder(w).Encode([]map[string]any{{
 			"id": 1, "tag_name": tag, "name": tag, "html_url": repositoryURL + "/releases/tag/" + tag,
-			"assets": []map[string]any{{"id": binaryAssetID, "name": binaryAsset(), "size": 3, "browser_download_url": "https://example.test/" + binaryAsset()}},
+			"assets": []map[string]any{{"id": binaryAssetID, "name": binaryAsset(), "size": 3, "state": "uploaded", "browser_download_url": "https://example.test/" + binaryAsset()}},
 		}})
 	})
 	mux.HandleFunc("GET /repos/giantswarm/devctl/releases/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +183,7 @@ func TestNewRejectsAWrongGitHubAPIURL(t *testing.T) {
 func releaseJSON(id int64, tag string, complete bool) map[string]any {
 	rel := map[string]any{"id": id, "tag_name": tag, "html_url": repositoryURL + "/releases/tag/" + tag, "assets": []map[string]any{}}
 	if complete {
-		rel["assets"] = []map[string]any{{"id": id * 10, "name": binaryAsset(), "browser_download_url": "https://example.test/" + binaryAsset()}}
+		rel["assets"] = []map[string]any{{"id": id * 10, "name": binaryAsset(), "state": "uploaded", "browser_download_url": "https://example.test/" + binaryAsset()}}
 	}
 	return rel
 }
@@ -360,5 +360,75 @@ func TestTheRetryEndsWithTheContext(t *testing.T) {
 	defer cancel()
 	if _, err := s.ListReleases(ctx, selfupdate.ParseSlug("giantswarm/devctl")); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("ListReleases: %v, want the context's deadline", err)
+	}
+}
+
+// A fix of an older line published after the newest release does not hide
+// the newest one.
+func TestTheHighestInstallableVersionIsFound(t *testing.T) {
+	g := &flakyGitHub{
+		lists:        [][]map[string]any{{releaseJSON(3, "v1.0.1", true), releaseJSON(2, "v2.0.0", true), releaseJSON(1, "v1.0.0", true)}},
+		latestStatus: http.StatusInternalServerError,
+	}
+	rel, found := g.detectLatest(t)
+	if !found || rel.Version() != newerVersion {
+		t.Fatalf("DetectLatest = %v, %v; want %s", rel, found, newerVersion)
+	}
+}
+
+// GitHub lists an asset as soon as its upload starts.
+func TestABinaryStillUploadingIsNotInstallable(t *testing.T) {
+	uploading := releaseJSON(2, "v2.0.0", true)
+	uploading["assets"].([]map[string]any)[0]["state"] = "open"
+	g := &flakyGitHub{
+		lists:        [][]map[string]any{{uploading, releaseJSON(1, "v1.0.0", true)}},
+		latestStatus: http.StatusInternalServerError,
+	}
+	rel, found := g.detectLatest(t)
+	if !found || rel.Version() != currentVersion {
+		t.Fatalf("DetectLatest = %v, %v; want %s", rel, found, currentVersion)
+	}
+}
+
+// A later page is read only while no installable release is found.
+func TestLaterPagesAreReadUntilAnInstallableRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		page2     []map[string]any
+		wantPages []string
+		want      string
+	}{
+		{"found on the second page", []map[string]any{releaseJSON(2, "v2.0.0", true)}, []string{"", "2"}, newerVersion},
+		{"none on any page", []map[string]any{releaseJSON(2, "v2.0.0", false)}, []string{"", "2"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pages []string
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /repos/giantswarm/devctl/releases", func(w http.ResponseWriter, r *http.Request) {
+				page := r.URL.Query().Get("page")
+				pages = append(pages, page)
+				if page == "2" {
+					_ = json.NewEncoder(w).Encode(tc.page2)
+					return
+				}
+				w.Header().Set("Link", "<http://"+r.Host+"/repos/giantswarm/devctl/releases?per_page=10&page=2>; rel=\"next\"")
+				_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(3, "v3.0.0", false)})
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			u := newGitHubUpdater(t, &githubAPI{url: srv.URL}, "", nil)
+
+			version, err := u.GetLatestFromSource()
+			if tc.want == "" {
+				if !IsVersionNotFound(err) {
+					t.Errorf("GetLatestFromSource = %q, %v; want no version found", version, err)
+				}
+			} else if !IsHasNewVersion(err) || version != tc.want {
+				t.Errorf("GetLatestFromSource = %q, %v; want %s", version, err, tc.want)
+			}
+			if !slices.Equal(pages, tc.wantPages) {
+				t.Errorf("pages %q, want %q", pages, tc.wantPages)
+			}
+		})
 	}
 }

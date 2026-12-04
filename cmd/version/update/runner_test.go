@@ -55,7 +55,7 @@ func TestRunReportsTheActualInstallOutcome(t *testing.T) {
 				case "/repos/giantswarm/devctl/releases":
 					_ = json.NewEncoder(w).Encode([]map[string]any{{
 						"id": 2, "tag_name": "v" + tc.discovered,
-						"assets": []map[string]any{{"id": 20, "name": binary, "browser_download_url": "https://example.test/" + binary}},
+						"assets": []map[string]any{{"id": 20, "name": binary, "state": "uploaded", "browser_download_url": "https://example.test/" + binary}},
 					}})
 				case "/repos/giantswarm/devctl/releases/latest":
 					w.WriteHeader(http.StatusNotFound)
