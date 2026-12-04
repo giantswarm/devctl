@@ -41,11 +41,11 @@ func repositoryNames(doc map[string]any) []string {
 func checkPoll(t *testing.T, meta map[string]any, interval time.Duration, graphql int) {
 	t.Helper()
 	want := map[string]any{"graphql": float64(graphql), "rest": float64(0)}
-	if diff := cmp.Diff(want, meta["github"]); diff != "" {
-		t.Errorf("_meta.github (-want +got):\n%s", diff)
+	if diff := cmp.Diff(want, meta["io.giantswarm.devctl/githubPoints"]); diff != "" {
+		t.Errorf("_meta[io.giantswarm.devctl/githubPoints] (-want +got):\n%s", diff)
 	}
-	if meta["nextPollMs"] != float64(interval.Milliseconds()) {
-		t.Errorf("_meta.nextPollMs %v, want %d", meta["nextPollMs"], interval.Milliseconds())
+	if meta["io.giantswarm.devctl/pollAfterMs"] != float64(interval.Milliseconds()) {
+		t.Errorf("_meta[io.giantswarm.devctl/pollAfterMs] %v, want %d", meta["io.giantswarm.devctl/pollAfterMs"], interval.Milliseconds())
 	}
 }
 

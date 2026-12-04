@@ -31,7 +31,7 @@ func mainStatusTool() mcp.Tool {
 			"A call that starts a sweep or joins the first sweep waits up to 20 seconds. If the first sweep is still running, it returns pending (exit 2). "+
 			"A listed answer gives sweptAt and sweeping. A call that joins a running refresh gets the last complete listing immediately with sweeping true. "+
 			"A failed sweep gives unavailable (exit 15) with the lane's refusal reason, or the last complete listing with a warning. "+
-			"Poll again after _meta.nextPollMs."),
+			"Poll again after _meta[io.giantswarm.devctl/pollAfterMs]."),
 		mcp.WithString("owner", mcp.Description("The GitHub organization or user. Defaults to the App's home account.")),
 		mcp.WithInteger("limit", mcp.Description("Maximum repositories to return on this page."), mcp.DefaultNumber(mainStatusDefaultLimit), mcp.Min(1), mcp.Max(mainStatusMaxLimit)),
 		mcp.WithString("cursor", mcp.Description("Return repositories strictly after this repository name (owner/repo). Use the previous page's nextCursor.")),
@@ -122,7 +122,7 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 		doc.Warnings = append(doc.Warnings, state.last.warnings...)
 		err = state.last.err
 	}
-	meta := map[string]any{"github": points, "nextPollMs": wait.Milliseconds()}
+	meta := map[string]any{metaGitHubPointsKey: points, metaPollAfterMsKey: wait.Milliseconds()}
 	if state.complete == nil {
 		if err == nil {
 			err = agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "the first sweep of %s is still running", owner)

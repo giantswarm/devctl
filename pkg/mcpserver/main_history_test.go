@@ -215,7 +215,7 @@ func TestMainHistoryAppLane(t *testing.T) {
 		t.Fatalf("lane requests: %v", requests)
 	}
 	reports := lane.reports()
-	if len(reports) != 1 || reports[0].Get("graphqlPoints") != "1" || reports[0].Get("observation") != "devctl.main_history:"+historyRepo || meta["nextPollMs"] != float64(37000) {
+	if len(reports) != 1 || reports[0].Get("graphqlPoints") != "1" || reports[0].Get("observation") != "devctl.main_history:"+historyRepo || meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 		t.Errorf("lane reports %v, meta %v", reports, meta)
 	}
 }

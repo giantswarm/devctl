@@ -434,7 +434,7 @@ func callMeta(t *testing.T, c *client.Client, tool string, args map[string]any, 
 	if meta != nil {
 		request.Params.Meta = &mcp.Meta{AdditionalFields: meta}
 	}
-	result, err := c.CallTool(context.Background(), request)
+	result, err := c.CallTool(t.Context(), request)
 	if err != nil {
 		t.Fatalf("calling %s: %v", tool, err)
 	}
@@ -445,6 +445,11 @@ func callMeta(t *testing.T, c *client.Client, tool string, args map[string]any, 
 	var got map[string]any
 	if result.Meta != nil {
 		got = result.Meta.AdditionalFields
+	}
+	for key := range got {
+		if !strings.HasPrefix(key, "io.giantswarm.devctl/") && !strings.HasPrefix(key, "io.modelcontextprotocol/") {
+			t.Errorf("%s returned metadata outside devctl's namespace: %q", tool, key)
+		}
 	}
 	return doc, got
 }
@@ -464,8 +469,8 @@ func TestAppModePRWaitSinglePoll(t *testing.T) {
 
 	doc, meta := callMeta(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "timeout": "0s"}, nil)
 	assertVerdict(t, doc, agentcli.VerdictPending, agentcli.ExitTimeout)
-	if meta["nextPollMs"] != float64(10000) {
-		t.Errorf("_meta %v, want nextPollMs 10000", meta)
+	if meta["io.giantswarm.devctl/pollAfterMs"] != float64(10000) {
+		t.Errorf("_meta %v, want io.giantswarm.devctl/pollAfterMs 10000", meta)
 	}
 	github := lane.github()
 	if len(github) == 0 {
@@ -487,9 +492,9 @@ func TestAppModePRWaitSinglePoll(t *testing.T) {
 	if len(reports) != 1 || !cmp.Equal(reports[0], want) {
 		t.Errorf("reports %v, want %v", reports, want)
 	}
-	cost, _ := meta["github"].(map[string]any)
+	cost, _ := meta["io.giantswarm.devctl/githubPoints"].(map[string]any)
 	if cost["rest"] != float64(len(github)) {
-		t.Errorf("_meta.github %v, want rest %d", cost, len(github))
+		t.Errorf("_meta[io.giantswarm.devctl/githubPoints] %v, want rest %d", cost, len(github))
 	}
 }
 
@@ -553,8 +558,8 @@ func TestAppModeLaneRefusals(t *testing.T) {
 			if reason := stringOf(doc["reason"]); !strings.Contains(reason, tt.reason) || !strings.Contains(reason, message) {
 				t.Errorf("reason %q, want lane reason %q and message %q", reason, tt.reason, message)
 			}
-			if meta["nextPollMs"] != float64(tt.nextPollMs) {
-				t.Errorf("_meta %v, want nextPollMs %d", meta, tt.nextPollMs)
+			if meta["io.giantswarm.devctl/pollAfterMs"] != float64(tt.nextPollMs) {
+				t.Errorf("_meta %v, want io.giantswarm.devctl/pollAfterMs %d", meta, tt.nextPollMs)
 			}
 			if n := len(lane.github()); n != 1 {
 				t.Errorf("the lane got %d GitHub requests, want the refused one", n)
@@ -655,7 +660,7 @@ func TestAppModePRGet(t *testing.T) {
 	if claim["commentId"] != float64(1002) || claim["ours"] != true || claim["claims"] != float64(2) || claim["by"] != "org-a-app[bot]" || claim["runner"] != "r9" {
 		t.Errorf("claim %v, want the org-a App's marker 1002 of 2, ours", claim)
 	}
-	if meta["nextPollMs"] != float64(37000) {
+	if meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 		t.Errorf("_meta %v", meta)
 	}
 	for _, r := range lane.github() {
@@ -711,7 +716,7 @@ func TestAppModeCommitWait(t *testing.T) {
 			if _, ok := doc["number"]; ok {
 				t.Errorf("a commit's document carries a number: %v", doc["number"])
 			}
-			if meta["nextPollMs"] != float64(37000) {
+			if meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 				t.Errorf("_meta %v", meta)
 			}
 			if got := lane.reports(); len(got) != 1 || got[0].Get("observation") != "devctl.commit_wait:giantswarm/devctl" {
@@ -770,7 +775,7 @@ func TestAppModeMainStatus(t *testing.T) {
 	if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != "1" || got[0].Get("observation") != "devctl.main_status:org-a" {
 		t.Errorf("reports %v", got)
 	}
-	if meta["nextPollMs"] != float64(37000) {
+	if meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 		t.Errorf("_meta %v", meta)
 	}
 }
@@ -828,7 +833,7 @@ func TestAppModeMainStatusPageRetries(t *testing.T) {
 					t.Errorf("retry %d after %s, want at least %s", retry-1, delay, want)
 				}
 			}
-			if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != fmt.Sprint(len(tc.wantCursors)) || meta["nextPollMs"] != float64(37000) {
+			if got := lane.reports(); len(got) != 1 || got[0].Get("graphqlPoints") != fmt.Sprint(len(tc.wantCursors)) || meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 				t.Errorf("observation reports %v, _meta %v", got, meta)
 			}
 			var names []string
