@@ -235,13 +235,12 @@ func (g *flakyGitHub) detectLatest(t *testing.T) (*selfupdate.Release, bool) {
 	return rel, found
 }
 
-// GitHub intermittently lists no release; the latest release is the most
-// recently published one, here a fix of an older line.
+// GitHub intermittently lists no release.
 func TestAnEmptyListIsAskedForAgain(t *testing.T) {
 	g := &flakyGitHub{
-		lists:        [][]map[string]any{{}, {releaseJSON(3, "v1.0.1", true), releaseJSON(2, "v2.0.0", true)}},
+		lists:        [][]map[string]any{{}, {releaseJSON(2, "v2.0.0", true), releaseJSON(1, "v1.0.0", true)}},
 		latestStatus: http.StatusOK,
-		latest:       releaseJSON(3, "v1.0.1", true),
+		latest:       releaseJSON(1, "v1.0.0", true),
 	}
 	rel, found := g.detectLatest(t)
 	if !found || rel.Version() != newerVersion {
@@ -263,12 +262,15 @@ func TestTheLatestReleaseIsFoundWhenTheListStaysEmpty(t *testing.T) {
 	}
 }
 
-// A release's assets upload after it is published.
-func TestALatestReleaseWithoutAssetsFallsBackToTheListed(t *testing.T) {
+// A release's binaries upload minutes after it is published, and the next
+// patch release may be published meanwhile: the most recent release with
+// this platform's binary is found, pre-releases skipped.
+func TestReleasesStillUploadingFallBackToTheNewestWithBinaries(t *testing.T) {
+	rc := releaseJSON(4, "v2.0.0-rc.1", true)
+	rc["prerelease"] = true
 	g := &flakyGitHub{
-		lists:        [][]map[string]any{{releaseJSON(1, "v1.0.0", true)}},
-		latestStatus: http.StatusOK,
-		latest:       releaseJSON(2, "v2.0.0", false),
+		lists:        [][]map[string]any{{releaseJSON(3, "v2.0.1", false), releaseJSON(2, "v2.0.0", false), rc, releaseJSON(1, "v1.0.0", true)}},
+		latestStatus: http.StatusInternalServerError,
 	}
 	rel, found := g.detectLatest(t)
 	if !found || rel.Version() != currentVersion {
@@ -276,58 +278,7 @@ func TestALatestReleaseWithoutAssetsFallsBackToTheListed(t *testing.T) {
 	}
 }
 
-// The list and latest requests straddle an asset upload, or return cached
-// views of its progress. The same release ID must keep the binary and bundle
-// found by either request, with the latest response winning a replacement.
-func TestLatestReleaseRefreshesAssetsOfAListedRelease(t *testing.T) {
-	asset := func(id int64, name string) map[string]any {
-		return map[string]any{"id": id, "name": name, "browser_download_url": "https://example.test/" + name}
-	}
-	binary := asset(20, binaryAsset())
-	bundle := asset(21, binaryAsset()+".bundle")
-	for _, tc := range []struct {
-		name         string
-		listedAssets []map[string]any
-		latestAssets []map[string]any
-		wantBinaryID int64
-		wantBundleID int64
-	}{
-		{"binary uploaded", nil, []map[string]any{binary, bundle}, 20, 21},
-		{"bundle uploaded", []map[string]any{binary}, []map[string]any{binary, bundle}, 20, 21},
-		{"latest has fewer assets", []map[string]any{binary, bundle}, nil, 20, 21},
-		{"assets split across responses", []map[string]any{binary}, []map[string]any{bundle}, 20, 21},
-		{"latest replaces named assets", []map[string]any{binary, bundle}, []map[string]any{
-			asset(30, binaryAsset()), asset(31, binaryAsset()+".bundle"),
-		}, 30, 31},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			listed := releaseJSON(2, "v"+newerVersion, false)
-			listed["assets"] = tc.listedAssets
-			latest := releaseJSON(2, "v"+newerVersion, false)
-			latest["assets"] = tc.latestAssets
-			g := &flakyGitHub{
-				lists:        [][]map[string]any{{listed, releaseJSON(1, "v"+currentVersion, true)}},
-				latestStatus: http.StatusOK,
-				latest:       latest,
-			}
-			up, err := selfupdate.NewUpdater(selfupdate.Config{Source: g.source(t), Validator: accepting{}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			rel, found, err := up.DetectLatest(context.Background(), selfupdate.ParseSlug("giantswarm/devctl"))
-			if err != nil || !found {
-				t.Fatalf("DetectLatest = %v, %v; want the release with its uploaded binary and bundle", found, err)
-			}
-			if rel.Version() != newerVersion || rel.AssetID != tc.wantBinaryID || rel.ValidationAssetID != tc.wantBundleID {
-				t.Errorf("release = %s, binary %d, bundle %d; want %s, binary %d, bundle %d",
-					rel.Version(), rel.AssetID, rel.ValidationAssetID, newerVersion, tc.wantBinaryID, tc.wantBundleID)
-			}
-		})
-	}
-}
-
-func TestListReleasesWithTheLatestRelease(t *testing.T) {
-	listed := []map[string]any{releaseJSON(1, "v1.0.0", true)}
+func TestListReleasesFallsBackToTheLatestRelease(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		list         []map[string]any
@@ -335,11 +286,10 @@ func TestListReleasesWithTheLatestRelease(t *testing.T) {
 		want         []string
 		wantErr      bool
 	}{
-		{"latest added", listed, http.StatusOK, []string{"v1.0.0", "v2.0.0"}, false},
-		{"latest listed once", []map[string]any{releaseJSON(2, "v2.0.0", true)}, http.StatusOK, []string{"v2.0.0"}, false},
+		{"listed, latest not asked for", []map[string]any{releaseJSON(1, "v1.0.0", true)}, http.StatusInternalServerError, []string{"v1.0.0"}, false},
+		{"empty list, latest", []map[string]any{}, http.StatusOK, []string{"v2.0.0"}, false},
 		{"no release yet", []map[string]any{}, http.StatusNotFound, []string{}, false},
-		{"latest fails, the list stands", listed, http.StatusBadGateway, []string{"v1.0.0"}, false},
-		{"latest fails, nothing listed", []map[string]any{}, http.StatusBadGateway, nil, true},
+		{"empty list, latest fails", []map[string]any{}, http.StatusBadGateway, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &flakyGitHub{lists: [][]map[string]any{tc.list}, latestStatus: tc.latestStatus, latest: releaseJSON(2, "v2.0.0", true)}
@@ -364,25 +314,14 @@ func TestListReleasesWithTheLatestRelease(t *testing.T) {
 	}
 }
 
-// A newer release is still uploading, while the highest version with a
-// platform binary is on a later list page, behind a maintenance release.
-func TestLatestVersionIncludesLaterReleasePages(t *testing.T) {
+// The recent releases are read in one request, however many there are.
+func TestOneRequestReadsTheRecentReleases(t *testing.T) {
+	var queries []string
 	mux := http.NewServeMux()
-	var pages []string
 	mux.HandleFunc("GET /repos/giantswarm/devctl/releases", func(w http.ResponseWriter, r *http.Request) {
-		pages = append(pages, r.URL.Query().Get("page"))
-		if got := r.URL.Query().Get("per_page"); got != "100" {
-			t.Errorf("per_page = %q, want 100", got)
-		}
-		if r.URL.Query().Get("page") == "2" {
-			_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(2, "v2.0.0", true)})
-			return
-		}
+		queries = append(queries, r.URL.RawQuery)
 		w.Header().Set("Link", "<http://"+r.Host+"/repos/giantswarm/devctl/releases?page=2>; rel=\"next\"")
-		_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(3, "v3.0.0", false), releaseJSON(1, "v1.0.1", true)})
-	})
-	mux.HandleFunc("GET /repos/giantswarm/devctl/releases/latest", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(releaseJSON(3, "v3.0.0", false))
+		_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(2, "v2.0.0", true)})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -390,53 +329,26 @@ func TestLatestVersionIncludesLaterReleasePages(t *testing.T) {
 
 	version, err := u.GetLatestFromSource()
 	if !IsHasNewVersion(err) || version != newerVersion {
-		t.Fatalf("GetLatestFromSource = %q, %v; want %s from the later page", version, err, newerVersion)
+		t.Fatalf("GetLatestFromSource = %q, %v; want %s", version, err, newerVersion)
 	}
-	if !slices.Equal(pages, []string{"", "2"}) {
-		t.Errorf("release pages = %v, want the first and second page once each", pages)
-	}
-}
-
-func TestLatestVersionReturnsALaterPageError(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/giantswarm/devctl/releases", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("page") == "2" {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Link", "<http://"+r.Host+"/repos/giantswarm/devctl/releases?page=2>; rel=\"next\"")
-		_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(1, "v1.0.1", true)})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	u := newGitHubUpdater(t, &githubAPI{url: srv.URL}, "", nil)
-
-	version, err := u.GetLatestFromSource()
-	if err == nil || !strings.Contains(err.Error(), "502") || version != "" {
-		t.Fatalf("GetLatestFromSource = %q, %v; want the later page's error, not a partial version", version, err)
+	if !slices.Equal(queries, []string{"per_page=10"}) {
+		t.Errorf("release requests %q, want one for the 10 most recent", queries)
 	}
 }
 
-func TestReleasePaginationHasALookupDeadline(t *testing.T) {
+func TestTheLookupHasADeadline(t *testing.T) {
 	previous := releaseLookupTimeout
 	releaseLookupTimeout = 20 * time.Millisecond
 	t.Cleanup(func() { releaseLookupTimeout = previous })
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/giantswarm/devctl/releases", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("page") == "2" {
-			<-r.Context().Done()
-			return
-		}
-		w.Header().Set("Link", "<http://"+r.Host+"/repos/giantswarm/devctl/releases?page=2>; rel=\"next\"")
-		_ = json.NewEncoder(w).Encode([]map[string]any{releaseJSON(1, "v1.0.1", true)})
-	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
 	t.Cleanup(srv.Close)
 	u := newGitHubUpdater(t, &githubAPI{url: srv.URL}, "", nil)
 
 	version, err := u.GetLatestFromSource()
 	if !errors.Is(err, context.DeadlineExceeded) || version != "" {
-		t.Fatalf("GetLatestFromSource = %q, %v; want the lookup deadline, not a partial version", version, err)
+		t.Fatalf("GetLatestFromSource = %q, %v; want the lookup deadline", version, err)
 	}
 }
 

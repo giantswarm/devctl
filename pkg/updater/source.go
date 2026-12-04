@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -13,6 +14,11 @@ import (
 	"github.com/google/go-github/v93/github"
 )
 
+// recentReleases is how many of the most recent releases a lookup reads, in
+// one request: enough to reach the newest installable release while patch
+// releases follow each other faster than their binaries upload.
+const recentReleases = 10
+
 // GitHub intermittently answers the release list with 200 and no releases at
 // all: an empty list is asked for again this many times, waiting
 // listRetryDelay times the attempt in between.
@@ -21,8 +27,8 @@ var (
 	listRetryDelay = 500 * time.Millisecond
 )
 
-// Bound the complete lookup, including pagination and retries, even when
-// the caller supplies no deadline.
+// Bound the lookup, retries included, even when the caller supplies no
+// deadline.
 var releaseLookupTimeout = 30 * time.Second
 
 // githubSource is the releases of one GitHub repository, read with the token
@@ -79,14 +85,23 @@ func (s *githubSource) newClient(token string) (*github.Client, error) {
 	return github.NewClient(options...)
 }
 
-// ListReleases implements selfupdate.Source. GitHub intermittently answers
-// the release list with 200 and no releases at all, independently each time:
-// an empty list is asked for again. The latest release, answered reliably, is
-// asked for on its own and added when the list lacks it, so a list
-// that stays empty still finds it. Every list page is read: the latest release
-// need not be the highest version with a binary for this platform. A failed
-// latest lookup is an error only when the list is empty too.
+// ListReleases implements selfupdate.Source with
+// [githubSource.latestInstallableRelease] alone, or none.
 func (s *githubSource) ListReleases(ctx context.Context, repository selfupdate.Repository) ([]selfupdate.SourceRelease, error) {
+	latest, err := s.latestInstallableRelease(ctx, repository)
+	if err != nil || latest == nil {
+		return nil, err
+	}
+	return []selfupdate.SourceRelease{githubRelease{latest}}, nil
+}
+
+// latestInstallableRelease is the most recent of the repository's
+// [recentReleases] latest releases that is neither a draft nor a pre-release
+// and carries this platform's binary, or nil. A release publishes minutes
+// before its binaries upload, and the next patch release may follow within
+// that time. GitHub intermittently lists no release at all: an empty list is
+// asked for again, and then the latest release stands in.
+func (s *githubSource) latestInstallableRelease(ctx context.Context, repository selfupdate.Repository) (*github.RepositoryRelease, error) {
 	ctx, cancel := context.WithTimeout(ctx, releaseLookupTimeout)
 	defer cancel()
 
@@ -98,66 +113,56 @@ func (s *githubSource) ListReleases(ctx context.Context, repository selfupdate.R
 	if err != nil {
 		return nil, err
 	}
-	var rels []*github.RepositoryRelease
-	opts := &github.ListOptions{PerPage: 100}
-	for {
-		page, res, err := client.Repositories.ListReleases(ctx, owner, repo, opts)
-		for retry := 1; err == nil && len(page) == 0 && retry <= listRetries; retry++ {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(retry) * listRetryDelay):
-			}
-			page, res, err = client.Repositories.ListReleases(ctx, owner, repo, opts)
+	opts := &github.ListOptions{PerPage: recentReleases}
+	rels, res, err := client.Repositories.ListReleases(ctx, owner, repo, opts)
+	for retry := 1; err == nil && len(rels) == 0 && retry <= listRetries; retry++ {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(retry) * listRetryDelay):
 		}
-		if res != nil && res.StatusCode == http.StatusNotFound && opts.Page == 0 {
-			// No such repository, or not for this token: no release, which
-			// the updater reports as such.
+		rels, res, err = client.Repositories.ListReleases(ctx, owner, repo, opts)
+	}
+	if res != nil && res.StatusCode == http.StatusNotFound {
+		// No such repository, or not for this token: no release, which the
+		// updater reports as such.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(rels) == 0 {
+		latest, res, err := client.Repositories.GetLatestRelease(ctx, owner, repo)
+		if res != nil && res.StatusCode == http.StatusNotFound {
+			// No release yet.
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		rels = append(rels, page...)
-		if res == nil || res.NextPage == 0 {
-			break
-		}
-		opts.Page = res.NextPage
+		rels = []*github.RepositoryRelease{latest}
 	}
-	releases := make([]selfupdate.SourceRelease, 0, len(rels)+1)
+	binary := platformBinary(repo)
 	for _, rel := range rels {
-		releases = append(releases, githubRelease{rel})
-	}
-
-	latest, res, err := client.Repositories.GetLatestRelease(ctx, owner, repo)
-	switch {
-	case res != nil && res.StatusCode == http.StatusNotFound:
-		// No release yet.
-		return releases, nil
-	case err != nil && len(releases) == 0:
-		return nil, err
-	case err != nil:
-		return releases, nil
-	}
-	for i, rel := range rels {
-		if rel.GetID() == latest.GetID() {
-			// Assets upload after the release is published. The two reads
-			// can see different upload progress even for the same release:
-			// prefer the latest response, keeping assets only the list saw.
-			merged := *latest
-			merged.Assets = append([]*github.ReleaseAsset(nil), latest.Assets...)
-			for _, asset := range rel.Assets {
-				if !slices.ContainsFunc(merged.Assets, func(a *github.ReleaseAsset) bool {
-					return a.GetID() == asset.GetID() || a.GetName() == asset.GetName()
-				}) {
-					merged.Assets = append(merged.Assets, asset)
-				}
-			}
-			releases[i] = githubRelease{&merged}
-			return releases, nil
+		if !rel.GetDraft() && !rel.GetPrerelease() && hasAsset(rel, binary) {
+			return rel, nil
 		}
 	}
-	return append(releases, githubRelease{latest}), nil
+	return nil, nil
+}
+
+// platformBinary is the name of the release asset holding cmd's binary for
+// this platform, devctl-darwin-arm64 for one.
+func platformBinary(cmd string) string {
+	name := cmd + "-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+func hasAsset(rel *github.RepositoryRelease, name string) bool {
+	return slices.ContainsFunc(rel.Assets, func(a *github.ReleaseAsset) bool { return a.GetName() == name })
 }
 
 // DownloadReleaseAsset implements selfupdate.Source.
