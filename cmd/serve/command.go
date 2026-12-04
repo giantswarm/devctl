@@ -85,7 +85,7 @@ serves pr_get, pr_wait, commit_wait, main_status and release_wait, and lists pr_
 the reservation writes, which refuse while writes are off. --app-installation
 also serves rollout_wait with the local ServiceAccount. The four wait tools
 with timeout 0s answer after one poll. Each observation carries
-_meta.nextPollMs, the lane's pace for polling it again.`
+_meta[io.giantswarm.devctl/pollAfterMs], the lane's pace for polling it again.`
 
 	// shutdownTimeout bounds the drain of running calls on SIGTERM.
 	shutdownTimeout = 30 * time.Second

@@ -109,9 +109,9 @@ func TestAppModeReleaseWait(t *testing.T) {
 				return
 			}
 			require.Equal(t, "app", doc["identity"])
-			require.Equal(t, float64(37000), meta["nextPollMs"])
+			require.Equal(t, float64(37000), meta["io.giantswarm.devctl/pollAfterMs"])
 			require.NotEmpty(t, lane.github())
-			require.Equal(t, float64(len(lane.github())), meta["github"].(map[string]any)["rest"])
+			require.Equal(t, float64(len(lane.github())), meta["io.giantswarm.devctl/githubPoints"].(map[string]any)["rest"])
 			require.Equal(t, "devctl.release_wait:"+tc.subject, lane.reports()[0].Get("observation"))
 			for _, r := range lane.github() {
 				require.Empty(t, r.Header.Get("Authorization"))
@@ -244,8 +244,8 @@ func TestAppModeRolloutWait(t *testing.T) {
 		doc, meta := callMeta(t, c, mcpserver.ToolRolloutWait, args, nil)
 		assertVerdict(t, doc, tc.verdict, tc.exit)
 		require.Equal(t, "app", doc["identity"])
-		require.Equal(t, float64(37000), meta["nextPollMs"])
-		require.Greater(t, meta["github"].(map[string]any)["rest"].(float64), 0.0)
+		require.Equal(t, float64(37000), meta["io.giantswarm.devctl/pollAfterMs"])
+		require.Greater(t, meta["io.giantswarm.devctl/githubPoints"].(map[string]any)["rest"].(float64), 0.0)
 		reports := lane.reports()
 		require.Equal(t, "devctl.rollout_wait:inst-a/"+releaseRepo+"@v1.2.3", reports[len(reports)-1].Get("observation"))
 	}
@@ -255,7 +255,7 @@ func TestAppModeRolloutWait(t *testing.T) {
 	doc, meta := callMeta(t, c, mcpserver.ToolRolloutWait, args, nil)
 	assertVerdict(t, doc, agentcli.VerdictPending, 2)
 	require.Contains(t, doc["reason"], "busy")
-	require.Equal(t, float64(27000), meta["nextPollMs"])
+	require.Equal(t, float64(27000), meta["io.giantswarm.devctl/pollAfterMs"])
 }
 
 // staticCluster opens the person-mode test's management cluster.

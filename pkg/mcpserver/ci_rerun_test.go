@@ -268,7 +268,7 @@ func TestCIRerunStatusAppLane(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].Header.Get(prolane.HeaderPriority) != string(prolane.PriorityContinuing) || reqs[0].Header.Get("Authorization") != "" {
 		t.Fatalf("unexpected lane requests: %v", reqs)
 	}
-	if len(reports) != 1 || reports[0].Get("owner") != "org-a" || reports[0].Get("observation") != "devctl.ci_rerun_status:"+rerunRepo+"@"+rerunSHA || meta["nextPollMs"] != float64(37000) {
+	if len(reports) != 1 || reports[0].Get("owner") != "org-a" || reports[0].Get("observation") != "devctl.ci_rerun_status:"+rerunRepo+"@"+rerunSHA || meta["io.giantswarm.devctl/pollAfterMs"] != float64(37000) {
 		t.Errorf("lane reports %v, meta %v", reports, meta)
 	}
 }

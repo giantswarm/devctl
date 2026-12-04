@@ -239,4 +239,4 @@ the recorded attempts once. The response carries `repository`, `sha`, and `runs`
 `attempt`, `status`, `conclusion` and `url`. While any attempt is unfinished the verdict is `pending` (2).
 Once all finish, success, neutral and skipped conclusions count as `green` (0). Any other conclusion
 makes the result `red` (1). An invalid handle or one from another repository returns `refused` (7).
-App-mode reads go through the lane and return the next polling interval in `_meta.nextPollMs`.
+App-mode reads go through the lane and return the next polling interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.

@@ -32,7 +32,7 @@ func progressDescription(noProgress time.Duration) string {
 func singlePollDescription(noProgress time.Duration) string {
 	return fmt.Sprintf("How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m. "+
 		"0s answers after one poll, within %s: the verdict, or pending (exit 2) while the outcome is undecided or could not be read this time; "+
-		"in App mode _meta.nextPollMs says when to poll again.", noProgress)
+		"in App mode _meta[io.giantswarm.devctl/pollAfterMs] says when to poll again.", noProgress)
 }
 
 func prWaitTool(noProgress time.Duration) mcp.Tool {

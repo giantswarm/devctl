@@ -41,7 +41,7 @@ workspace GitHub App, for one organization's principal alone.
 The release and rollout share one timeout. Use `timeout: "0s"` on `pr_wait`, `commit_wait`, `release_wait` or `rollout_wait` for one
 poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2), including when a read times out. In App mode a refused lane read returns
 `unavailable` (exit 15); a single poll that the busy lane defers (429) returns `pending` (exit 2), with the lane's
-reason and its retry interval in `_meta.nextPollMs`.
+reason and its retry interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
 
@@ -223,10 +223,10 @@ installation's lane. `X-Lane-Max-Wait-Ms` is the time the call has left, at most
 When a read receives `X-Lane-Refused`, the tool returns **`unavailable` (exit 15)**. A `main_status` refresh
 with a previous complete listing returns `listed` with the refusal in its warnings. An `unavailable` observation's
 `reason` includes the header value (for example, `not-installed`, `forbidden-path` or `no-owner`) and the lane's
-message. Keep the observation open and poll again after `_meta.nextPollMs`. A read must establish that no CI applies
+message. Keep the observation open and poll again after `_meta["io.giantswarm.devctl/pollAfterMs"]`. A read must establish that no CI applies
 before it can return `not_applicable`.
 
-A 429 with a retry interval supplies `_meta.nextPollMs` directly, with a minimum of 10 seconds. For other refusals,
+A 429 with a retry interval supplies `_meta["io.giantswarm.devctl/pollAfterMs"]` directly, with a minimum of 10 seconds. For other refusals,
 including during a blocking wait, devctl reports the observation to the lane for its interval. If the report fails,
 devctl returns the 60-second fallback and a warning. GitHub responses without the refusal header use their usual
 retry handling.
@@ -306,7 +306,7 @@ before any GitHub request.
 - Callers share one sweep per owner in this server. The call that starts a sweep sets its lane priority and waits up
   to 20 seconds, within muster's 30-second tool timeout. Calls that join the first sweep also wait up to 20 seconds.
   If the first sweep is still running when a call's budget expires, the call returns `pending` (exit 2) with
-  `_meta.nextPollMs` of 10,000. The sweep continues with its own ten-minute deadline.
+  `_meta["io.giantswarm.devctl/pollAfterMs"]` of 10,000. The sweep continues with its own ten-minute deadline.
 - A complete sweep answers `listed`. `sweptAt` is when the server finished reading the account. Once the lane's poll
   interval has elapsed, the next call starts a refresh. If the refresh exceeds that call's budget, the call returns
   the previous listing. A call that joins a running refresh returns the previous listing immediately. In both cases,
@@ -325,14 +325,14 @@ before any GitHub request.
 The server reports one observation per `main_status` sweep, per `pr_get`, `main_history`, or `ci_rerun_status` call, and per `pr_wait`, `commit_wait`, `release_wait`, or `rollout_wait`
 call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 /_lane?owner=<account>&observation=<key>&restPoints=<n>&graphqlPoints=<n>` (a REST GET 1 point, any other method
-5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and passes the lane's
-`nextPollMs` on in the result's `_meta.nextPollMs`, at least 10,000. The key is `devctl.<tool>:<subject>`:
+5, a GraphQL query 1, a mutation 5, every request the lane sent upstream, a `304` included), and maps the lane's
+`nextPollMs` to the result's `_meta["io.giantswarm.devctl/pollAfterMs"]`, at least 10,000. The key is `devctl.<tool>:<subject>`:
 `devctl.pr_wait:giantswarm/devctl#7`, `devctl.pr_get:giantswarm/devctl:<branch>`,
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
 `devctl.main_status:giantswarm`, `devctl.main_history:org-a/repo-a`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
-and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a `nextPollMs` of 60,000.
-For a fresh `main_status` listing, `_meta.nextPollMs` is the remaining interval, at least 10,000. Every App-mode
-result's `_meta.github` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
+and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a polling delay of 60,000 ms.
+For a fresh `main_status` listing, `_meta["io.giantswarm.devctl/pollAfterMs"]` is the remaining interval, at least 10,000. Every App-mode
+result's `_meta["io.giantswarm.devctl/githubPoints"]` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
 points if it finishes within the budget. A call that joins a sweep or serves a listing from memory costs zero.
 
 An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`

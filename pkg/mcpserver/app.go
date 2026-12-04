@@ -16,6 +16,11 @@ import (
 	"github.com/giantswarm/devctl/v8/pkg/prolane"
 )
 
+const (
+	metaGitHubPointsKey = "io.giantswarm.devctl/githubPoints"
+	metaPollAfterMsKey  = "io.giantswarm.devctl/pollAfterMs"
+)
+
 // AppMode is devctl serve acting as the installation's workspace GitHub App
 // for one organization, without any GitHub credential of its own: every
 // GitHub request goes to pro's lane, which sends it with the App
@@ -126,8 +131,8 @@ func (f *laneCall) retrying(clock agentcli.Clock, progress *agentcli.Progress, w
 	return &agentcli.Retrying{Base: f.base(), Clock: clock, Progress: progress, Warn: warn}
 }
 
-// meta is the _meta of an App-mode call's result: github, the points its
-// requests cost, and for an observation nextPollMs, when to poll it again.
+// meta is the _meta of an App-mode call's result: the GitHub request cost
+// and the delay before polling an observation again, under devctl's namespace.
 // An observation reports its poll to the lane, which answers its pace; a
 // lane that refused the poll for a while (429) answers that while; one
 // that does not answer the report leaves FallbackNextPoll and a warning.
@@ -137,16 +142,16 @@ func (s *Server) meta(ctx context.Context, f *laneCall, outcome error, warn func
 		return nil
 	}
 	points := f.transport.Points()
-	meta := map[string]any{"github": points}
+	meta := map[string]any{metaGitHubPointsKey: points}
 	var refused *prolane.RefusedError
 	if !errors.As(outcome, &refused) && !f.singlePoll {
 		return meta
 	}
 	if refused != nil && refused.RetryAfter > 0 {
-		meta["nextPollMs"] = max(refused.RetryAfter, prolane.MinNextPoll).Milliseconds()
+		meta[metaPollAfterMsKey] = max(refused.RetryAfter, prolane.MinNextPoll).Milliseconds()
 		return meta
 	}
-	meta["nextPollMs"] = s.reportPoll(ctx, f, points, 0, warn).Milliseconds()
+	meta[metaPollAfterMsKey] = s.reportPoll(ctx, f, points, 0, warn).Milliseconds()
 	return meta
 }
 
@@ -201,7 +206,7 @@ func listedWrite(tool mcp.Tool) mcp.Tool {
 
 // listedRead describes the outcome shared by every App-mode read.
 func listedRead(tool mcp.Tool) mcp.Tool {
-	tool.Description += " If pro's lane refuses a read, the verdict is unavailable (exit 15), or pending (exit 2) for a wait's single poll the busy lane defers (429). The reason carries the lane's refusal code and message. Poll again after _meta.nextPollMs."
+	tool.Description += " If pro's lane refuses a read, the verdict is unavailable (exit 15), or pending (exit 2) for a wait's single poll the busy lane defers (429). The reason carries the lane's refusal code and message. Poll again after _meta[io.giantswarm.devctl/pollAfterMs]."
 	return tool
 }
 
