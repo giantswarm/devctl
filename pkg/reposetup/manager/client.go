@@ -211,20 +211,12 @@ type toolResult struct {
 // retryableInterrupted reads muster's machine-readable interruption marker.
 // Text alone is not a retry signal, nor is a backend tool's payload.
 func (r toolResult) retryableInterrupted() bool {
-	type interruption struct {
-		Retryable bool `json:"retryable"`
-	}
 	var meta struct {
-		Interrupted       *interruption `json:"io.giantswarm.muster/interrupted"`
-		LegacyInterrupted *interruption `json:"giantswarm.io/interrupted"`
+		Interrupted struct {
+			Retryable bool `json:"retryable"`
+		} `json:"io.giantswarm.muster/interrupted"`
 	}
-	if !r.IsError || json.Unmarshal(r.Meta, &meta) != nil {
-		return false
-	}
-	if meta.Interrupted != nil {
-		return meta.Interrupted.Retryable
-	}
-	return meta.LegacyInterrupted != nil && meta.LegacyInterrupted.Retryable
+	return r.IsError && json.Unmarshal(r.Meta, &meta) == nil && meta.Interrupted.Retryable
 }
 
 // firstText is the first text content, an object's text or a plain string.
