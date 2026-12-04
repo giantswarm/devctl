@@ -257,7 +257,7 @@ func TestCheckInAWorkflowStepWithGHTokenAuthenticates(t *testing.T) {
 		asset := "devctl-" + runtime.GOOS + "-" + runtime.GOARCH
 		_ = json.NewEncoder(w).Encode([]map[string]any{{
 			"id": 1, "tag_name": "v1.0.0", "name": "v1.0.0",
-			"assets": []map[string]any{{"id": 2, "name": asset, "size": 3, "browser_download_url": "https://example.test/" + asset}},
+			"assets": []map[string]any{{"id": 2, "name": asset, "size": 3, "state": "uploaded", "browser_download_url": "https://example.test/" + asset}},
 		}})
 	})
 	srv := httptest.NewServer(mux)
