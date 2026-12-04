@@ -192,7 +192,7 @@ func Test_HelmSchemaFixHook(t *testing.T) {
 
 	// Read from go.mod (via the same pinnedVersions devctl itself uses), not hardcoded, so
 	// this assertion cannot silently go stale the next time Renovate bumps either module.
-	hvsjVersion, schemalintVersion := pinnedVersions()
+	hvsjVersion, schemalintVersion, _ := pinnedVersions()
 	if hvsjVersion == "" || schemalintVersion == "" {
 		t.Fatalf("pinnedVersions() returned empty version(s): hvsj=%q schemalint=%q", hvsjVersion, schemalintVersion)
 	}
@@ -293,7 +293,7 @@ func Test_HelmSchemaFixHook(t *testing.T) {
 func Test_SchemalintVersionSingleSource(t *testing.T) {
 	got := renderHelmChartConfig(t)
 
-	_, schemalintVersion := pinnedVersions()
+	_, schemalintVersion, _ := pinnedVersions()
 	if schemalintVersion == "" {
 		t.Fatalf("pinnedVersions() returned an empty schemalint version")
 	}

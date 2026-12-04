@@ -159,6 +159,7 @@ repos:
 {{- end }}
 {{- if .HasHelmchart }}
 {{- range .HelmCharts }}
+{{- $dep := index $.SchemaDependencies . }}
 
   # Helm chart schema for {{.}}: verify helm/{{.}}/values.schema.json is up to date.
   #
@@ -209,13 +210,28 @@ repos:
   # guard only checked that *a* plugin existed, never which version, so a wrong version
   # printed "Passed" locally while rewriting the committed schema (v2.6.0 alone strips 41
   # lines from hello-world-app's) and CI then rejected it.
+{{- if $dep.Name }}
+  #
+  # The schema's root references the values schema dependency {{ $dep.Name }} ships for
+  # this chart (schemaRoot.ref in helm/{{.}}/.schema.yaml), so the hook also runs when
+  # Chart.yaml, Chart.lock or that schema changes.
+{{- if $dep.Fetched }}
+  # The dependency is not in the repository: the hook fetches the version Chart.lock
+  # pins with `helm dependency build` on a copy of Chart.yaml and Chart.lock, unpacks
+  # it to {{ $dep.Dir }} for the generator, and removes it again on exit.
+{{- end }}
+{{- end }}
   - repo: local
     hooks:
       - id: helm-schema-{{.}}
         name: "verify helm/{{.}}/values.schema.json is up to date"
         language: golang
-        additional_dependencies: ['github.com/giantswarm/schemalint/v2@{{ $.SchemalintVersion }}', 'github.com/losisin/helm-values-schema-json/v2@{{ $.HelmValuesSchemaJSONVersion }}']
+        additional_dependencies: ['github.com/giantswarm/schemalint/v2@{{ $.SchemalintVersion }}', 'github.com/losisin/helm-values-schema-json/v2@{{ $.HelmValuesSchemaJSONVersion }}'{{ if $dep.Fetched }}, 'helm.sh/helm/v4/cmd/helm@{{ $.HelmVersion }}'{{ end }}]
+{{- if $dep.Name }}
+        files: ^(helm/{{.}}/(values\.yaml|\.schema\.yaml|values\.schema\.json|zz_generated\.app-platform\.values\.yaml|Chart\.yaml|Chart\.lock)|{{ $dep.SchemaDirPattern }}/.*)$
+{{- else }}
         files: ^helm/{{.}}/(values\.yaml|\.schema\.yaml|values\.schema\.json|zz_generated\.app-platform\.values\.yaml)$
+{{- end }}
         pass_filenames: false
         require_serial: true
         entry: sh -c
@@ -223,7 +239,27 @@ repos:
           - |
             set -e
             tmp=$(mktemp)
+{{- if $dep.Fetched }}
+            deps=$(mktemp -d)
+            trap 'rm -rf "$tmp" "$deps"' EXIT
+            dep={{ $dep.ShellDir }}
+            if [ -e "$dep" ]; then
+              printf '%s\n' "$dep exists; remove it: the hook unpacks the version Chart.lock pins there" >&2
+              exit 1
+            fi
+            cp helm/{{.}}/Chart.yaml "$deps/"
+            if [ -f helm/{{.}}/Chart.lock ]; then cp helm/{{.}}/Chart.lock "$deps/"; fi
+            export HELM_REPOSITORY_CONFIG="$deps/repositories.yaml" HELM_REPOSITORY_CACHE="$deps/repository"
+{{- range $i, $repository := $dep.ShellHTTPRepositories }}
+            helm repo add dependency-{{ $i }} {{ $repository }} >/dev/null
+{{- end }}
+            helm dependency build "$deps" >/dev/null
+            trap 'rm -rf "$tmp" "$deps" "$dep"; rmdir helm/{{.}}/charts 2>/dev/null || true' EXIT
+            mkdir -p helm/{{.}}/charts
+            tar -xzf "$deps"/charts/{{ $dep.ShellName }}-[0-9]*.tgz -C helm/{{.}}/charts
+{{- else }}
             trap 'rm -f "$tmp"' EXIT
+{{- end }}
             helm-values-schema-json --config helm/{{.}}/.schema.yaml -o "$tmp"
             python3 -c '{{ $.RefFixPython }}' "$tmp"
             schemalint normalize "$tmp" -o "$tmp" --force

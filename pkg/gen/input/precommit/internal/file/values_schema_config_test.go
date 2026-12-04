@@ -36,6 +36,18 @@ func Test_newSchemaGenConfig_matchesSchemaYamlTemplate(t *testing.T) {
 			p:         params.Params{Dir: "", K8sSchemaVersion: "v1.29.0"},
 			chartName: "platform-chart",
 		},
+		{
+			name: "case 3: chart with a dependency that ships its values schema",
+			p: params.Params{Dir: "", K8sSchemaVersion: "v1.33.1", SchemaDependencies: map[string]params.SchemaDependency{
+				"mcp-server": {
+					Name:    "helm-mcp-lib",
+					Ref:     "charts/helm-mcp-lib/schemas/values.schema.json",
+					Dir:     "helm/mcp-server/charts/helm-mcp-lib",
+					Archive: []byte{},
+				},
+			}},
+			chartName: "mcp-server",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -63,6 +75,14 @@ func Test_newSchemaGenConfig_matchesSchemaYamlTemplate(t *testing.T) {
 				values[i] = v
 			}
 
+			schemaRoot := map[string]interface{}{}
+			if cfg.SchemaRoot.Ref != "" {
+				schemaRoot["ref"] = cfg.SchemaRoot.Ref
+			}
+			if cfg.SchemaRoot.AdditionalProperties != nil {
+				schemaRoot["additionalProperties"] = *cfg.SchemaRoot.AdditionalProperties
+			}
+
 			want := map[string]interface{}{
 				"values":                 values,
 				"draft":                  cfg.Draft,
@@ -76,9 +96,7 @@ func Test_newSchemaGenConfig_matchesSchemaYamlTemplate(t *testing.T) {
 				"useHelmDocs":            cfg.UseHelmDocs,
 				"noAdditionalProperties": cfg.NoAdditionalProperties,
 				"noDefaultGlobal":        cfg.NoDefaultGlobal,
-				"schemaRoot": map[string]interface{}{
-					"additionalProperties": *cfg.SchemaRoot.AdditionalProperties,
-				},
+				"schemaRoot":             schemaRoot,
 			}
 
 			for key, got := range rendered {

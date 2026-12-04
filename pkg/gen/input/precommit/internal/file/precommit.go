@@ -2,7 +2,9 @@ package file
 
 import (
 	"embed"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
@@ -74,11 +76,46 @@ func NewCreatePreCommitConfigInput(p params.Params) input.Input {
 			"NodeDevLintHook":             p.NodeDevLintHook,
 			"HelmValuesSchemaJSONVersion": p.HelmValuesSchemaJSONVersion,
 			"SchemalintVersion":           p.SchemalintVersion,
+			"HelmVersion":                 p.HelmVersion,
+			"SchemaDependencies":          hookSchemaDependencies(p.SchemaDependencies),
 			"RegenerateCommand":           shellQuote(regenerateCommand(p)),
 		},
 	}
 
 	return i
+}
+
+// hookSchemaDependency is a params.SchemaDependency as the helm-schema hook renders it.
+type hookSchemaDependency struct {
+	Name    string
+	Dir     string
+	Fetched bool
+	// SchemaDirPattern matches the directory of the dependency's schema in the hook's
+	// files: regular expression.
+	SchemaDirPattern string
+	// ShellDir, ShellName and ShellHTTPRepositories are quoted for the hook's script.
+	ShellDir              string
+	ShellName             string
+	ShellHTTPRepositories []string
+}
+
+func hookSchemaDependencies(deps map[string]params.SchemaDependency) map[string]hookSchemaDependency {
+	hooks := make(map[string]hookSchemaDependency, len(deps))
+	for chartName, dep := range deps {
+		h := hookSchemaDependency{
+			Name:             dep.Name,
+			Dir:              dep.Dir,
+			Fetched:          dep.Fetched(),
+			SchemaDirPattern: regexp.QuoteMeta(path.Dir(path.Join(dep.Dir, librarySchemaPath))),
+			ShellDir:         shellQuote(dep.Dir),
+			ShellName:        shellQuote(dep.Name),
+		}
+		for _, repository := range dep.HTTPRepositories {
+			h.ShellHTTPRepositories = append(h.ShellHTTPRepositories, shellQuote(repository))
+		}
+		hooks[chartName] = h
+	}
+	return hooks
 }
 
 // regenerateCommand retains the options needed to regenerate both the schema and

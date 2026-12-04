@@ -44,8 +44,12 @@ func boolPtr(b bool) *bool { return &b }
 // --config; see that file for the rationale behind each value (bundling, the
 // k8sSchemaURL/k8sSchemaVersion split, noAdditionalProperties, etc.), and
 // values_schema_config_test.go for the guard that keeps the two from drifting apart.
+//
+// A chart with a SchemaDependency references the dependency's schema at its root and
+// leaves schemaRoot.additionalProperties unset: noAdditionalProperties then closes the
+// root with unevaluatedProperties: false, which also sees the keys the $ref contributes.
 func newSchemaGenConfig(p params.Params, chartName, output string) *schemagen.Config {
-	return &schemagen.Config{
+	cfg := &schemagen.Config{
 		Values: []string{
 			filepath.Join(p.Dir, "helm", chartName, "zz_generated.app-platform.values.yaml"),
 			filepath.Join(p.Dir, "helm", chartName, "values.yaml"),
@@ -75,6 +79,12 @@ func newSchemaGenConfig(p params.Params, chartName, output string) *schemagen.Co
 			AdditionalProperties: boolPtr(false),
 		},
 	}
+
+	if dep, ok := p.SchemaDependencies[chartName]; ok {
+		cfg.SchemaRoot = schemagen.SchemaRoot{Ref: dep.Ref}
+	}
+
+	return cfg
 }
 
 func generateValuesSchema(ctx context.Context, p params.Params, chartName string) ([]byte, error) {
@@ -91,6 +101,23 @@ func generateValuesSchema(ctx context.Context, p params.Params, chartName string
 	defer func() { _ = os.Remove(tmpPath) }()
 
 	cfg := newSchemaGenConfig(p, chartName, tmpPath)
+
+	if dep, ok := p.SchemaDependencies[chartName]; ok {
+		if dep.Fetched() {
+			cleanup, err := unpackSchemaDependency(p.Dir, dep)
+			if err != nil {
+				return nil, microerror.Mask(err)
+			}
+			defer cleanup()
+		}
+
+		// schemaRoot.ref is relative to the chart directory, where .schema.yaml is.
+		chartDir, err := filepath.Abs(filepath.Join(p.Dir, "helm", chartName))
+		if err != nil {
+			return nil, microerror.Mask(err)
+		}
+		cfg.SchemaRoot.RefReferrer = schemagen.ReferrerDir(chartDir)
+	}
 
 	if err := schemagen.GenerateJsonSchema(ctx, cfg); err != nil {
 		return nil, microerror.Mask(err)
