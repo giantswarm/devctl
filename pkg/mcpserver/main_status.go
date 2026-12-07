@@ -117,7 +117,8 @@ func (s *Server) runMainStatus(ctx context.Context, request mcp.CallToolRequest,
 	wait := prolane.MinNextPoll
 	if state.last != nil {
 		if state.running == nil {
-			wait = max(wait, state.last.nextPoll.Sub(s.clock.Now()))
+			// Round the time left until nextPoll up to a second: time passes after the sweep, so 60000 would answer 59999.
+			wait = max(wait, (state.last.nextPoll.Sub(s.clock.Now()) + time.Second - 1).Truncate(time.Second))
 		}
 		doc.Warnings = append(doc.Warnings, state.last.warnings...)
 		err = state.last.err
