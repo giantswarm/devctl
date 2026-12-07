@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_DOCS_VERSION: "1.14.2"
+  HELM_DOCS_VERSION: "1.15.1"
 
 jobs:
   pre-commit:
