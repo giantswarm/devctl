@@ -101,3 +101,47 @@ func TestStopDeleteRefused(t *testing.T) {
 	require.True(t, circleciclient.IsForbidden(err), "%v", err)
 	require.True(t, result.DeleteRefused)
 }
+
+// customApp is the repository's own GitHub App definition reading path.
+func customApp(id, path string) circleciclient.PipelineDefinition {
+	d := circleciclient.AppDefinition(id, "", "42")
+	d.ID = id
+	d.ConfigSource.FilePath = path
+	return d
+}
+
+// TestStopKeepsAWorkingCustomConfigPipeline: an App definition reading
+// .circleci/build.yml, which the branch carries, is a working pipeline
+// without .circleci/config.yml and keeps its trigger; once the file is gone
+// it is stopped.
+func TestStopKeepsAWorkingCustomConfigPipeline(t *testing.T) {
+	ci := newFake(customApp("build", ".circleci/build.yml"))
+	ci.triggers["build"] = []circleciclient.Trigger{{ID: "build-pushes"}}
+	gh := &fakeGitHub{noConfig: true, files: map[string]bool{".circleci/build.yml": true}}
+
+	result, err := Stop(context.Background(), ci, gh, "giantswarm", "sample")
+	require.NoError(t, err)
+	require.Empty(t, result.Deleted)
+	require.Len(t, result.Kept, 1)
+	require.Empty(t, ci.writes)
+
+	gh.files = nil
+	result, err = Stop(context.Background(), ci, gh, "giantswarm", "sample")
+	require.NoError(t, err)
+	require.Len(t, result.Deleted, 1)
+	require.Equal(t, []string{"delete trigger build-pushes"}, ci.writes)
+}
+
+// TestStopReturnsWhatItDeletedOnAFailure: a trigger read failing after a
+// delete returns the result with the error, the deleted trigger in it.
+func TestStopReturnsWhatItDeletedOnAFailure(t *testing.T) {
+	ci := newFake(oauthDef(), appDef())
+	ci.triggers["oauth"] = []circleciclient.Trigger{{ID: "implicit"}}
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "all-pushes"}}
+	ci.failTriggers = "app"
+	result, err := Stop(context.Background(), ci, &fakeGitHub{noConfig: true}, "giantswarm", "sample")
+	require.Error(t, err)
+	require.NotNil(t, result)
+	require.Len(t, result.Deleted, 1)
+	require.Equal(t, "implicit", result.Deleted[0].TriggerID)
+}

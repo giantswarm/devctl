@@ -300,7 +300,8 @@ it is `reported` with the advisory `circleci-pipeline-orphaned`: every push gets
 `CircleCI Pipeline` with "No configuration was found in your project". With a CircleCI login that is an enabled
 trigger of the repository's own pipelines: the OAuth one, or a GitHub App pipeline whose configuration and checkout
 are this repository. A GitHub App pipeline built from another repository's configuration is a shared pipeline and no
-orphan. Without a login it is a CircleCI status on the head or the last 5 commits of the default branch, posted by
+orphan, and neither is one reading another file than `.circleci/config.yml` (`.circleci/build.yml`, say) that the
+default branch carries. Without a login it is a CircleCI status on the head or the last 5 commits of the default branch, posted by
 the GitHub App or a person: the `CircleCI Pipeline` status when there is no configuration, any CircleCI status for
 template content. The latest release and merged pull requests are not read, since their statuses outlive a pipeline
 that is gone, and neither are a job's old `ci/circleci:` statuses on a repository without a configuration. The fix
@@ -391,7 +392,9 @@ The fix of the reconciler's advisory `circleci-pipeline-orphaned`: a repository 
 that a CircleCI pipeline still builds, posting a failing status on every push. `--stop` deletes every enabled
 trigger of the repository's own pipelines, the OAuth one and GitHub App ones whose configuration and checkout are
 this repository, with your CircleCI login (granted **Write**), and prints a line per trigger. A GitHub App pipeline
-reading its configuration from, or checking out, another repository is a shared pipeline and keeps its trigger. A
+reading its configuration from, or checking out, another repository is a shared pipeline and keeps its trigger, and
+so does one reading another file than `.circleci/config.yml` that the default branch carries (a line says it was
+kept). When a read or a delete fails partway, the triggers already deleted are printed before the error. A
 refused delete asks for a login granting Write; a refused read names the project you have no access to. The pipeline definitions stay, and a disabled trigger is left
 as it is; the command without `--stop` sets the repository up again. It refuses, before any write, a repository
 whose default branch carries `.circleci/config.yml`, unless its team-file entry declares that configuration

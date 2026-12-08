@@ -2145,6 +2145,38 @@ func TestSteps(t *testing.T) {
 			},
 		},
 		{
+			// CircleCI lets a GitHub App pipeline read another file than
+			// .circleci/config.yml: one the branch carries is a working
+			// pipeline, no orphan, whatever .circleci/config.yml says.
+			name: "circleci: an App pipeline reading a custom configuration the branch carries is no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.files[".circleci/build.yml"] = "version: 2.1\n"
+				h.cc.addCustomApp(owner, name, ".circleci/build.yml")
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Equal(t, "no CircleCI pipeline", res.Step(StepCircleCI).Summary)
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+			},
+		},
+		{
+			// The same pipeline once its file is gone builds nothing: an
+			// orphan.
+			name: "circleci: an App pipeline reading a custom configuration the branch lacks is an orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				h.cc.addCustomApp(owner, name, ".circleci/build.yml")
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+		},
+		{
 			// A GitHub App pipeline reading its configuration from another
 			// repository builds this one without a configuration of its own:
 			// a shared pipeline, no orphan.
@@ -3388,7 +3420,9 @@ func TestSteps(t *testing.T) {
 			// follow still triggered is the same noise as anywhere else.
 			name: "circleci: flavour customer built by an OAuth follow is an orphan", step: StepCircleCI, entry: customerEntryYAML,
 			seed: func(h *harness) {
-				h.gh.addRepo(owner, name)
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml") // a configuration there would be built
+				delete(r.files, ".circleci/workflows.yml")
 				h.cc.addOAuth(owner, name)
 			},
 			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,

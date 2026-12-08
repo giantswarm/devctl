@@ -31,6 +31,8 @@ type GitHub interface {
 	CircleCIStatuses(ctx context.Context, owner, repo, ref string) ([]*github.RepoStatus, error)
 	// HasConfig says whether ref carries .circleci/config.yml.
 	HasConfig(ctx context.Context, owner, repo, ref string) (bool, error)
+	// HasFile says whether ref carries path.
+	HasFile(ctx context.Context, owner, repo, ref, path string) (bool, error)
 	// CommitSHA returns the commit ref points at.
 	CommitSHA(ctx context.Context, owner, repo, ref string) (string, error)
 	// TemplateContent says the repository's team-file entry declares its
@@ -86,7 +88,11 @@ func (g gitHub) CommitSHA(ctx context.Context, owner, repo, ref string) (string,
 }
 
 func (g gitHub) HasConfig(ctx context.Context, owner, repo, ref string) (bool, error) {
-	_, _, resp, err := g.c.Repositories.GetContents(ctx, owner, repo, circleciclient.ConfigFile, &github.RepositoryContentGetOptions{Ref: ref})
+	return g.HasFile(ctx, owner, repo, ref, circleciclient.ConfigFile)
+}
+
+func (g gitHub) HasFile(ctx context.Context, owner, repo, ref, path string) (bool, error) {
+	_, _, resp, err := g.c.Repositories.GetContents(ctx, owner, repo, path, &github.RepositoryContentGetOptions{Ref: ref})
 	if resp != nil && resp.StatusCode == 404 {
 		return false, nil
 	}

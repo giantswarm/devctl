@@ -22,8 +22,9 @@ import (
 // GitHub App pipeline set up already; its pipelines end in workflowStatus.
 type fakeCircleCI struct {
 	setUp          bool
-	refuse         int // the HTTP status of the first write's refusal; 0 accepts
-	refuseReads    int // the HTTP status the definitions read is refused with; 0 answers
+	refuse         int    // the HTTP status of the first write's refusal; 0 accepts
+	refuseReads    int    // the HTTP status the definitions read is refused with; 0 answers
+	failTriggers   string // the definition whose trigger read fails with a 502
 	workflowStatus string
 	writes         []string
 }
@@ -60,6 +61,9 @@ func (f *fakeCircleCI) CreatePipelineDefinition(_ context.Context, _ string, def
 }
 
 func (f *fakeCircleCI) ListTriggers(_ context.Context, _, definitionID string) ([]circleciclient.Trigger, error) {
+	if definitionID == f.failTriggers {
+		return nil, apiError(http.StatusBadGateway)
+	}
 	switch {
 	case f.setUp && definitionID == "app":
 		return []circleciclient.Trigger{{ID: "on"}}, nil
@@ -123,6 +127,10 @@ func (fakeGitHub) Repository(context.Context, string, string) (int64, string, er
 
 func (g fakeGitHub) HasConfig(context.Context, string, string, string) (bool, error) {
 	return !g.noConfig, nil
+}
+
+func (fakeGitHub) HasFile(context.Context, string, string, string, string) (bool, error) {
+	return false, nil
 }
 
 func (fakeGitHub) TemplateContent(context.Context, string, string) (bool, error) {
@@ -251,6 +259,14 @@ func TestRunStop(t *testing.T) {
 		require.False(t, errors.As(err, &authErr), "%v", err)
 		require.Contains(t, err.Error(), "CircleCI refused to read the pipelines or triggers of giantswarm/github")
 		require.Empty(t, ci.writes)
+	})
+	t.Run("a failure after a delete names what was deleted", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true, failTriggers: "app"}
+		err := stopping(fakeGitHub{noConfig: true}, ci, &out).run(context.Background(), "github")
+		require.Error(t, err)
+		require.Equal(t, []string{"delete implicit"}, ci.writes)
+		require.Contains(t, out.String(), "giantswarm/github: deleted the trigger implicit of the pipeline")
 	})
 	t.Run("excludes --migrate, --pending and the wait", func(t *testing.T) {
 		for _, f := range []flag{

@@ -29,6 +29,10 @@ type StopResult struct {
 	// Deleted are the enabled triggers Stop deleted, empty when the project
 	// had none: nothing built the repository.
 	Deleted []StoppedTrigger
+	// Kept are the repository's GitHub App definitions whose configuration
+	// file, another than .circleci/config.yml, is on the default branch:
+	// working pipelines, whose triggers Stop leaves alone.
+	Kept []circleciclient.PipelineDefinition
 	// DeleteRefused says CircleCI refused a delete, not a read: the login
 	// lacks Write access, where a refused read is the project's access.
 	DeleteRefused bool
@@ -45,7 +49,12 @@ type StopResult struct {
 // is left as it is: neither builds anything. A GitHub App definition that
 // reads its configuration from, or checks out, another repository is a
 // shared pipeline's and is left alone: the repository carries no
-// configuration of its own and is built all the same.
+// configuration of its own and is built all the same. So is the
+// repository's own GitHub App definition reading a configuration file other
+// than .circleci/config.yml (.circleci/build.yml, say) that the default
+// branch carries: a working pipeline. One whose file is missing too is
+// stopped. An error after the first delete returns the result with it, so
+// the caller can name the triggers already gone.
 //
 // A repository whose default branch carries .circleci/config.yml has a
 // pipeline to build, and is IsHasConfig before any write, unless its
@@ -80,21 +89,35 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 	case circleciclient.IsNotFound(err):
 		return result, nil
 	case err != nil:
-		return nil, microerror.Mask(err)
+		return result, microerror.Mask(err)
 	}
 	result.ProjectFound, result.ProjectID = true, project.ID
 	defs, err := ci.ListPipelineDefinitions(ctx, project.ID)
 	if err != nil {
-		return nil, microerror.Mask(err)
+		return result, microerror.Mask(err)
 	}
+	// Every error from here on returns the result with it: the triggers
+	// deleted before it are gone, and the caller names them.
 	repoID := strconv.FormatInt(id, 10)
 	for _, d := range defs {
 		if !d.OwnRepository(repoID) {
 			continue
 		}
+		if path := d.ConfigPath(); path != circleciclient.ConfigFile {
+			// A configuration of its own path: the pipeline works while the
+			// branch carries it, whatever .circleci/config.yml says.
+			found, err := gh.HasFile(ctx, owner, repo, branch, path)
+			if err != nil {
+				return result, microerror.Mask(fmt.Errorf("reading %s of %s/%s: %w", path, owner, repo, err))
+			}
+			if found {
+				result.Kept = append(result.Kept, d)
+				continue
+			}
+		}
 		triggers, err := ci.ListTriggers(ctx, project.ID, d.ID)
 		if err != nil {
-			return nil, microerror.Mask(err)
+			return result, microerror.Mask(err)
 		}
 		for _, t := range triggers {
 			if t.Disabled {

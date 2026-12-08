@@ -131,6 +131,9 @@ func (r *runner) run(ctx context.Context, arg string) error {
 func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp.CircleCI, owner, repo string) error {
 	result, err := circleciapp.Stop(ctx, ci, gh, owner, repo)
 	if result != nil {
+		for _, d := range result.Kept {
+			fmt.Fprintf(r.stdout, "%s/%s: kept the pipeline %s (%s): its configuration %s is on %s\n", owner, repo, d.Name, d.ID, d.ConfigPath(), result.Branch)
+		}
 		for _, d := range result.Deleted {
 			fmt.Fprintf(r.stdout, "%s/%s: deleted the trigger %s of the pipeline %s (%s)\n", owner, repo, d.TriggerID, d.Definition.Name, d.Definition.ID)
 		}

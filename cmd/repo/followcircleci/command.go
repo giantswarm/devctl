@@ -57,7 +57,9 @@ giantswarm, your own gh login for every other owner.
 With --stop, instead of the set-up: every enabled trigger of the
 repository's own pipelines is deleted (the OAuth one, and GitHub App ones
 whose configuration and checkout are this repository; a shared pipeline
-built from another repository is left alone), so
+built from another repository, or one reading a configuration file other
+than .circleci/config.yml that the default branch carries, is left
+alone), so
 CircleCI stops building a repository it has nothing to build in -- no
 .circleci/config.yml on the default branch, or one the team-file entry
 declares template content (gen.ci.templateContent) -- and stops posting a

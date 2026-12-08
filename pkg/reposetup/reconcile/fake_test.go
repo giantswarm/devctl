@@ -1403,6 +1403,14 @@ func (f *fakeCircleCI) addApp(org, repo string) *fakeProject {
 // fakeRepoID is GitHub's id of every fake repository.
 const fakeRepoID = 1
 
+// addCustomApp seeds the repository's own GitHub App pipeline reading
+// path instead of .circleci/config.yml, with its all-pushes trigger.
+func (f *fakeCircleCI) addCustomApp(org, repo, path string) *fakeProject {
+	p := f.addApp(org, repo)
+	p.definitions[len(p.definitions)-1].def.ConfigSource.FilePath = path
+	return p
+}
+
 // addSharedApp seeds a GitHub App pipeline that builds the repository from
 // another repository's configuration (configRepoID), with its all-pushes
 // trigger: a shared pipeline's, not the repository's own.

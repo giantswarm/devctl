@@ -253,6 +253,15 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 		if !d.OwnRepository(repoID) {
 			continue // a shared pipeline's, built from another repository
 		}
+		live, err := r.definitionConfigured(ctx, s, d)
+		switch {
+		case isForbidden(err):
+			return "", fmt.Sprintf("GitHub refused %s, not checked for a pipeline that builds it", d.ConfigPath()), nil
+		case err != nil:
+			return "", "", err
+		case live:
+			continue // a working pipeline: its configuration is on the branch
+		}
 		triggers, err := r.CircleCI.ListTriggers(ctx, project.ID, d.ID)
 		switch {
 		case refused(err):
@@ -273,6 +282,26 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 		return "", "", nil
 	}
 	return "its CircleCI project triggers the pipeline " + strings.Join(triggered, ", "), "", nil
+}
+
+// definitionConfigured says the default branch carries the configuration
+// the repository's own definition d reads, so d is a working pipeline and
+// no orphan: for .circleci/config.yml, a pipeline as hasPipeline reads it
+// (template content is none); for another path a GitHub App definition may
+// name (.circleci/build.yml, say), that file on the branch.
+func (r *Runner) definitionConfigured(ctx context.Context, s *run, d circleciclient.PipelineDefinition) (bool, error) {
+	path := d.ConfigPath()
+	if path == circleciclient.ConfigFile {
+		if s.hasFlavour(flavourCustomer) {
+			// The customer's own .circleci/config.yml is no pipeline of
+			// ours, but a pipeline that reads it builds.
+			_, found, err := r.fileContent(ctx, s.owner, s.name, path, s.branch())
+			return found && !templateContent(s.fields), err
+		}
+		return r.hasPipeline(ctx, s)
+	}
+	_, found, err := r.fileContent(ctx, s.owner, s.name, path, s.branch())
+	return found, err
 }
 
 // orphanFromStatuses is circleCIOrphan read from GitHub: builds names the
