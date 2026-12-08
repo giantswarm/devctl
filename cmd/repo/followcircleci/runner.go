@@ -158,6 +158,10 @@ func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp
 		return microerror.Mask(err)
 	case !result.ProjectFound:
 		fmt.Fprintf(r.stdout, "%s/%s: CircleCI knows no project, nothing to stop\n", owner, repo)
+	case !result.Stopped() && result.KeysUnremoved != "":
+		// The deploy keys were not read (refused, or kept beside a working
+		// App pipeline): claim only what was checked.
+		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger or webhook, nothing to stop; deploy keys not checked\n", owner, repo)
 	case !result.Stopped():
 		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger, webhook or deploy key, nothing to stop\n", owner, repo)
 	default:
