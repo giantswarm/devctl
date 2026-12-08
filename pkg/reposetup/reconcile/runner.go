@@ -32,10 +32,12 @@ func lifecycleOver(lifecycle string) bool {
 
 // flavourCustomer is the gen.flavours value of a customer repository: its
 // branch protection and default branch are the customer's own flow and it
-// has no CircleCI pipeline of ours. The protection, circleci, codeowners and
-// release steps are skipped on it and its default branch is never renamed;
-// protection: baseline opts it into the protection step. Settings,
-// permissions, renovate, metadata, lifecycle and catalog run as declared.
+// has no CircleCI pipeline of ours. The protection, codeowners and release
+// steps are skipped on it and its default branch is never renamed;
+// protection: baseline opts it into the protection step. The circleci step
+// only looks for a CircleCI pipeline that builds it all the same
+// (circleCIOrphan). Settings, permissions, renovate, metadata, lifecycle and
+// catalog run as declared.
 const flavourCustomer = reposetup.FlavourCustomer
 
 // flavourFork is the gen.flavours value of a fork line: the repository
@@ -439,8 +441,9 @@ func (r *Runner) runStep(ctx context.Context, s *run, step Step, sr *StepResult)
 }
 
 // skipReason says why step does not run in the current state, or "". The
-// circleci and release steps apply to a repository with a pipeline only,
-// which is read from the repository once (hasPipeline).
+// release step applies to a repository with a pipeline only, which is read
+// from the repository once (hasPipeline, noPipelineReason); the circleci
+// step runs without one too, and looks for an orphaned pipeline instead.
 func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, error) {
 	if step == StepCreate {
 		return "", nil
