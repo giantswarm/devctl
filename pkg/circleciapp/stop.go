@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/giantswarm/microerror"
+	"github.com/google/go-github/v93/github"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
 )
@@ -33,38 +34,55 @@ type StopResult struct {
 	// file, another than .circleci/config.yml, is on the default branch:
 	// working pipelines, whose triggers Stop leaves alone.
 	Kept []circleciclient.PipelineDefinition
+	// DeletedHooks are CircleCI's webhooks (reconcile.IsCircleCIHook) Stop
+	// removed from the repository: an OAuth project builds through them.
+	DeletedHooks []*github.Hook
+	// DeletedKeys are CircleCI's deploy keys (reconcile.IsCircleCIDeployKey)
+	// Stop removed: the OAuth pipeline's checkout.
+	DeletedKeys []*github.Key
+	// KeysUnremoved is why CircleCI's deploy keys could not be read or
+	// removed, or were kept, empty when they were removed or there were
+	// none. The webhook is what builds: without it the key builds nothing.
+	KeysUnremoved string
 	// DeleteRefused says CircleCI refused a delete, not a read: the login
 	// lacks Write access, where a refused read is the project's access.
 	DeleteRefused bool
 }
 
 // Stop makes CircleCI stop building a repository it has nothing to build
-// in, as the person: every enabled trigger of the repository's own
-// pipelines is deleted (PipelineDefinition.OwnRepository: the OAuth
-// definition, and GitHub App definitions whose configuration and checkout
-// are this repository), so a push
-// starts no pipeline and posts no failing status ("No configuration was
-// found in your project"). It is the fix of the reconciler's advisory
-// circleci-pipeline-orphaned. The definitions stay, and a disabled trigger
-// is left as it is: neither builds anything. A GitHub App definition that
-// reads its configuration from, or checks out, another repository is a
-// shared pipeline's and is left alone: the repository carries no
-// configuration of its own and is built all the same. So is the
-// repository's own GitHub App definition reading a configuration file other
-// than .circleci/config.yml (.circleci/build.yml, say) that the default
-// branch carries: a working pipeline. One whose file is missing too is
-// stopped. An error after the first delete returns the result with it, so
-// the caller can name the triggers already gone.
+// in, as the person, so a push starts no pipeline and posts no failing
+// status ("No configuration was found in your project"). It is the fix of
+// the reconciler's advisory circleci-pipeline-orphaned. The repository's own
+// pipelines (PipelineDefinition.OwnRepository) are stopped:
+//
+//   - a GitHub App definition whose configuration and checkout are this
+//     repository has its enabled triggers deleted on CircleCI, unless it
+//     reads a configuration file other than .circleci/config.yml
+//     (.circleci/build.yml, say) that the default branch carries: a working
+//     pipeline, kept;
+//   - the OAuth definition is stopped as CircleCI's own "Stop Building"
+//     does: CircleCI's webhook (reconcile.IsCircleCIHook) is removed from
+//     the repository with the person's GitHub login, and CircleCI's deploy
+//     key (reconcile.IsCircleCIDeployKey) after it, unless a kept App
+//     pipeline stays. The trigger CircleCI's API lists for the implicit OAuth
+//     definition is synthetic: deleting it answers 404 "Trigger not found",
+//     so it is never deleted.
+//
+// The definitions stay, and a disabled trigger is left as it is. A GitHub App
+// definition that reads its configuration from, or checks out, another
+// repository is a shared pipeline's and is left alone.
 //
 // A repository whose default branch carries .circleci/config.yml has a
 // pipeline to build, and is IsHasConfig before any write, unless its
 // team-file entry declares that configuration template content
-// (gen.ci.templateContent). A project CircleCI does not know, or one
-// without an enabled trigger, is no error: nothing builds the repository,
-// and nothing is written. Stop never follows a repository: unlike Ensure, a
-// project CircleCI does not know stays unknown. A login that granted Read
-// access only is refused with circleciclient.IsForbidden on the first
-// delete.
+// (gen.ci.templateContent). Webhooks GitHub refuses the person (they take a
+// repository admin) are IsHooksRefused, before any write. Deploy keys GitHub
+// refuses are noted in KeysUnremoved, not an error: the webhook is what
+// builds. A project CircleCI does not know is no error, and nothing is
+// written; Stop never follows a repository. A CircleCI login that granted
+// Read access only is refused with circleciclient.IsForbidden on the first
+// trigger delete. An error after the first write returns the result with it,
+// so the caller can name what is already gone.
 func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*StopResult, error) {
 	id, branch, err := gh.Repository(ctx, owner, repo)
 	if err != nil {
@@ -96,12 +114,21 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 	if err != nil {
 		return result, microerror.Mask(err)
 	}
+	// The webhooks are read before any write: without them an OAuth
+	// project cannot be stopped, and nothing is half done.
+	hooks, err := gh.CircleCIHooks(ctx, owner, repo)
+	switch {
+	case IsGitHubRefused(err):
+		return result, microerror.Maskf(hooksRefusedError, "GitHub refused the webhooks of %s/%s (%v): stopping an OAuth follow removes CircleCI's webhook, which takes a repository admin's GitHub login; nothing was changed", owner, repo, err)
+	case err != nil:
+		return result, microerror.Mask(fmt.Errorf("reading the webhooks of %s/%s: %w", owner, repo, err))
+	}
 	// Every error from here on returns the result with it: the triggers
 	// deleted before it are gone, and the caller names them.
 	repoID := strconv.FormatInt(id, 10)
 	for _, d := range defs {
-		if !d.OwnRepository(repoID) {
-			continue
+		if !d.OwnRepository(repoID) || !d.GitHubApp() {
+			continue // a shared pipeline's; the OAuth one is its webhook's
 		}
 		if path := d.ConfigPath(); path != circleciclient.ConfigFile {
 			// A configuration of its own path: the pipeline works while the
@@ -130,5 +157,42 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 			result.Deleted = append(result.Deleted, StoppedTrigger{Definition: d, TriggerID: t.ID})
 		}
 	}
+	for _, h := range hooks {
+		if err := gh.DeleteHook(ctx, owner, repo, h.GetID()); err != nil {
+			return result, microerror.Mask(fmt.Errorf("deleting CircleCI's webhook %d of %s/%s: %w", h.GetID(), owner, repo, err))
+		}
+		result.DeletedHooks = append(result.DeletedHooks, h)
+	}
+	if len(result.Kept) > 0 {
+		// A kept App pipeline checks out through the App, but the key is
+		// left to it all the same: Stop removes nothing a working pipeline
+		// might read.
+		result.KeysUnremoved = "any is kept beside the working GitHub App pipeline"
+		return result, nil
+	}
+	keys, err := gh.CircleCIDeployKeys(ctx, owner, repo)
+	switch {
+	case IsGitHubRefused(err):
+		result.KeysUnremoved = "GitHub refused the deploy keys: " + err.Error()
+		return result, nil
+	case err != nil:
+		return result, microerror.Mask(fmt.Errorf("reading the deploy keys of %s/%s: %w", owner, repo, err))
+	}
+	for _, k := range keys {
+		err := gh.DeleteKey(ctx, owner, repo, k.GetID())
+		switch {
+		case IsGitHubRefused(err):
+			result.KeysUnremoved = fmt.Sprintf("GitHub refused deleting the deploy key %d: %v", k.GetID(), err)
+			return result, nil
+		case err != nil:
+			return result, microerror.Mask(fmt.Errorf("deleting CircleCI's deploy key %d of %s/%s: %w", k.GetID(), owner, repo, err))
+		}
+		result.DeletedKeys = append(result.DeletedKeys, k)
+	}
 	return result, nil
+}
+
+// Stopped says Stop removed anything.
+func (r *StopResult) Stopped() bool {
+	return len(r.Deleted) > 0 || len(r.DeletedHooks) > 0 || len(r.DeletedKeys) > 0
 }

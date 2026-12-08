@@ -3,12 +3,16 @@ package circleciapp
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/go-github/v93/github"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
+	"github.com/giantswarm/devctl/v8/pkg/reposetup/reconcile"
 )
 
 // fakeCircleCI is a project with its definitions and triggers, recording
@@ -42,6 +46,9 @@ type fakeCircleCI struct {
 	// posts them, with the checkout tag of each one's pipeline ("" for the
 	// default branch).
 	oauthWorkflows map[string]string
+	// github, when set, is the repository a Follow registers CircleCI's
+	// webhook and deploy key on, as CircleCI does.
+	github *fakeGitHub
 	// workflowReads counts the reads of OAuth workflows, by id.
 	workflowReads map[string]int
 }
@@ -81,6 +88,10 @@ func (f *fakeCircleCI) Follow(_ context.Context, org, repo string) error {
 		f.noProject = false
 		f.defs = append(f.defs, oauthDef())
 		f.triggers["oauth"] = append(f.triggers["oauth"], circleciclient.Trigger{ID: "followed"})
+		if f.github != nil {
+			f.github.hooks = append(f.github.hooks, circleCIHook())
+			f.github.keys = append(f.github.keys, circleCIKey())
+		}
 	}
 	return nil
 }
@@ -116,6 +127,13 @@ func (f *fakeCircleCI) CreateTrigger(_ context.Context, _, definitionID string, 
 func (f *fakeCircleCI) DeleteTrigger(_ context.Context, _, triggerID string) error {
 	if f.forbidden {
 		return forbidden()
+	}
+	// The trigger CircleCI lists for the implicit OAuth definition is
+	// synthetic: its delete answers 404 "Trigger not found", as live.
+	for _, d := range f.defs {
+		if !d.GitHubApp() && slices.ContainsFunc(f.triggers[d.ID], func(t circleciclient.Trigger) bool { return t.ID == triggerID }) {
+			return notFound()
+		}
 	}
 	for d, ts := range f.triggers {
 		for i, t := range ts {
@@ -211,6 +229,15 @@ type fakeGitHub struct {
 	noConfig bool
 	// templateContent is the entry's gen.ci.templateContent.
 	templateContent bool
+	// hooks and keys are the repository's webhooks and deploy keys, all of
+	// them; hooksRefused and keysRefused answer their lists with 404, as
+	// GitHub does for an identity that is no repository admin, and
+	// deleteKeyRefused the deletes of keys with 403.
+	hooks                                       []*github.Hook
+	keys                                        []*github.Key
+	hooksRefused, keysRefused, deleteKeyRefused bool
+	// deleted records the deletes, "hook <id>" and "key <id>".
+	deleted []string
 	// files are the default branch's files besides .circleci/config.yml.
 	files    map[string]bool
 	releases []*github.RepositoryRelease
@@ -231,6 +258,62 @@ func (g *fakeGitHub) HasConfig(context.Context, string, string, string) (bool, e
 
 func (g *fakeGitHub) HasFile(_ context.Context, _, _, _, path string) (bool, error) {
 	return g.files[path], nil
+}
+
+func (g *fakeGitHub) CircleCIHooks(context.Context, string, string) ([]*github.Hook, error) {
+	if g.hooksRefused {
+		return nil, githubError(http.StatusNotFound)
+	}
+	var out []*github.Hook
+	for _, h := range g.hooks {
+		if reconcile.IsCircleCIHook(h) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func (g *fakeGitHub) DeleteHook(_ context.Context, _, _ string, id int64) error {
+	g.hooks = slices.DeleteFunc(g.hooks, func(h *github.Hook) bool { return h.GetID() == id })
+	g.deleted = append(g.deleted, fmt.Sprintf("hook %d", id))
+	return nil
+}
+
+func (g *fakeGitHub) CircleCIDeployKeys(context.Context, string, string) ([]*github.Key, error) {
+	if g.keysRefused {
+		return nil, githubError(http.StatusNotFound)
+	}
+	var out []*github.Key
+	for _, k := range g.keys {
+		if reconcile.IsCircleCIDeployKey(k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+func (g *fakeGitHub) DeleteKey(_ context.Context, _, _ string, id int64) error {
+	if g.deleteKeyRefused {
+		return githubError(http.StatusForbidden)
+	}
+	g.keys = slices.DeleteFunc(g.keys, func(k *github.Key) bool { return k.GetID() == id })
+	g.deleted = append(g.deleted, fmt.Sprintf("key %d", id))
+	return nil
+}
+
+// githubError is go-github's error for an answer of code.
+func githubError(code int) error {
+	return &github.ErrorResponse{Response: &http.Response{StatusCode: code, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/repos/giantswarm/sample"}}}, Message: http.StatusText(code)}
+}
+
+// circleCIHook and circleCIKey are the webhook and the deploy key a
+// CircleCI follow registers, with the ids giantswarm/github carries.
+func circleCIHook() *github.Hook {
+	return &github.Hook{ID: new(int64(720499358)), Active: new(true), Config: &github.HookConfig{URL: new("https://circleci.com/hooks/github")}}
+}
+
+func circleCIKey() *github.Key {
+	return &github.Key{ID: new(int64(172066078)), Title: new("CircleCI")}
 }
 
 func (g *fakeGitHub) TemplateContent(context.Context, string, string) (bool, error) {

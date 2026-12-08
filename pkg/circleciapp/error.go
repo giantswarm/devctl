@@ -1,6 +1,12 @@
 package circleciapp
 
-import "github.com/giantswarm/microerror"
+import (
+	"errors"
+	"net/http"
+
+	"github.com/giantswarm/microerror"
+	"github.com/google/go-github/v93/github"
+)
 
 var projectNotFoundError = &microerror.Error{
 	Kind: "projectNotFoundError",
@@ -21,6 +27,24 @@ var hasConfigError = &microerror.Error{
 // template content.
 func IsHasConfig(err error) bool {
 	return microerror.Cause(err) == hasConfigError
+}
+
+var hooksRefusedError = &microerror.Error{
+	Kind: "hooksRefusedError",
+}
+
+// IsHooksRefused asserts hooksRefusedError: GitHub refused Stop the
+// repository's webhooks, and nothing was stopped.
+func IsHooksRefused(err error) bool {
+	return microerror.Cause(err) == hooksRefusedError
+}
+
+// IsGitHubRefused says GitHub refused the request (403, or 404 for what the
+// identity may not see: a repository's webhooks and deploy keys take a
+// repository admin).
+func IsGitHubRefused(err error) bool {
+	var e *github.ErrorResponse
+	return errors.As(err, &e) && e.Response != nil && (e.Response.StatusCode == http.StatusForbidden || e.Response.StatusCode == http.StatusNotFound)
 }
 
 var noConfigError = &microerror.Error{

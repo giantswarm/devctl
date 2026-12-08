@@ -35,6 +35,18 @@ type GitHub interface {
 	HasFile(ctx context.Context, owner, repo, ref, path string) (bool, error)
 	// CommitSHA returns the commit ref points at.
 	CommitSHA(ctx context.Context, owner, repo, ref string) (string, error)
+	// CircleCIHooks returns the repository's webhooks of a CircleCI OAuth
+	// project (reconcile.IsCircleCIHook), active or not; IsGitHubRefused
+	// when GitHub refuses the list (it takes a repository admin).
+	CircleCIHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error)
+	// DeleteHook deletes the repository's webhook id.
+	DeleteHook(ctx context.Context, owner, repo string, id int64) error
+	// CircleCIDeployKeys returns the deploy keys CircleCI added to the
+	// repository for an OAuth project (reconcile.IsCircleCIDeployKey);
+	// IsGitHubRefused when GitHub refuses the list.
+	CircleCIDeployKeys(ctx context.Context, owner, repo string) ([]*github.Key, error)
+	// DeleteKey deletes the repository's deploy key id.
+	DeleteKey(ctx context.Context, owner, repo string, id int64) error
 	// TemplateContent says the repository's team-file entry declares its
 	// .circleci/config.yml template content (gen.ci.templateContent); false
 	// for a repository no team file declares.
@@ -107,6 +119,56 @@ func (g gitHub) TemplateContent(ctx context.Context, owner, repo string) (bool, 
 		return false, err
 	}
 	return found && fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.TemplateContent, nil
+}
+
+func (g gitHub) CircleCIHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error) {
+	var out []*github.Hook
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		page, resp, err := g.c.Repositories.ListHooks(ctx, owner, repo, opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range page {
+			if reconcile.IsCircleCIHook(h) {
+				out = append(out, h)
+			}
+		}
+		if resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+func (g gitHub) DeleteHook(ctx context.Context, owner, repo string, id int64) error {
+	_, err := g.c.Repositories.DeleteHook(ctx, owner, repo, id)
+	return err
+}
+
+func (g gitHub) CircleCIDeployKeys(ctx context.Context, owner, repo string) ([]*github.Key, error) {
+	var out []*github.Key
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		page, resp, err := g.c.Repositories.ListKeys(ctx, owner, repo, opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range page {
+			if reconcile.IsCircleCIDeployKey(k) {
+				out = append(out, k)
+			}
+		}
+		if resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+func (g gitHub) DeleteKey(ctx context.Context, owner, repo string, id int64) error {
+	_, err := g.c.Repositories.DeleteKey(ctx, owner, repo, id)
+	return err
 }
 
 func (g gitHub) CircleCIStatuses(ctx context.Context, owner, repo, ref string) ([]*github.RepoStatus, error) {
@@ -231,7 +293,7 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		return nil, microerror.Maskf(noConfigError, "%s/%s carries no %s on %s: CircleCI has nothing to build", owner, repo, circleciclient.ConfigFile, branch)
 	}
 	repository := Repository{Owner: owner, Name: repo, ID: id}
-	result, err := Ensure(ctx, ci, repository, opts.Migrate)
+	result, err := Ensure(ctx, ci, gh, repository, opts.Migrate)
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
@@ -256,11 +318,14 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 	case result.SetupWorkflowsUnread != "":
 		progress("%s: could not read the project's setup workflows setting (%s); a project created since late 2023 has it on, and a pipeline that fails with \"Use of setup workflows must be enabled\" needs it switched on in the project settings", slug, result.SetupWorkflowsUnread)
 	}
-	for _, t := range result.DeletedOAuthTriggers {
-		progress("%s: deleted the OAuth pipeline's trigger %s", slug, t)
+	for _, id := range result.DeletedOAuthHooks {
+		progress("%s: removed CircleCI's webhook %d, which the OAuth pipeline builds through", slug, id)
+	}
+	if result.OAuthHooksUnremoved != "" {
+		progress("%s: could not remove CircleCI's webhook (%s): the OAuth pipeline still builds every push; a repository admin removes the https://circleci.com/hooks/github webhook under Settings → Webhooks, or runs --migrate", slug, result.OAuthHooksUnremoved)
 	}
 	if len(result.OAuthTriggers) > 0 {
-		progress("%s: the OAuth pipeline is still triggered (%s): every push builds twice until it is gone; --migrate deletes it", slug, strings.Join(result.OAuthTriggers, ", "))
+		progress("%s: the OAuth pipeline still builds through CircleCI's webhook (trigger %s): every push builds twice until it is gone; --migrate removes the webhook", slug, strings.Join(result.OAuthTriggers, ", "))
 	}
 
 	// The release tags run first, the default branch after them, and not at

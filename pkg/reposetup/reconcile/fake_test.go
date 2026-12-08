@@ -1403,6 +1403,12 @@ func (f *fakeCircleCI) addApp(org, repo string) *fakeProject {
 // fakeRepoID is GitHub's id of every fake repository.
 const fakeRepoID = 1
 
+// circleCIHook is the webhook a CircleCI follow registers on the
+// repository: the OAuth project's builds come through it.
+func circleCIHook() *github.Hook {
+	return &github.Hook{ID: new(int64(720499358)), Name: new("web"), Active: new(true), Events: []string{"push", "pull_request"}, Config: &github.HookConfig{URL: new("https://circleci.com/hooks/github")}}
+}
+
 // addCustomApp seeds the repository's own GitHub App pipeline reading
 // path instead of .circleci/config.yml, with its all-pushes trigger.
 func (f *fakeCircleCI) addCustomApp(org, repo, path string) *fakeProject {

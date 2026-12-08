@@ -90,7 +90,7 @@ func (r *Runner) circleCIDefinitions(ctx context.Context, s *run, sr *StepResult
 	if err != nil {
 		return err
 	}
-	var app string
+	var app, note string
 	var oauth []string
 	for _, d := range defs {
 		triggers, err := r.CircleCI.ListTriggers(ctx, project.ID, d.ID)
@@ -103,8 +103,17 @@ func (r *Runner) circleCIDefinitions(ctx context.Context, s *run, sr *StepResult
 		case d.GitHubApp() && app == "":
 			app = d.Name
 		case !d.GitHubApp():
-			oauth = append(oauth, d.Name)
+			builds, n, err := r.oauthHooked(ctx, s)
+			if err != nil {
+				return err
+			}
+			if builds {
+				oauth, note = append(oauth, d.Name), n
+			}
 		}
+	}
+	if note != "" {
+		defer func() { sr.Summary += "; " + note }()
 	}
 	switch {
 	case app != "" && len(oauth) > 0:
@@ -215,12 +224,15 @@ func (r *Runner) circleCIOrphan(ctx context.Context, s *run, sr *StepResult, rea
 		fmt.Sprintf("CircleCI has nothing to build in %s (%s), yet %s: every push gets a failing CircleCI status", s.slug(), reason, builds),
 		stopCircleCIFix(s.slug()))
 	sr.Summary = reason + "; CircleCI builds it all the same"
+	if unread != "" {
+		sr.Summary += "; " + unread
+	}
 	return nil
 }
 
 // stopCircleCIFix is the fix of FindingCircleCIPipelineOrphaned.
 func stopCircleCIFix(slug string) string {
-	return fmt.Sprintf("`devctl repo follow-circleci %s --stop` as a member of the owning team: it deletes the enabled triggers of the repository's own CircleCI pipelines with your CircleCI login (devctl auth login --circleci-only, Write access), so CircleCI stops building it; it refuses while the default branch carries %s that is not declared template content (gen.ci.templateContent)", slug, circleCIConfig)
+	return fmt.Sprintf("`devctl repo follow-circleci %s --stop` as a member of the owning team: it deletes the enabled triggers of the repository's own GitHub App pipelines with your CircleCI login (devctl auth login --circleci-only, Write access) and, for an OAuth follow, CircleCI's webhook and deploy key on the repository with your GitHub login (a repository admin's), so CircleCI stops building it; it refuses while the default branch carries %s that is not declared template content (gen.ci.templateContent)", slug, circleCIConfig)
 }
 
 // orphanFromDefinitions is circleCIOrphan read through CircleCI: builds
@@ -272,6 +284,16 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 		if !slices.ContainsFunc(triggers, func(t circleciclient.Trigger) bool { return !t.Disabled }) {
 			continue
 		}
+		if !d.GitHubApp() {
+			builds, n, err := r.oauthHooked(ctx, s)
+			if err != nil {
+				return "", "", err
+			}
+			if !builds {
+				continue // stopped: CircleCI's webhook is gone
+			}
+			unread = n
+		}
 		kind := "OAuth"
 		if d.GitHubApp() {
 			kind = "GitHub App"
@@ -281,7 +303,25 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 	if len(triggered) == 0 {
 		return "", "", nil
 	}
-	return "its CircleCI project triggers the pipeline " + strings.Join(triggered, ", "), "", nil
+	return "its CircleCI project triggers the pipeline " + strings.Join(triggered, ", "), unread, nil
+}
+
+// oauthHooked says an OAuth definition with an enabled trigger builds the
+// repository: its CircleCI webhook (IsCircleCIHook) is on it and active.
+// The trigger CircleCI's API lists for the implicit OAuth definition is
+// synthetic and stays when the project is stopped by removing the webhook
+// (`devctl repo follow-circleci --stop` or --migrate, CircleCI's "Stop
+// Building"). Webhooks this identity cannot read (they need the
+// administration permission) leave the trigger to say it, and note says so.
+func (r *Runner) oauthHooked(ctx context.Context, s *run) (builds bool, note string, err error) {
+	hooks, resp, err := r.readHooks(ctx, s)
+	switch {
+	case isNotFound(resp, err) || isForbidden(err):
+		return true, "the webhooks are not readable by this identity: the OAuth trigger alone says it builds", nil
+	case err != nil:
+		return false, "", err
+	}
+	return slices.ContainsFunc(hooks, func(h *github.Hook) bool { return h.GetActive() && IsCircleCIHook(h) }), "", nil
 }
 
 // definitionConfigured says the default branch carries the configuration
