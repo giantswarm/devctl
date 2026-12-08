@@ -236,6 +236,8 @@ type fakeGitHub struct {
 	hooks                                       []*github.Hook
 	keys                                        []*github.Key
 	hooksRefused, keysRefused, deleteKeyRefused bool
+	// deleteHookRefused answers the deletes of webhooks with 403.
+	deleteHookRefused bool
 	// deleted records the deletes, "hook <id>" and "key <id>".
 	deleted []string
 	// files are the default branch's files besides .circleci/config.yml.
@@ -274,6 +276,9 @@ func (g *fakeGitHub) CircleCIHooks(context.Context, string, string) ([]*github.H
 }
 
 func (g *fakeGitHub) DeleteHook(_ context.Context, _, _ string, id int64) error {
+	if g.deleteHookRefused {
+		return githubError(http.StatusForbidden)
+	}
 	g.hooks = slices.DeleteFunc(g.hooks, func(h *github.Hook) bool { return h.GetID() == id })
 	g.deleted = append(g.deleted, fmt.Sprintf("hook %d", id))
 	return nil

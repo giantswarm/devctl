@@ -98,6 +98,18 @@ func TestEnsureMigrateWithRefusedWebhooks(t *testing.T) {
 	result, err = Ensure(context.Background(), ci, gh, repo, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{"implicit"}, result.OAuthTriggers, "unreadable webhooks leave the trigger to say it")
+	require.Empty(t, result.OAuthHooksUnremoved, "nothing was to be removed without migrate")
+}
+
+// TestEnsureReadsNoWebhooksWithoutAnOAuthTrigger: without migrate and an
+// enabled OAuth trigger, the webhooks are not read at all.
+func TestEnsureReadsNoWebhooksWithoutAnOAuthTrigger(t *testing.T) {
+	ci := newFake(oauthDef(), appDef())
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "all-pushes"}}
+	result, err := Ensure(context.Background(), ci, &fakeGitHub{hooksRefused: true}, repo, false)
+	require.NoError(t, err)
+	require.Empty(t, result.OAuthHooksUnremoved)
+	require.Empty(t, result.OAuthTriggers)
 }
 
 // TestEnsureFollowsAMissingProject: CircleCI knows no project for a new

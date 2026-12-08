@@ -158,7 +158,11 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 		}
 	}
 	for _, h := range hooks {
-		if err := gh.DeleteHook(ctx, owner, repo, h.GetID()); err != nil {
+		err := gh.DeleteHook(ctx, owner, repo, h.GetID())
+		switch {
+		case IsGitHubRefused(err):
+			return result, microerror.Maskf(hooksRefusedError, "GitHub refused deleting CircleCI's webhook %d of %s/%s (%v): it takes a repository admin's GitHub login with write access to webhooks; the OAuth pipeline still builds, and what was removed before is listed above", h.GetID(), owner, repo, err)
+		case err != nil:
 			return result, microerror.Mask(fmt.Errorf("deleting CircleCI's webhook %d of %s/%s: %w", h.GetID(), owner, repo, err))
 		}
 		result.DeletedHooks = append(result.DeletedHooks, h)

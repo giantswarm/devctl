@@ -222,13 +222,17 @@ func stopOAuth(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, pro
 			}
 		}
 	}
+	if !migrate && len(enabled) == 0 {
+		return nil // nothing to report, nothing to remove
+	}
 	hooks, err := gh.CircleCIHooks(ctx, repo.Owner, repo.Name)
 	switch {
+	case IsGitHubRefused(err) && !migrate:
+		// Unreadable webhooks leave the trigger to say it builds.
+		result.OAuthTriggers = enabled
+		return nil
 	case IsGitHubRefused(err):
 		result.OAuthHooksUnremoved = "GitHub refused the repository's webhooks: " + err.Error()
-		if !migrate {
-			result.OAuthTriggers = enabled
-		}
 		return nil
 	case err != nil:
 		return microerror.Mask(fmt.Errorf("reading the webhooks of %s: %w", repo.Slug(), err))

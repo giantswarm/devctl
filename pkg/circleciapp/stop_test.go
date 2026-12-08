@@ -71,6 +71,21 @@ func TestStopRefusedWebhooks(t *testing.T) {
 	require.Empty(t, gh.deleted)
 }
 
+// TestStopRefusedWebhookDelete: webhooks GitHub lets the person read but
+// not delete fail the stop with what it takes, the App trigger deleted
+// before named in the result.
+func TestStopRefusedWebhookDelete(t *testing.T) {
+	ci, gh := oauthFollowed()
+	ci.defs = append(ci.defs, appDef())
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "all-pushes"}}
+	gh.deleteHookRefused = true
+	result, err := Stop(context.Background(), ci, gh, "giantswarm", "sample")
+	require.True(t, IsHooksRefused(err), "%v", err)
+	require.Contains(t, err.Error(), "write access to webhooks")
+	require.Len(t, result.Deleted, 1)
+	require.Empty(t, gh.deleted)
+}
+
 // TestStopRefusedDeployKeys: deploy keys GitHub refuses leave the webhook
 // removed and the key noted: without its webhook it builds nothing.
 func TestStopRefusedDeployKeys(t *testing.T) {

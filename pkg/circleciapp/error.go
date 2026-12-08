@@ -34,7 +34,8 @@ var hooksRefusedError = &microerror.Error{
 }
 
 // IsHooksRefused asserts hooksRefusedError: GitHub refused Stop the
-// repository's webhooks, and nothing was stopped.
+// repository's webhooks (their read, before any write, or the delete of
+// CircleCI's), and the OAuth pipeline still builds.
 func IsHooksRefused(err error) bool {
 	return microerror.Cause(err) == hooksRefusedError
 }
