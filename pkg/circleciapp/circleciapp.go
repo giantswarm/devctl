@@ -14,10 +14,12 @@ package circleciapp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/giantswarm/microerror"
+	"github.com/google/go-github/v93/github"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
 )
@@ -66,11 +68,18 @@ type Result struct {
 	// CreatedDefinition and CreatedTrigger say Ensure created them.
 	CreatedDefinition, CreatedTrigger bool
 	// OAuthTriggers are the enabled triggers of the OAuth pipeline left in
-	// place (without migrate): every push builds on both pipelines.
+	// place (without migrate) while CircleCI's webhook is on the repository:
+	// every push builds on both pipelines.
 	OAuthTriggers []string
-	// DeletedOAuthTriggers are the OAuth pipeline's triggers migrate
-	// deleted.
-	DeletedOAuthTriggers []string
+	// DeletedOAuthHooks are CircleCI's webhooks (reconcile.IsCircleCIHook)
+	// Ensure removed, with migrate or after its own follow: the OAuth
+	// pipeline builds through them.
+	DeletedOAuthHooks []int64
+	// OAuthHooksUnremoved is why CircleCI's webhook could not be read or
+	// removed, empty when it was or nothing was to remove: GitHub may refuse
+	// the person the repository's webhooks. The set-up stands; the OAuth
+	// pipeline builds beside it until a repository admin removes the hook.
+	OAuthHooksUnremoved string
 	// EnabledSetupWorkflows says Ensure switched the project's setup
 	// workflows on.
 	EnabledSetupWorkflows bool
@@ -82,16 +91,19 @@ type Result struct {
 
 // Changed says Ensure wrote anything.
 func (r *Result) Changed() bool {
-	return r.FollowedProject || r.CreatedDefinition || r.CreatedTrigger || len(r.DeletedOAuthTriggers) > 0 || r.EnabledSetupWorkflows
+	return r.FollowedProject || r.CreatedDefinition || r.CreatedTrigger || len(r.DeletedOAuthHooks) > 0 || r.EnabledSetupWorkflows
 }
 
 // Ensure makes repo build on a GitHub App pipeline, idempotently: it finds
 // the project's GitHub App definition that checks out repo through the App,
 // or creates DefinitionName(repo), and
 // gives it an all-pushes trigger unless it has an enabled trigger already.
-// With migrate the OAuth pipeline's triggers are deleted after, so a push
-// builds once, on the App; the OAuth definition itself is CircleCI's and
-// stays. The project's setup workflows, which the generated dynamic
+// With migrate the OAuth pipeline is stopped after, so a push builds once,
+// on the App: CircleCI's webhook is removed from the repository (an OAuth
+// project builds through it; the trigger CircleCI's API lists for the
+// implicit OAuth definition is synthetic and cannot be deleted). The OAuth
+// definition itself is CircleCI's and stays, and so does CircleCI's deploy
+// key, which builds nothing without the webhook. The project's setup workflows, which the generated dynamic
 // configuration needs, are switched on when they are off; CircleCI refusing
 // the person the settings (403) is noted in the result, not an error. A login
 // that granted Read access only is refused with circleciclient.IsForbidden on
@@ -100,9 +112,10 @@ func (r *Result) Changed() bool {
 // CircleCI creates no project for a new organization repository on its own,
 // although its GitHub App is installed on all of them. When it knows none,
 // Ensure follows the repository as the person, which creates the project,
-// and deletes the OAuth pipeline's triggers that the follow created, as with
-// migrate: nothing else builds on them yet.
-func Ensure(ctx context.Context, ci CircleCI, repo Repository, migrate bool) (*Result, error) {
+// and removes the webhook that the follow registered, as with migrate:
+// nothing else builds through it yet. GitHub refusing the person the
+// webhooks is noted in the result, not an error.
+func Ensure(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, migrate bool) (*Result, error) {
 	followed := false
 	project, err := ci.GetProject(ctx, repo.Owner, repo.Name)
 	if circleciclient.IsNotFound(err) {
@@ -185,25 +198,63 @@ func Ensure(ctx context.Context, ci CircleCI, repo Repository, migrate bool) (*R
 		return nil, microerror.Mask(err)
 	}
 
-	for _, d := range oauth {
-		triggers, err := ci.ListTriggers(ctx, project.ID, d.ID)
-		if err != nil {
+	if len(oauth) > 0 {
+		if err := stopOAuth(ctx, ci, gh, repo, project.ID, oauth, migrate, result); err != nil {
 			return nil, microerror.Mask(err)
-		}
-		for _, t := range triggers {
-			if !migrate {
-				if !t.Disabled {
-					result.OAuthTriggers = append(result.OAuthTriggers, t.ID)
-				}
-				continue
-			}
-			if err := ci.DeleteTrigger(ctx, project.ID, t.ID); err != nil {
-				return nil, microerror.Mask(err)
-			}
-			result.DeletedOAuthTriggers = append(result.DeletedOAuthTriggers, t.ID)
 		}
 	}
 	return result, nil
+}
+
+// stopOAuth is Ensure's part on the OAuth pipeline: with migrate CircleCI's
+// webhooks are removed, without it the OAuth triggers are reported while a
+// webhook is active (or the webhooks cannot be read).
+func stopOAuth(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, projectID string, oauth []circleciclient.PipelineDefinition, migrate bool, result *Result) error {
+	var enabled []string
+	for _, d := range oauth {
+		triggers, err := ci.ListTriggers(ctx, projectID, d.ID)
+		if err != nil {
+			return microerror.Mask(err)
+		}
+		for _, t := range triggers {
+			if !t.Disabled {
+				enabled = append(enabled, t.ID)
+			}
+		}
+	}
+	if !migrate && len(enabled) == 0 {
+		return nil // nothing to report, nothing to remove
+	}
+	hooks, err := gh.CircleCIHooks(ctx, repo.Owner, repo.Name)
+	switch {
+	case IsGitHubRefused(err) && !migrate:
+		// Unreadable webhooks leave the trigger to say it builds.
+		result.OAuthTriggers = enabled
+		return nil
+	case IsGitHubRefused(err):
+		result.OAuthHooksUnremoved = "GitHub refused the repository's webhooks: " + err.Error()
+		return nil
+	case err != nil:
+		return microerror.Mask(fmt.Errorf("reading the webhooks of %s: %w", repo.Slug(), err))
+	}
+	if !migrate {
+		if slices.ContainsFunc(hooks, func(h *github.Hook) bool { return h.GetActive() }) {
+			result.OAuthTriggers = enabled
+		}
+		return nil
+	}
+	for _, h := range hooks {
+		err := gh.DeleteHook(ctx, repo.Owner, repo.Name, h.GetID())
+		switch {
+		case IsGitHubRefused(err):
+			result.OAuthHooksUnremoved = fmt.Sprintf("GitHub refused deleting the webhook %d: %v", h.GetID(), err)
+			return nil
+		case err != nil:
+			return microerror.Mask(fmt.Errorf("deleting the webhook %d of %s: %w", h.GetID(), repo.Slug(), err))
+		}
+		result.DeletedOAuthHooks = append(result.DeletedOAuthHooks, h.GetID())
+	}
+	return nil
 }
 
 // ensureSetupWorkflows switches the project's setup workflows on when they

@@ -298,8 +298,11 @@ A repository CircleCI has nothing to build in (no `.circleci/config.yml` on the 
 the reason (`no CircleCI pipeline`, `flavour customer`) unless a CircleCI pipeline builds it all the same, and then
 it is `reported` with the advisory `circleci-pipeline-orphaned`: every push gets a failing CircleCI status, such as
 `CircleCI Pipeline` with "No configuration was found in your project". With a CircleCI login that is an enabled
-trigger of the repository's own pipelines: the OAuth one, or a GitHub App pipeline whose configuration and checkout
-are this repository. A GitHub App pipeline built from another repository's configuration is a shared pipeline and no
+trigger of the repository's own pipelines: the OAuth one while CircleCI's webhook (`https://circleci.com/hooks/github`)
+is active on the repository, or a GitHub App pipeline whose configuration and checkout are this repository. An OAuth
+project builds through that webhook; the trigger CircleCI's API lists for it is synthetic and stays after the webhook
+is gone. Webhooks the run cannot read (they need a repository admin) leave the trigger to say it, and the line says
+so; the same holds for `circleci-oauth-follow`. A GitHub App pipeline built from another repository's configuration is a shared pipeline and no
 orphan, and neither is one reading another file than `.circleci/config.yml` (`.circleci/build.yml`, say) that the
 default branch carries. Without a login it is a CircleCI status on the head or the last 5 commits of the default branch, posted by
 the GitHub App or a person: the `CircleCI Pipeline` status when there is no configuration, any CircleCI status for
@@ -359,17 +362,20 @@ The command is idempotent:
    App is installed on all of them. The follow builds the default branch once on the OAuth pipeline, and
    that build's red `setup` status shows on the branch until its next push. That build's statuses land
    on a first release that shares the branch's commit, but are not taken for its build: an OAuth status
-   links its job, and the job's pipeline names the ref it built. The run that followed deletes the OAuth
-   trigger the follow created, as with `--migrate`, when CircleCI lists it already. A later run only
-   reports it: when the run that followed fails before deleting it, or CircleCI lists it only later,
-   delete it with `--migrate`.
+   links its job, and the job's pipeline names the ref it built. The run that followed removes the webhook
+   the follow registered on the repository (`https://circleci.com/hooks/github`), as with `--migrate`.
+   GitHub refusing you the repository's webhooks is a warning, not an error: the OAuth pipeline then builds
+   beside the GitHub App one until a repository admin removes the webhook, or runs `--migrate`.
 2. It finds the project's GitHub App pipeline, or creates `<repository>-app` (config and checkout
    through the GitHub App, `.circleci/config.yml`).
 3. It gives the pipeline an `all-pushes` trigger (branches and tags) unless it has an enabled one, and
    switches the project's setup workflows on when they are off: the generated dynamic configuration needs
    them. CircleCI refusing the setting to you is a warning, not an error.
-4. With `--migrate` it deletes the OAuth pipeline's triggers, so a push builds once. Without it, a
-   remaining OAuth trigger is reported: every push builds twice.
+4. With `--migrate` it removes CircleCI's webhook from the repository, so a push builds once: an OAuth
+   project builds through it. The trigger CircleCI's API lists for the OAuth pipeline is synthetic and
+   cannot be deleted (CircleCI answers 404 "Trigger not found"), so it is left alone, and so is CircleCI's
+   deploy key, which builds nothing without the webhook. Without `--migrate`, an OAuth pipeline whose
+   webhook is still active is reported: every push builds twice.
 5. It runs every release that carries no CircleCI status of its own build (the latest `vX.Y.Z` release,
    or the newest release of every line on a multi-image repository): a tag cut before the trigger
    existed reached no pipeline. A tag an OAuth pipeline built (its status's job ran in the tag's
@@ -389,17 +395,27 @@ devctl repo follow-circleci giantswarm/my-config-repo --stop
 ```
 
 The fix of the reconciler's advisory `circleci-pipeline-orphaned`: a repository CircleCI has nothing to build in
-that a CircleCI pipeline still builds, posting a failing status on every push. `--stop` deletes every enabled
-trigger of the repository's own pipelines, the OAuth one and GitHub App ones whose configuration and checkout are
-this repository, with your CircleCI login (granted **Write**), and prints a line per trigger. A GitHub App pipeline
+that a CircleCI pipeline still builds, posting a failing status on every push. `--stop` stops the repository's
+own pipelines and prints a line per trigger, webhook and deploy key it removes:
+
+- a GitHub App pipeline whose configuration and checkout are this repository has its enabled triggers deleted with
+  your CircleCI login (granted **Write**);
+- the OAuth pipeline is stopped as CircleCI's "Stop Building" does, with your GitHub login: CircleCI's webhook
+  (`https://circleci.com/hooks/github`) is removed from the repository, then CircleCI's deploy key (titled
+  `CircleCI`). Its trigger in CircleCI's API is synthetic and cannot be deleted, so it is left alone. Reading and
+  removing webhooks takes a repository admin: webhooks GitHub refuses you refuse the stop before any write. A deploy
+  key GitHub refuses you is a warning, not an error: without its webhook it builds nothing.
+ A GitHub App pipeline
 reading its configuration from, or checking out, another repository is a shared pipeline and keeps its trigger, and
 so does one reading another file than `.circleci/config.yml` that the default branch carries (a line says it was
-kept). When a read or a delete fails partway, the triggers already deleted are printed before the error. A
+kept), and CircleCI's deploy key stays beside it. When a read or a delete fails partway, what was already removed is
+printed before the error. A
 refused delete asks for a login granting Write; a refused read names the project you have no access to. The pipeline definitions stay, and a disabled trigger is left
 as it is; the command without `--stop` sets the repository up again. It refuses, before any write, a repository
 whose default branch carries `.circleci/config.yml`, unless its team-file entry declares that configuration
 template content (`gen.ci.templateContent: true`, read from giantswarm/github as `devctl pr wait` reads it). A
-project CircleCI does not know, or one without an enabled trigger, is a no-op with a line saying so; a project is
+project CircleCI does not know, or one without an enabled trigger, webhook or deploy key to remove, is a no-op with a
+line saying so; a project is
 never followed. It takes no `--migrate`, `--pending`, `--wait` or `--timeout`, and the `--pending` pass never
 stops anything.
 

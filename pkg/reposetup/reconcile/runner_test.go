@@ -1555,7 +1555,7 @@ func TestSteps(t *testing.T) {
 			// migration, and the run converges.
 			name: "circleci: an App pipeline with a triggered OAuth definition beside it is an advisory double build", step: StepCircleCI,
 			seed: func(h *harness) {
-				h.gh.addRepo(owner, name)
+				h.gh.addRepo(owner, name).hooks = []*github.Hook{circleCIHook()}
 				p := h.cc.addApp(owner, name)
 				p.definitions[0].triggers = []circleciclient.Trigger{{EventSource: circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubOAuth}}}
 			},
@@ -1577,7 +1577,7 @@ func TestSteps(t *testing.T) {
 			// they leave. The fix migrates, deleting the OAuth trigger.
 			name: "circleci: an OAuth-only project is an advisory OAuth follow with --migrate in the fix", step: StepCircleCI,
 			seed: func(h *harness) {
-				h.gh.addRepo(owner, name)
+				h.gh.addRepo(owner, name).hooks = []*github.Hook{circleCIHook()}
 				h.cc.addOAuth(owner, name)
 			},
 			wantCheck: VerdictReported, wantFinding: FindingCircleCIOAuthFollow, wantAfter: VerdictReported,
@@ -2044,6 +2044,7 @@ func TestSteps(t *testing.T) {
 				require.Empty(t, res.Step(StepRelease).Findings, "a release CircleCI never built is no missed tag build")
 
 				h.cc.addOAuth(owner, name) // a project followed earlier, still triggered
+				h.repo().hooks = []*github.Hook{circleCIHook()}
 				res = h.run(ModeRepair, false, StepCircleCI, StepRelease)
 				sr := res.Step(StepCircleCI)
 				require.Equal(t, VerdictReported, sr.Verdict, "%+v", sr)
@@ -3416,6 +3417,53 @@ func TestSteps(t *testing.T) {
 			verify: func(t *testing.T, h *harness, _ *Result) { require.Empty(t, h.cc.projects, "no follow, no deploy key") },
 		},
 		{
+			// An OAuth project builds through CircleCI's webhook: once `--stop`
+			// removed it, the synthetic trigger CircleCI's API still lists
+			// for the implicit OAuth definition builds nothing, and the
+			// repository is no orphan.
+			name: "circleci: an OAuth trigger without CircleCI's webhook is no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				h.cc.addOAuth(owner, name)
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Equal(t, "no CircleCI pipeline", res.Step(StepCircleCI).Summary)
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+			},
+		},
+		{
+			// Webhooks this identity cannot read leave the OAuth trigger to
+			// say it, and the summary says so.
+			name: "circleci: unreadable webhooks fall back to the OAuth trigger", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.hooksStatus = http.StatusNotFound
+				h.cc.addOAuth(owner, name)
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Contains(t, res.Step(StepCircleCI).Summary, "the webhooks are not readable by this identity")
+				require.True(t, res.Converged)
+			},
+		},
+		{
+			// With a pipeline, an OAuth trigger without CircleCI's webhook is
+			// no OAuth follow: --migrate removed it, nothing builds.
+			name: "circleci: an OAuth-only project without CircleCI's webhook is a missing pipeline", step: StepCircleCI,
+			seed: func(h *harness) {
+				h.gh.addRepo(owner, name)
+				h.cc.addOAuth(owner, name)
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineMissing, wantAfter: VerdictReported,
+		},
+		{
 			// A customer repository has no CircleCI pipeline of ours: an OAuth
 			// follow still triggered is the same noise as anywhere else.
 			name: "circleci: flavour customer built by an OAuth follow is an orphan", step: StepCircleCI, entry: customerEntryYAML,
@@ -3423,6 +3471,7 @@ func TestSteps(t *testing.T) {
 				r := h.gh.addRepo(owner, name)
 				delete(r.files, ".circleci/config.yml") // a configuration there would be built
 				delete(r.files, ".circleci/workflows.yml")
+				r.hooks = []*github.Hook{circleCIHook()}
 				h.cc.addOAuth(owner, name)
 			},
 			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
