@@ -19,7 +19,8 @@
 // front half and pushed as the first commit before protection), settings
 // baseline, team permissions, branch protection with the required checks on
 // the reported-only rule, CircleCI (check only: a GitHub App pipeline builds
-// the repository; nothing is written on CircleCI), webhooks,
+// the repository, or, where CircleCI has nothing to build, none does;
+// nothing is written on CircleCI), webhooks,
 // Renovate (check only), CODEOWNERS (a pull request), description
 // and visibility, labels (the owning team's team/<team>, created when
 // missing), lifecycle (archived → CircleCI's deploy key deleted, then
@@ -48,7 +49,10 @@
 // 18, giantswarm/klaus 19 (one of them a CODEOWNERS drift, which also lists
 // the open pull requests); the ruleset reads add two to each and the deploy
 // keys one. A planned change costs the same reads; a repair adds one write
-// per change.
+// per change. A repository CircleCI has nothing to build in reads no
+// pipeline files and no tag build, and its circleci step looks for CircleCI
+// statuses on the default branch's head and recent commits: up to six
+// reads.
 //
 // The reconciler workflow of giantswarm/github runs the steps under the App
 // identity, `devctl repo reconcile` runs them as the person, `devctl repo
@@ -160,6 +164,19 @@ const (
 	// pipeline every push builds twice. Advisory: the repository is built.
 	// The fix is the person's `devctl repo follow-circleci --migrate`.
 	FindingCircleCIOAuthFollow FindingKind = "circleci-oauth-follow"
+	// FindingCircleCIPipelineOrphaned: CircleCI has nothing to build in the
+	// repository — no .circleci/config.yml on the default branch, the
+	// configuration declared template content (gen.ci.templateContent), or
+	// a customer repository — yet a CircleCI pipeline still builds it: an
+	// enabled trigger of its own pipelines (the OAuth one, or a GitHub App
+	// one whose configuration and checkout are the repository), or CircleCI
+	// statuses on the default branch's recent commits (only CircleCI
+	// Pipeline without a configuration). Every push then gets a failing CircleCI status ("No
+	// configuration was found in your project"). Advisory: the repository is
+	// set up as declared, the noise is CircleCI's. The fix is the person's
+	// `devctl repo follow-circleci --stop`, which deletes the project's
+	// triggers with their CircleCI login.
+	FindingCircleCIPipelineOrphaned FindingKind = "circleci-pipeline-orphaned"
 	// FindingCircleCIWebhookMissing was the finding of an OAuth follow
 	// without CircleCI's webhook.
 	//
@@ -225,7 +242,7 @@ const (
 func (k FindingKind) Advisory() bool {
 	switch k {
 	case FindingDefaultIcon, FindingForeignRuleset, FindingDeclaredRulesetMissing, FindingRulesetsNotEnabled, FindingOpenPullRequests,
-		FindingCircleCIOAuthFollow:
+		FindingCircleCIOAuthFollow, FindingCircleCIPipelineOrphaned:
 		return true
 	}
 	return false

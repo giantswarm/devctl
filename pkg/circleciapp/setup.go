@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-github/v93/github"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
+	"github.com/giantswarm/devctl/v8/pkg/releasewait"
 	"github.com/giantswarm/devctl/v8/pkg/reposetup/reconcile"
 )
 
@@ -30,8 +31,14 @@ type GitHub interface {
 	CircleCIStatuses(ctx context.Context, owner, repo, ref string) ([]*github.RepoStatus, error)
 	// HasConfig says whether ref carries .circleci/config.yml.
 	HasConfig(ctx context.Context, owner, repo, ref string) (bool, error)
+	// HasFile says whether ref carries path.
+	HasFile(ctx context.Context, owner, repo, ref, path string) (bool, error)
 	// CommitSHA returns the commit ref points at.
 	CommitSHA(ctx context.Context, owner, repo, ref string) (string, error)
+	// TemplateContent says the repository's team-file entry declares its
+	// .circleci/config.yml template content (gen.ci.templateContent); false
+	// for a repository no team file declares.
+	TemplateContent(ctx context.Context, owner, repo string) (bool, error)
 }
 
 // NewGitHub is the GitHub of a go-github client.
@@ -81,11 +88,25 @@ func (g gitHub) CommitSHA(ctx context.Context, owner, repo, ref string) (string,
 }
 
 func (g gitHub) HasConfig(ctx context.Context, owner, repo, ref string) (bool, error) {
-	_, _, resp, err := g.c.Repositories.GetContents(ctx, owner, repo, circleciclient.ConfigFile, &github.RepositoryContentGetOptions{Ref: ref})
+	return g.HasFile(ctx, owner, repo, ref, circleciclient.ConfigFile)
+}
+
+func (g gitHub) HasFile(ctx context.Context, owner, repo, ref, path string) (bool, error) {
+	_, _, resp, err := g.c.Repositories.GetContents(ctx, owner, repo, path, &github.RepositoryContentGetOptions{Ref: ref})
 	if resp != nil && resp.StatusCode == 404 {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// TemplateContent reads the entry from giantswarm/github's team files, as
+// devctl pr wait does (releasewait.TeamFileEntries).
+func (g gitHub) TemplateContent(ctx context.Context, owner, repo string) (bool, error) {
+	fields, found, err := releasewait.TeamFileEntries{GitHub: g.c}.FindEntry(ctx, owner, repo)
+	if err != nil {
+		return false, err
+	}
+	return found && fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.TemplateContent, nil
 }
 
 func (g gitHub) CircleCIStatuses(ctx context.Context, owner, repo, ref string) ([]*github.RepoStatus, error) {

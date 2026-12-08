@@ -12,6 +12,14 @@ import (
 // CircleCI job: "ci/circleci: <job name>".
 const CircleCIContextPrefix = "ci/circleci: "
 
+// CircleCIPipelineContext is the status context CircleCI posts for a
+// pipeline that did not start a job: the "No configuration was found in
+// your project" error of a repository CircleCI is triggered for without a
+// .circleci/config.yml. It names no job, so it is no job's status for the
+// steps that read jobs, but it is CircleCI's all the same for the circleci
+// step's orphan check (circleCIOrphan).
+const CircleCIPipelineContext = "CircleCI Pipeline"
+
 // AlignFilesBranch is the branch giantswarm/github's align-files action
 // pushes a repository's generated files to and opens its pull request from.
 const AlignFilesBranch = "teams-alignment-branch"

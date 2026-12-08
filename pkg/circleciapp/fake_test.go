@@ -31,6 +31,8 @@ type fakeCircleCI struct {
 	// read with 403.
 	setupWorkflows  bool
 	settingsRefused bool
+	// failTriggers answers the trigger read of that definition with a 502.
+	failTriggers string
 	// failReads answers that many pipeline reads with a 502 first.
 	failReads int
 	// oauthJobs are the jobs an OAuth status links, by number, with the
@@ -98,6 +100,9 @@ func (f *fakeCircleCI) CreatePipelineDefinition(_ context.Context, _ string, def
 }
 
 func (f *fakeCircleCI) ListTriggers(_ context.Context, _, definitionID string) ([]circleciclient.Trigger, error) {
+	if definitionID == f.failTriggers {
+		return nil, clientError(502)
+	}
 	return f.triggers[definitionID], nil
 }
 
@@ -109,6 +114,9 @@ func (f *fakeCircleCI) CreateTrigger(_ context.Context, _, definitionID string, 
 }
 
 func (f *fakeCircleCI) DeleteTrigger(_ context.Context, _, triggerID string) error {
+	if f.forbidden {
+		return forbidden()
+	}
 	for d, ts := range f.triggers {
 		for i, t := range ts {
 			if t.ID == triggerID {
@@ -201,6 +209,10 @@ type fakeGitHub struct {
 	release  *github.RepositoryRelease
 	statuses []*github.RepoStatus
 	noConfig bool
+	// templateContent is the entry's gen.ci.templateContent.
+	templateContent bool
+	// files are the default branch's files besides .circleci/config.yml.
+	files    map[string]bool
 	releases []*github.RepositoryRelease
 	// head are the statuses of the default branch's head; statuses those
 	// of every other ref (the release tags).
@@ -215,6 +227,14 @@ func (g *fakeGitHub) Repository(context.Context, string, string) (int64, string,
 
 func (g *fakeGitHub) HasConfig(context.Context, string, string, string) (bool, error) {
 	return !g.noConfig, nil
+}
+
+func (g *fakeGitHub) HasFile(_ context.Context, _, _, _, path string) (bool, error) {
+	return g.files[path], nil
+}
+
+func (g *fakeGitHub) TemplateContent(context.Context, string, string) (bool, error) {
+	return g.templateContent, nil
 }
 
 func (g *fakeGitHub) CommitSHA(_ context.Context, _, _, ref string) (string, error) {

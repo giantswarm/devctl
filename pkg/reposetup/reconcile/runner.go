@@ -32,10 +32,12 @@ func lifecycleOver(lifecycle string) bool {
 
 // flavourCustomer is the gen.flavours value of a customer repository: its
 // branch protection and default branch are the customer's own flow and it
-// has no CircleCI pipeline of ours. The protection, circleci, codeowners and
-// release steps are skipped on it and its default branch is never renamed;
-// protection: baseline opts it into the protection step. Settings,
-// permissions, renovate, metadata, lifecycle and catalog run as declared.
+// has no CircleCI pipeline of ours. The protection, codeowners and release
+// steps are skipped on it and its default branch is never renamed;
+// protection: baseline opts it into the protection step. The circleci step
+// only looks for a CircleCI pipeline that builds it all the same
+// (circleCIOrphan). Settings, permissions, renovate, metadata, lifecycle and
+// catalog run as declared.
 const flavourCustomer = reposetup.FlavourCustomer
 
 // flavourFork is the gen.flavours value of a fork line: the repository
@@ -439,8 +441,9 @@ func (r *Runner) runStep(ctx context.Context, s *run, step Step, sr *StepResult)
 }
 
 // skipReason says why step does not run in the current state, or "". The
-// circleci and release steps apply to a repository with a pipeline only,
-// which is read from the repository once (hasPipeline).
+// release step applies to a repository with a pipeline only, which is read
+// from the repository once (hasPipeline, noPipelineReason); the circleci
+// step runs without one too, and looks for an orphaned pipeline instead.
 func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, error) {
 	if step == StepCreate {
 		return "", nil
@@ -470,7 +473,9 @@ func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, err
 			if s.fields.Protection != reposetup.ProtectionBaseline {
 				return "flavour " + flavourCustomer, nil
 			}
-		case StepCircleCI, StepCodeowners, StepRelease:
+		case StepCodeowners, StepRelease:
+			// The circleci step runs: it looks for a CircleCI pipeline that
+			// builds the repository all the same (circleCIOrphan).
 			return "flavour " + flavourCustomer, nil
 		}
 	}
@@ -489,20 +494,36 @@ func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, err
 			return "the scaffold step failed: the scaffold comes first", nil
 		}
 	}
-	switch step {
-	case StepCircleCI, StepRelease:
-		pipeline, err := r.hasPipeline(ctx, s)
-		if err != nil {
-			return "", err
-		}
-		if !pipeline {
-			if templateContent(s.fields) {
-				return "no CircleCI pipeline: .circleci/config.yml is template content (gen.ci.templateContent)", nil
-			}
-			return "no CircleCI pipeline", nil
-		}
+	if step == StepRelease {
+		// The circleci step runs without a pipeline too: it looks for a
+		// CircleCI pipeline that builds the repository all the same
+		// (circleCIOrphan). A release CircleCI has nothing to build for is
+		// not verified.
+		return r.noPipelineReason(ctx, s)
 	}
 	return "", nil
+}
+
+// noPipelineReason says why CircleCI has nothing to build in the
+// repository, or "" when it has a pipeline (hasPipeline): a customer
+// repository has no CircleCI pipeline of ours, and a repository without one
+// says whether its configuration is template content. The release step is
+// skipped for the reason; the circleci step reads it as its summary when no
+// CircleCI pipeline builds the repository all the same.
+func (r *Runner) noPipelineReason(ctx context.Context, s *run) (string, error) {
+	if s.hasFlavour(flavourCustomer) {
+		return "flavour " + flavourCustomer, nil
+	}
+	pipeline, err := r.hasPipeline(ctx, s)
+	switch {
+	case err != nil:
+		return "", err
+	case pipeline:
+		return "", nil
+	case templateContent(s.fields):
+		return "no CircleCI pipeline: .circleci/config.yml is template content (gen.ci.templateContent)", nil
+	}
+	return "no CircleCI pipeline", nil
 }
 
 // plan records a change: in check mode as what a repair would do, in repair

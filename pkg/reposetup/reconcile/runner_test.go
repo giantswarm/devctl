@@ -1951,8 +1951,9 @@ func TestSteps(t *testing.T) {
 		{
 			// A configuration repository, or one released by GitHub Actions,
 			// has no .circleci/config.yml and declares no generated pipeline:
-			// CircleCI has nothing to build, so neither step reads CircleCI
-			// or reports a missing pipeline or tag build.
+			// CircleCI has nothing to build, so neither step reports a
+			// missing pipeline or tag build; the circleci step finds no
+			// CircleCI project still building it and stays skipped.
 			name: "circleci: a repository without a pipeline is not read, its release not verified", step: StepCircleCI,
 			entry: configurationEntryYAML,
 			seed: func(h *harness) {
@@ -2020,8 +2021,10 @@ func TestSteps(t *testing.T) {
 			// Generated CI without a CircleCI job is GitHub Actions only:
 			// gen.ci.generate: true declares no pipeline the CircleCI
 			// generator writes, so the branch decides, and a branch without
-			// .circleci/config.yml has none. Neither step reads CircleCI, and
-			// a project that exists is left as it is.
+			// .circleci/config.yml has none. The release is not verified; the
+			// circleci step only looks for a CircleCI pipeline that builds the
+			// repository all the same, and a project still triggered is the
+			// advisory orphan finding, left as it is.
 			name: "circleci: generated CI without a CircleCI job is no pipeline", step: StepCircleCI, existing: true,
 			entry: actionsOnlyEntryYAML,
 			seed: func(h *harness) {
@@ -2030,7 +2033,7 @@ func TestSteps(t *testing.T) {
 				delete(r.files, ".circleci/workflows.yml")
 				r.release, r.releaseAt = "v0.1.0", time.Now().Add(-time.Hour)
 			},
-			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			wantCheck: VerdictSkipped, wantAfter: VerdictReported,
 			verify: func(t *testing.T, h *harness, _ *Result) {
 				res := h.run(ModeCheck, false, StepCircleCI, StepRelease)
 				for _, step := range []Step{StepCircleCI, StepRelease} {
@@ -2040,11 +2043,207 @@ func TestSteps(t *testing.T) {
 				}
 				require.Empty(t, res.Step(StepRelease).Findings, "a release CircleCI never built is no missed tag build")
 
-				h.cc.addOAuth(owner, name) // a project followed earlier
+				h.cc.addOAuth(owner, name) // a project followed earlier, still triggered
 				res = h.run(ModeRepair, false, StepCircleCI, StepRelease)
-				require.Equal(t, VerdictSkipped, res.Step(StepCircleCI).Verdict, "%+v", res.Step(StepCircleCI))
+				sr := res.Step(StepCircleCI)
+				require.Equal(t, VerdictReported, sr.Verdict, "%+v", sr)
+				require.Len(t, sr.Findings, 1)
+				require.Equal(t, FindingCircleCIPipelineOrphaned, sr.Findings[0].Kind)
+				require.True(t, sr.Findings[0].Advisory)
+				require.Equal(t, VerdictSkipped, res.Step(StepRelease).Verdict, "%+v", res.Step(StepRelease))
+				require.True(t, res.Converged, "the orphan is advisory")
 				require.Empty(t, h.mutations(), "a project of a repository without a pipeline is left as it is")
+				require.Empty(t, h.cc.mutations)
 			},
+		},
+		{
+			// giantswarm/github's case: a configuration repository without
+			// .circleci/config.yml, which an OAuth follow still builds.
+			// CircleCI posts the "CircleCI Pipeline" error status as the
+			// follower on every push: no job context, CircleCI's all the
+			// same. The orphan is advisory and the run converges.
+			name: "circleci: without a client, a person's CircleCI Pipeline status on a repository without a pipeline is an orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.refStatuses = map[string][]fakeStatus{"main": {{context: CircleCIPipelineContext, state: "error", creator: "pipo02mix", at: time.Now()}}}
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				sr := res.Step(StepCircleCI)
+				require.Equal(t, "no CircleCI pipeline; CircleCI builds it all the same", sr.Summary)
+				require.Len(t, sr.Findings, 1)
+				f := sr.Findings[0]
+				require.True(t, f.Advisory)
+				require.Contains(t, f.Message, "CircleCI Pipeline")
+				require.Contains(t, f.Message, "pipo02mix")
+				require.Contains(t, f.Fix, "devctl repo follow-circleci "+owner+"/"+name+" --stop")
+				require.True(t, res.Converged, "the orphan is advisory")
+				require.Equal(t, VerdictSkipped, h.run(ModeCheck, false, StepRelease).Step(StepRelease).Verdict, "the release is not verified")
+				require.Empty(t, h.mutations())
+			},
+		},
+		{
+			// The GitHub App's CircleCI Pipeline status on a repository
+			// without a pipeline is an orphan too: an App pipeline still
+			// triggered.
+			name: "circleci: without a client, the App's CircleCI status on a repository without a pipeline is an orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.refStatuses = map[string][]fakeStatus{"main": {{context: CircleCIPipelineContext, state: "error", creator: CircleCIAppLogin, at: time.Now()}}}
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				f := res.Step(StepCircleCI).Findings[0]
+				require.Contains(t, f.Message, CircleCIAppLogin)
+				require.True(t, res.Converged)
+			},
+		},
+		{
+			// A repository that left CircleCI keeps its old builds' job
+			// statuses: without a configuration only CircleCI Pipeline, the
+			// status of a pipeline that found none, is an orphan's.
+			name: "circleci: without a client, an old CircleCI job status on a repository without a pipeline is no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.addStatus("main", "go-build", "success", "w1", CircleCIAppLogin, time.Now().Add(-24*time.Hour))
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Equal(t, "no CircleCI pipeline", res.Step(StepCircleCI).Summary)
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+			},
+		},
+		{
+			// A live orphan posts on every push: the latest release, whose
+			// tag keeps the statuses of a pipeline long gone, is not read.
+			name: "circleci: without a client, CircleCI statuses on the latest release alone are no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.release, r.releaseAt = "v0.1.0", time.Now().Add(-time.Hour)
+				r.refStatuses = map[string][]fakeStatus{"v0.1.0": {{context: CircleCIPipelineContext, state: "error", creator: "pipo02mix", at: time.Now().Add(-time.Hour)}}}
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+				require.Zero(t, h.gh.reads("/repos/"+owner+"/"+name+"/releases/latest"), "the release is not read")
+			},
+		},
+		{
+			// CircleCI lets a GitHub App pipeline read another file than
+			// .circleci/config.yml: one the branch carries is a working
+			// pipeline, no orphan, whatever .circleci/config.yml says.
+			name: "circleci: an App pipeline reading a custom configuration the branch carries is no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.files[".circleci/build.yml"] = "version: 2.1\n"
+				h.cc.addCustomApp(owner, name, ".circleci/build.yml")
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Equal(t, "no CircleCI pipeline", res.Step(StepCircleCI).Summary)
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+			},
+		},
+		{
+			// The same pipeline once its file is gone builds nothing: an
+			// orphan.
+			name: "circleci: an App pipeline reading a custom configuration the branch lacks is an orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				h.cc.addCustomApp(owner, name, ".circleci/build.yml")
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+		},
+		{
+			// A GitHub App pipeline reading its configuration from another
+			// repository builds this one without a configuration of its own:
+			// a shared pipeline, no orphan.
+			name: "circleci: a shared App pipeline from another repository's configuration is no orphan", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				h.cc.addSharedApp(owner, name, "999")
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				require.Equal(t, "no CircleCI pipeline", res.Step(StepCircleCI).Summary)
+				require.Empty(t, res.Step(StepCircleCI).Findings)
+			},
+		},
+		{
+			// No CircleCI status anywhere: nothing builds the repository, and
+			// the step reads as the skip it always was.
+			name: "circleci: without a client, a repository without a pipeline and without CircleCI statuses stays skipped", step: StepCircleCI,
+			entry: configurationEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml")
+				delete(r.files, ".circleci/workflows.yml")
+				r.refStatuses = map[string][]fakeStatus{"main": {{context: "semantic-pull-request", state: "success", creator: "alice", at: time.Now()}}}
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				sr := res.Step(StepCircleCI)
+				require.Equal(t, "no CircleCI pipeline", sr.Summary)
+				require.Empty(t, sr.Findings)
+				require.True(t, res.Converged)
+			},
+		},
+		{
+			// A template repository's configuration is content, whatever the
+			// branch carries: an App pipeline that builds it all the same is
+			// an orphan, and the branch is still not read.
+			name: "circleci: template content built by a triggered App pipeline is an orphan", step: StepCircleCI, existing: true,
+			entry: templateContentEntryYAML,
+			seed: func(h *harness) {
+				h.gh.addRepo(owner, name)
+				h.cc.addApp(owner, name)
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				sr := res.Step(StepCircleCI)
+				require.Equal(t, "no CircleCI pipeline: .circleci/config.yml is template content (gen.ci.templateContent); CircleCI builds it all the same", sr.Summary)
+				require.Contains(t, sr.Findings[0].Message, "build (GitHub App)")
+				require.True(t, res.Converged)
+				require.Zero(t, h.gh.reads("/repos/"+owner+"/"+name+"/contents/"+circleCIConfig), "the declaration decides, the branch is not read")
+				require.Empty(t, h.cc.mutations)
+			},
+		},
+		{
+			// The statuses path reads template content the same way.
+			name: "circleci: without a client, template content with CircleCI statuses is an orphan", step: StepCircleCI, existing: true,
+			entry: templateContentEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				r.addStatus("main", "go-build", "success", "w1", CircleCIAppLogin, time.Now())
+				h.runner.CircleCI = nil
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
 		},
 		{
 			// The reconciler validates a declared repository's entry as an
@@ -3215,6 +3414,25 @@ func TestSteps(t *testing.T) {
 			seed:      func(h *harness) { h.gh.addRepo(owner, name) },
 			wantCheck: VerdictSkipped, wantAfter: VerdictSkipped,
 			verify: func(t *testing.T, h *harness, _ *Result) { require.Empty(t, h.cc.projects, "no follow, no deploy key") },
+		},
+		{
+			// A customer repository has no CircleCI pipeline of ours: an OAuth
+			// follow still triggered is the same noise as anywhere else.
+			name: "circleci: flavour customer built by an OAuth follow is an orphan", step: StepCircleCI, entry: customerEntryYAML,
+			seed: func(h *harness) {
+				r := h.gh.addRepo(owner, name)
+				delete(r.files, ".circleci/config.yml") // a configuration there would be built
+				delete(r.files, ".circleci/workflows.yml")
+				h.cc.addOAuth(owner, name)
+			},
+			wantCheck: VerdictReported, wantFinding: FindingCircleCIPipelineOrphaned, wantAfter: VerdictReported,
+			verify: func(t *testing.T, h *harness, res *Result) {
+				sr := res.Step(StepCircleCI)
+				require.Equal(t, "flavour customer; CircleCI builds it all the same", sr.Summary)
+				require.Contains(t, sr.Findings[0].Message, "(OAuth)")
+				require.True(t, res.Converged)
+				require.Empty(t, h.cc.mutations)
+			},
 		},
 		{
 			name: "codeowners: flavour customer gets no CODEOWNERS pull request", step: StepCodeowners, entry: customerEntryYAML,

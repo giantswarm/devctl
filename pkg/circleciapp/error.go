@@ -12,6 +12,17 @@ func IsProjectNotFound(err error) bool {
 	return microerror.Cause(err) == projectNotFoundError
 }
 
+var hasConfigError = &microerror.Error{
+	Kind: "hasConfigError",
+}
+
+// IsHasConfig asserts hasConfigError: Stop refused a repository whose
+// default branch carries a CircleCI configuration that is not declared
+// template content.
+func IsHasConfig(err error) bool {
+	return microerror.Cause(err) == hasConfigError
+}
+
 var noConfigError = &microerror.Error{
 	Kind: "noConfigError",
 }
