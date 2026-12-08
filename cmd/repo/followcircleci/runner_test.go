@@ -138,6 +138,8 @@ type fakeRepoState struct {
 	// keysRefused answers the deploy keys list with 403, as for a login
 	// without the administration permission.
 	keysRefused bool
+	// deleteKeyRefused answers the deploy key delete with 403.
+	deleteKeyRefused bool
 	// failHookDelete answers the webhook delete with a 502.
 	failHookDelete bool
 	deleted        []string
@@ -185,6 +187,9 @@ func (g fakeGitHub) CircleCIDeployKeys(context.Context, string, string) ([]*gith
 }
 
 func (g fakeGitHub) DeleteKey(_ context.Context, _, _ string, id int64) error {
+	if g.repo.deleteKeyRefused {
+		return githubError(http.StatusForbidden)
+	}
 	g.repo.keys = nil
 	g.repo.deleted = append(g.repo.deleted, fmt.Sprintf("key %d", id))
 	return nil
@@ -340,6 +345,19 @@ func TestRunStop(t *testing.T) {
 		require.Contains(t, out.String(), "giantswarm/github: no enabled CircleCI trigger or webhook, nothing to stop; deploy keys not checked")
 		require.NotContains(t, out.String(), "webhook or deploy key")
 		require.NotContains(t, out.String(), "deploy key not removed", "a no-op warns of no key it never saw")
+	})
+	t.Run("a refused key delete on a no-op names the key as staying", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{}
+		state := followed()
+		state.hooks = nil
+		state.deleteKeyRefused = true
+		gh := fakeGitHub{noConfig: true, repo: state}
+		require.NoError(t, stopping(gh, ci, &out).run(context.Background(), "giantswarm/github"))
+		require.Empty(t, state.deleted)
+		require.Contains(t, out.String(), "CircleCI's deploy key not removed: GitHub refused deleting the deploy key 172066078")
+		require.Contains(t, out.String(), "giantswarm/github: no enabled CircleCI trigger or webhook, nothing to stop; CircleCI's deploy key stays")
+		require.NotContains(t, out.String(), "deploy keys not checked")
 	})
 	t.Run("deletes the App trigger and stops the OAuth follow", func(t *testing.T) {
 		var out bytes.Buffer

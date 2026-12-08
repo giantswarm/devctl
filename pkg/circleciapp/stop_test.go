@@ -200,6 +200,7 @@ func TestStopKeepsAWorkingCustomConfigPipeline(t *testing.T) {
 	require.Len(t, result.Kept, 1)
 	require.Empty(t, ci.writes)
 	require.Empty(t, gh.deleted, "the deploy key stays beside the working pipeline")
+	require.True(t, result.KeysUnread, "a kept no-op warns of no key it never listed")
 
 	gh.files = nil
 	result, err = Stop(context.Background(), ci, gh, "giantswarm", "sample")
