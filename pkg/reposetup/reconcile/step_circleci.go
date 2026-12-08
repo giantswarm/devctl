@@ -42,7 +42,18 @@ const CircleCIAppLogin = "circleci-app[bot]"
 // stops building when that person leaves. A person's statuses beside the
 // App's on the default branch's first build (firstBuild) are the follow's
 // that created the project, no OAuth trigger.
+//
+// A repository CircleCI has nothing to build in (noPipelineReason) is
+// checked the other way round: that no CircleCI pipeline builds it all the
+// same (circleCIOrphan).
 func (r *Runner) stepCircleCI(ctx context.Context, s *run, sr *StepResult) error {
+	reason, err := r.noPipelineReason(ctx, s)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return r.circleCIOrphan(ctx, s, sr, reason)
+	}
 	if r.CircleCI != nil {
 		return r.circleCIDefinitions(ctx, s, sr)
 	}
@@ -162,6 +173,132 @@ func (r *Runner) circleCIFromStatuses(ctx context.Context, s *run, sr *StepResul
 	return nil
 }
 
+// circleCIOrphan is the circleci step of a repository CircleCI has nothing
+// to build in, reason the step's summary (noPipelineReason): no
+// .circleci/config.yml on the default branch, a configuration that is
+// template content, a customer repository. A CircleCI pipeline that builds
+// it all the same posts a failing status on every push ("No configuration
+// was found in your project"), and is the advisory
+// FindingCircleCIPipelineOrphaned, fixed by the person's `devctl repo
+// follow-circleci --stop`. Nothing is written.
+//
+// With a CircleCI client the project's pipeline definitions are read: any
+// enabled trigger, of a GitHub App or an OAuth definition, builds the
+// repository; a project CircleCI does not know, or refuses, builds nothing
+// the run can see. Without one the CircleCI statuses say it, read where the
+// circleci step reads them (recentStatuses), any status of CircleCI's
+// (isCircleCIContext) from any poster, the App or a person. When nothing
+// builds it the step stays skipped as before, the reason its summary: a
+// repository without a pipeline converges as it did, and a read GitHub or
+// CircleCI refuses is named in the summary, not reported.
+func (r *Runner) circleCIOrphan(ctx context.Context, s *run, sr *StepResult, reason string) error {
+	var builds, unread string
+	var err error
+	if r.CircleCI != nil {
+		builds, unread, err = r.orphanFromDefinitions(ctx, s)
+	} else {
+		builds, unread, err = r.orphanFromStatuses(ctx, s)
+	}
+	if err != nil {
+		return err
+	}
+	if builds == "" {
+		sr.Verdict = VerdictSkipped
+		sr.Summary = reason
+		if unread != "" {
+			sr.Summary += "; " + unread
+		}
+		return nil
+	}
+	s.report(sr, FindingCircleCIPipelineOrphaned,
+		fmt.Sprintf("CircleCI has nothing to build in %s (%s), yet %s: every push gets a failing CircleCI status", s.slug(), reason, builds),
+		stopCircleCIFix(s.slug()))
+	sr.Summary = reason + "; CircleCI builds it all the same"
+	return nil
+}
+
+// stopCircleCIFix is the fix of FindingCircleCIPipelineOrphaned.
+func stopCircleCIFix(slug string) string {
+	return fmt.Sprintf("`devctl repo follow-circleci %s --stop` as a member of the owning team: it deletes the enabled triggers of the repository's CircleCI project with your CircleCI login (devctl auth login --circleci-only, Write access), so CircleCI stops building it; it refuses while the default branch carries %s that is not declared template content (gen.ci.templateContent)", slug, circleCIConfig)
+}
+
+// orphanFromDefinitions is circleCIOrphan read through CircleCI: builds
+// names the definitions with an enabled trigger, empty when there is none;
+// unread says CircleCI refused a read.
+func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unread string, err error) {
+	refused := func(err error) bool { return circleciclient.IsForbidden(err) || circleciclient.IsNotFound(err) }
+	project, err := r.CircleCI.GetProject(ctx, s.owner, s.name)
+	switch {
+	case circleciclient.IsNotFound(err):
+		return "", "", nil
+	case circleciclient.IsForbidden(err):
+		return "", "CircleCI refused the project, not checked for a pipeline that builds it", nil
+	case err != nil:
+		return "", "", err
+	}
+	defs, err := r.CircleCI.ListPipelineDefinitions(ctx, project.ID)
+	switch {
+	case refused(err):
+		return "", "CircleCI refused the project's pipelines, not checked for one that builds it", nil
+	case err != nil:
+		return "", "", err
+	}
+	var triggered []string
+	for _, d := range defs {
+		triggers, err := r.CircleCI.ListTriggers(ctx, project.ID, d.ID)
+		switch {
+		case refused(err):
+			return "", fmt.Sprintf("CircleCI refused the triggers of the pipeline %s, not checked for one that builds it", d.Name), nil
+		case err != nil:
+			return "", "", err
+		}
+		if !slices.ContainsFunc(triggers, func(t circleciclient.Trigger) bool { return !t.Disabled }) {
+			continue
+		}
+		kind := "OAuth"
+		if d.GitHubApp() {
+			kind = "GitHub App"
+		}
+		triggered = append(triggered, fmt.Sprintf("%s (%s)", d.Name, kind))
+	}
+	if len(triggered) == 0 {
+		return "", "", nil
+	}
+	return "its CircleCI project triggers the pipeline " + strings.Join(triggered, ", "), "", nil
+}
+
+// orphanFromStatuses is circleCIOrphan read from GitHub: builds names where
+// CircleCI's statuses were found and who posted them, empty when none was;
+// unread names what GitHub refused when none was found.
+func (r *Runner) orphanFromStatuses(ctx context.Context, s *run) (builds, unread string, err error) {
+	statuses, where, src, err := r.recentStatuses(ctx, s, isCircleCIContext)
+	if err != nil {
+		return "", "", err
+	}
+	if len(statuses) == 0 {
+		if len(src.refused) > 0 {
+			unread = "GitHub refused " + strings.Join(src.refused, ", ") + ", not checked for a CircleCI pipeline that builds it"
+		}
+		return "", unread, nil
+	}
+	var contexts, posters []string
+	for _, st := range statuses {
+		if c := st.GetContext(); !slices.Contains(contexts, c) {
+			contexts = append(contexts, c)
+		}
+		if login := st.GetCreator().GetLogin(); login != "" && !slices.Contains(posters, login) {
+			posters = append(posters, login)
+		}
+	}
+	slices.Sort(contexts)
+	slices.Sort(posters)
+	builds = fmt.Sprintf("%s carries CircleCI statuses (%s)", where, strings.Join(contexts, ", "))
+	if len(posters) > 0 {
+		builds += " posted by " + strings.Join(posters, ", ")
+	}
+	return builds, "", nil
+}
+
 // recentCommits is how many commits of the default branch the circleci step
 // reads for CircleCI statuses without a client: a commit pushed seconds ago
 // has none yet, and neither has a [skip ci] commit.
@@ -197,8 +334,16 @@ type statusSources struct {
 // stopped leaves an OAuth follow's statuses, which read as the advisory
 // circleci-oauth-follow.
 func (r *Runner) recentCircleCIStatuses(ctx context.Context, s *run) ([]*github.RepoStatus, string, statusSources, error) {
+	return r.recentStatuses(ctx, s, isCircleCIJobContext)
+}
+
+// recentStatuses is recentCircleCIStatuses with the statuses whose context
+// match keeps: CircleCI's job statuses (isCircleCIJobContext) for the
+// circleci step's verdict on a pipeline, any CircleCI status
+// (isCircleCIContext) for its orphan check.
+func (r *Runner) recentStatuses(ctx context.Context, s *run, match func(context string) bool) ([]*github.RepoStatus, string, statusSources, error) {
 	var src statusSources
-	statuses, err := r.circleCIStatuses(ctx, s, s.branch())
+	statuses, err := r.statusesOf(ctx, s, s.branch(), match)
 	if err != nil || len(statuses) > 0 {
 		src.built = s.branch()
 		return statuses, s.branch(), src, err
@@ -223,7 +368,7 @@ func (r *Runner) recentCircleCIStatuses(ctx context.Context, s *run) ([]*github.
 		if i == 0 || i >= recentCommits {
 			continue // the head is the branch's, read above
 		}
-		statuses, err := r.circleCIStatuses(ctx, s, c.GetSHA())
+		statuses, err := r.statusesOf(ctx, s, c.GetSHA(), match)
 		if err != nil || len(statuses) > 0 {
 			src.built = c.GetSHA()
 			return statuses, s.branch(), src, err
@@ -264,7 +409,7 @@ func (r *Runner) recentCircleCIStatuses(ctx context.Context, s *run) ([]*github.
 	// named as refused, not as read.
 	pulls := 0
 	for _, c := range candidates {
-		statuses, err := r.circleCIStatuses(ctx, s, c.ref)
+		statuses, err := r.statusesOf(ctx, s, c.ref, match)
 		switch {
 		case isForbidden(err):
 			src.refused = append(src.refused, "the statuses of "+c.where)
@@ -359,13 +504,39 @@ const circleCIStatusPages = 3
 // circleCIStatuses returns the CircleCI statuses of ref's commit
 // (ListCircleCIStatuses).
 func (r *Runner) circleCIStatuses(ctx context.Context, s *run, ref string) ([]*github.RepoStatus, error) {
-	return ListCircleCIStatuses(ctx, r.GitHub, s.owner, s.name, ref)
+	return r.statusesOf(ctx, s, ref, isCircleCIJobContext)
+}
+
+// statusesOf returns the statuses of ref's commit whose context match
+// keeps (listStatuses).
+func (r *Runner) statusesOf(ctx context.Context, s *run, ref string, match func(context string) bool) ([]*github.RepoStatus, error) {
+	return listStatuses(ctx, r.GitHub, s.owner, s.name, ref, match)
+}
+
+// isCircleCIJobContext says a status context is a CircleCI job's
+// (CircleCIContextPrefix).
+func isCircleCIJobContext(context string) bool {
+	return strings.HasPrefix(context, CircleCIContextPrefix)
+}
+
+// isCircleCIContext says a status context is CircleCI's: a job's
+// (isCircleCIJobContext), or a pipeline's that started none
+// (CircleCIPipelineContext).
+func isCircleCIContext(context string) bool {
+	return isCircleCIJobContext(context) || context == CircleCIPipelineContext
 }
 
 // ListCircleCIStatuses returns the CircleCI statuses of ref's commit in
 // owner/repo, newest first, as GitHub lists them; none for a ref GitHub does
 // not know.
 func ListCircleCIStatuses(ctx context.Context, gh *github.Client, owner, repo, ref string) ([]*github.RepoStatus, error) {
+	return listStatuses(ctx, gh, owner, repo, ref, isCircleCIJobContext)
+}
+
+// listStatuses returns the statuses of ref's commit in owner/repo whose
+// context match keeps, newest first, as GitHub lists them; none for a ref
+// GitHub does not know.
+func listStatuses(ctx context.Context, gh *github.Client, owner, repo, ref string, match func(context string) bool) ([]*github.RepoStatus, error) {
 	var out []*github.RepoStatus
 	opts := &github.ListOptions{PerPage: 100}
 	for range circleCIStatusPages {
@@ -377,7 +548,7 @@ func ListCircleCIStatuses(ctx context.Context, gh *github.Client, owner, repo, r
 			return nil, err
 		}
 		for _, st := range page {
-			if strings.HasPrefix(st.GetContext(), CircleCIContextPrefix) {
+			if match(st.GetContext()) {
 				out = append(out, st)
 			}
 		}

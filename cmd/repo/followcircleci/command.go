@@ -21,7 +21,8 @@ const (
 	shortDesc = "Set a repository up on a CircleCI GitHub App pipeline, as you"
 	longDesc  = `Set a repository up on a CircleCI GitHub App pipeline with your CircleCI
 login: the fix of the reconciler's finding circleci-pipeline-missing, and the
-step ` + "`devctl repo watch`" + ` takes for the creator of a new repository.
+step ` + "`devctl repo watch`" + ` takes for the creator of a new repository. With
+--stop it does the opposite: the fix of circleci-pipeline-orphaned.
 
 CircleCI has no service accounts, and the reconciler holds no CircleCI
 identity: the pipeline is created by a person. Afterwards nobody is
@@ -53,6 +54,19 @@ granted Write on the consent page: a Read-only login is refused on the first
 write. GitHub is read as devctl pr wait reads it: the devctl App login for
 giantswarm, your own gh login for every other owner.
 
+With --stop, instead of the set-up: every enabled trigger of the
+repository's CircleCI project is deleted, GitHub App and OAuth alike, so
+CircleCI stops building a repository it has nothing to build in -- no
+.circleci/config.yml on the default branch, or one the team-file entry
+declares template content (gen.ci.templateContent) -- and stops posting a
+failing "CircleCI Pipeline" status ("No configuration was found in your
+project") on every push. It refuses, before any write, a default branch
+that carries .circleci/config.yml not declared template content. A project
+CircleCI does not know, or one without an enabled trigger, is a no-op. It
+takes no --migrate, --pending, --wait or --timeout, and never follows a
+repository. The pipeline definitions stay; running the command without
+--stop sets the repository up again.
+
 With --pending, instead of one repository: every repository of your teams
 the inventory reports circleci-pipeline-missing for (giantswarm-repo-manager's
 list, scope mine; declared, in production, unarchived), set up without --migrate and
@@ -65,6 +79,7 @@ Examples:
   devctl repo follow-circleci my-service
   devctl repo follow-circleci --pending
   devctl repo follow-circleci giantswarm/my-service --migrate
+  devctl repo follow-circleci giantswarm/my-config-repo --stop
   devctl repo follow-circleci my-service --wait=false`
 )
 
@@ -86,6 +101,7 @@ type flag struct {
 	client.Flags
 	Migrate bool
 	Pending bool
+	Stop    bool
 	Wait    bool
 	Timeout time.Duration
 	// WaitSet says --wait or --timeout was given, which --pending refuses.
@@ -127,6 +143,7 @@ func newCommand(r *runner) *cobra.Command {
 	c.Flags().BoolVar(&f.Migrate, "migrate", false, "Also delete the OAuth pipeline's triggers, so a push builds once, on the GitHub App pipeline.")
 	c.Flags().BoolVar(&f.Wait, "wait", true, "Wait for the runs the command starts to settle; one repository only, --pending never waits.")
 	c.Flags().DurationVar(&f.Timeout, "timeout", defaultTimeout, "How long to wait for the runs; one repository only.")
+	c.Flags().BoolVar(&f.Stop, "stop", false, "Instead of setting the repository up, delete every enabled trigger of its CircleCI project, so CircleCI stops building a repository it has nothing to build in; refused while the default branch carries .circleci/config.yml that is not template content.")
 	c.Flags().BoolVar(&f.Pending, "pending", false, "Instead of one repository, set up every repository of your teams the inventory reports circleci-pipeline-missing for, without waiting for the runs.")
 	f.Init(c)
 	c.Flags().Lookup("output").Usage = "Output format with --pending: text, or json for the command's document (envelope, pending, repositories)."

@@ -57,6 +57,12 @@ func (r *runner) validate(args []string) error {
 	switch {
 	case r.flag.Pending && len(args) > 0:
 		return microerror.Maskf(invalidArgError, "--pending takes no repository")
+	case r.flag.Stop && r.flag.Pending:
+		return microerror.Maskf(invalidArgError, "--stop is for one repository, not --pending")
+	case r.flag.Stop && r.flag.Migrate:
+		return microerror.Maskf(invalidArgError, "--stop and --migrate exclude each other: --stop deletes every trigger, --migrate keeps the GitHub App pipeline's")
+	case r.flag.Stop && r.flag.WaitSet:
+		return microerror.Maskf(invalidArgError, "--stop starts no runs: --wait and --timeout do not apply")
 	case r.flag.Pending && r.flag.Migrate:
 		return microerror.Maskf(invalidArgError, "--migrate is for one repository, not --pending")
 	case r.flag.Pending && r.flag.WaitSet:
@@ -82,6 +88,9 @@ func (r *runner) run(ctx context.Context, arg string) error {
 	gh, ci, err := r.open(ctx, owner, warn)
 	if err != nil {
 		return microerror.Mask(err)
+	}
+	if r.flag.Stop {
+		return microerror.Mask(r.stop(ctx, gh, ci, owner, repo))
 	}
 	if r.flag.Wait {
 		var cancel context.CancelFunc
@@ -113,6 +122,30 @@ func (r *runner) run(ctx context.Context, arg string) error {
 			}
 		}
 		return microerror.Maskf(redError, "%s/%s is set up, and %s red: the pipeline is in place, the build failed", owner, repo, strings.Join(red, ", "))
+	}
+	return nil
+}
+
+// stop is --stop: CircleCI stops building owner/repo (circleciapp.Stop),
+// one line per trigger deleted, or one line on why there was none.
+func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp.CircleCI, owner, repo string) error {
+	result, err := circleciapp.Stop(ctx, ci, gh, owner, repo)
+	if result != nil {
+		for _, d := range result.Deleted {
+			fmt.Fprintf(r.stdout, "%s/%s: deleted the trigger %s of the pipeline %s (%s)\n", owner, repo, d.TriggerID, d.Definition.Name, d.Definition.ID)
+		}
+	}
+	switch {
+	case circleciclient.IsForbidden(err):
+		return microerror.Mask(authstore.CircleCIWriteRequired("CircleCI refused to delete the trigger"))
+	case err != nil:
+		return microerror.Mask(err)
+	case !result.ProjectFound:
+		fmt.Fprintf(r.stdout, "%s/%s: CircleCI knows no project, nothing to stop\n", owner, repo)
+	case len(result.Deleted) == 0:
+		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger, nothing to stop\n", owner, repo)
+	default:
+		fmt.Fprintf(r.stdout, "%s/%s: stopped: CircleCI no longer builds it\n", owner, repo)
 	}
 	return nil
 }

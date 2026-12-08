@@ -201,7 +201,9 @@ type fakeGitHub struct {
 	release  *github.RepositoryRelease
 	statuses []*github.RepoStatus
 	noConfig bool
-	releases []*github.RepositoryRelease
+	// templateContent is the entry's gen.ci.templateContent.
+	templateContent bool
+	releases        []*github.RepositoryRelease
 	// head are the statuses of the default branch's head; statuses those
 	// of every other ref (the release tags).
 	head []*github.RepoStatus
@@ -215,6 +217,10 @@ func (g *fakeGitHub) Repository(context.Context, string, string) (int64, string,
 
 func (g *fakeGitHub) HasConfig(context.Context, string, string, string) (bool, error) {
 	return !g.noConfig, nil
+}
+
+func (g *fakeGitHub) TemplateContent(context.Context, string, string) (bool, error) {
+	return g.templateContent, nil
 }
 
 func (g *fakeGitHub) CommitSHA(_ context.Context, _, _, ref string) (string, error) {

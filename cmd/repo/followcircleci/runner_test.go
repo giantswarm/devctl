@@ -69,7 +69,13 @@ func (f *fakeCircleCI) CreateTrigger(_ context.Context, _, _ string, t circlecic
 	return &t, nil
 }
 
-func (f *fakeCircleCI) DeleteTrigger(context.Context, string, string) error { return nil }
+func (f *fakeCircleCI) DeleteTrigger(_ context.Context, _, triggerID string) error {
+	if f.refuse != 0 {
+		return apiError(f.refuse)
+	}
+	f.writes = append(f.writes, "delete "+triggerID)
+	return nil
+}
 
 func (f *fakeCircleCI) RunPipeline(_ context.Context, _, _, _ string, ref circleciclient.Ref) (*circleciclient.Pipeline, error) {
 	f.writes = append(f.writes, "run "+ref.String())
@@ -101,14 +107,21 @@ func apiError(code int) error {
 	return err
 }
 
-type fakeGitHub struct{}
+type fakeGitHub struct {
+	// noConfig: the default branch carries no .circleci/config.yml.
+	noConfig bool
+}
 
 func (fakeGitHub) Repository(context.Context, string, string) (int64, string, error) {
 	return 42, "main", nil
 }
 
-func (fakeGitHub) HasConfig(context.Context, string, string, string) (bool, error) {
-	return true, nil
+func (g fakeGitHub) HasConfig(context.Context, string, string, string) (bool, error) {
+	return !g.noConfig, nil
+}
+
+func (fakeGitHub) TemplateContent(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 
 func (fakeGitHub) CommitSHA(_ context.Context, _, _, ref string) (string, error) {
@@ -130,12 +143,16 @@ func (fakeGitHub) CircleCIStatuses(context.Context, string, string, string) ([]*
 }
 
 func newRunner(ci *fakeCircleCI, out *bytes.Buffer) *runner {
+	return newRunnerOn(fakeGitHub{}, ci, out)
+}
+
+func newRunnerOn(gh fakeGitHub, ci *fakeCircleCI, out *bytes.Buffer) *runner {
 	return &runner{
 		flag:   &flag{Wait: true, Timeout: time.Minute},
 		stdout: out,
 		stderr: out,
 		open: func(context.Context, string, func(string)) (circleciapp.GitHub, circleciapp.CircleCI, error) {
-			return fakeGitHub{}, ci, nil
+			return gh, ci, nil
 		},
 		sleep: func(context.Context, time.Duration) error { return nil },
 	}
@@ -185,4 +202,56 @@ func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*cir
 
 func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
 	return &s, nil
+}
+
+func TestRunStop(t *testing.T) {
+	stopping := func(gh fakeGitHub, ci *fakeCircleCI, out *bytes.Buffer) *runner {
+		r := newRunnerOn(gh, ci, out)
+		r.flag.Stop = true
+		return r
+	}
+	t.Run("deletes every enabled trigger of a repository without configuration", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true}
+		require.NoError(t, stopping(fakeGitHub{noConfig: true}, ci, &out).run(context.Background(), "giantswarm/github"))
+		require.Equal(t, []string{"delete implicit", "delete on"}, ci.writes)
+		require.Contains(t, out.String(), "giantswarm/github: stopped: CircleCI no longer builds it")
+	})
+	t.Run("nothing enabled: nothing to stop", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{}
+		require.NoError(t, stopping(fakeGitHub{noConfig: true}, ci, &out).run(context.Background(), "github"))
+		require.Empty(t, ci.writes)
+		require.Contains(t, out.String(), "no enabled CircleCI trigger, nothing to stop")
+	})
+	t.Run("refuses a repository whose default branch carries the configuration", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true}
+		err := stopping(fakeGitHub{}, ci, &out).run(context.Background(), "mcp-template")
+		require.True(t, circleciapp.IsHasConfig(err), "%v", err)
+		require.Empty(t, ci.writes)
+	})
+	t.Run("a Read-only login asks for a login granting Write", func(t *testing.T) {
+		var out bytes.Buffer
+		err := stopping(fakeGitHub{noConfig: true}, &fakeCircleCI{setUp: true, refuse: http.StatusForbidden}, &out).run(context.Background(), "github")
+		var authErr *authstore.AuthRequiredError
+		require.ErrorAs(t, err, &authErr)
+	})
+	t.Run("excludes --migrate, --pending and the wait", func(t *testing.T) {
+		for _, f := range []flag{
+			{Stop: true, Migrate: true},
+			{Stop: true, Pending: true},
+			{Stop: true, WaitSet: true},
+		} {
+			f.Output = "text"
+			r := &runner{flag: &f}
+			args := []string{"github"}
+			if f.Pending {
+				args = nil
+			}
+			err := r.validate(args)
+			require.True(t, IsInvalidArg(err), "%+v: %v", f, err)
+			require.Contains(t, err.Error(), "--stop", "%+v", f)
+		}
+	})
 }

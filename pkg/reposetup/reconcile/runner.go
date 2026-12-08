@@ -470,7 +470,9 @@ func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, err
 			if s.fields.Protection != reposetup.ProtectionBaseline {
 				return "flavour " + flavourCustomer, nil
 			}
-		case StepCircleCI, StepCodeowners, StepRelease:
+		case StepCodeowners, StepRelease:
+			// The circleci step runs: it looks for a CircleCI pipeline that
+			// builds the repository all the same (circleCIOrphan).
 			return "flavour " + flavourCustomer, nil
 		}
 	}
@@ -489,20 +491,36 @@ func (r *Runner) skipReason(ctx context.Context, s *run, step Step) (string, err
 			return "the scaffold step failed: the scaffold comes first", nil
 		}
 	}
-	switch step {
-	case StepCircleCI, StepRelease:
-		pipeline, err := r.hasPipeline(ctx, s)
-		if err != nil {
-			return "", err
-		}
-		if !pipeline {
-			if templateContent(s.fields) {
-				return "no CircleCI pipeline: .circleci/config.yml is template content (gen.ci.templateContent)", nil
-			}
-			return "no CircleCI pipeline", nil
-		}
+	if step == StepRelease {
+		// The circleci step runs without a pipeline too: it looks for a
+		// CircleCI pipeline that builds the repository all the same
+		// (circleCIOrphan). A release CircleCI has nothing to build for is
+		// not verified.
+		return r.noPipelineReason(ctx, s)
 	}
 	return "", nil
+}
+
+// noPipelineReason says why CircleCI has nothing to build in the
+// repository, or "" when it has a pipeline (hasPipeline): a customer
+// repository has no CircleCI pipeline of ours, and a repository without one
+// says whether its configuration is template content. The release step is
+// skipped for the reason; the circleci step reads it as its summary when no
+// CircleCI pipeline builds the repository all the same.
+func (r *Runner) noPipelineReason(ctx context.Context, s *run) (string, error) {
+	if s.hasFlavour(flavourCustomer) {
+		return "flavour " + flavourCustomer, nil
+	}
+	pipeline, err := r.hasPipeline(ctx, s)
+	switch {
+	case err != nil:
+		return "", err
+	case pipeline:
+		return "", nil
+	case templateContent(s.fields):
+		return "no CircleCI pipeline: .circleci/config.yml is template content (gen.ci.templateContent)", nil
+	}
+	return "no CircleCI pipeline", nil
 }
 
 // plan records a change: in check mode as what a repair would do, in repair

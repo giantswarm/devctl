@@ -116,9 +116,10 @@ lists, so it never lags a copy in this document; the live schema is
 in giantswarm/github.
 
 `gen.ci.templateContent: true` says the `.circleci/config.yml` a template repository carries is content for the
-repositories created from it, not its own pipeline: the reconciler's circleci and release steps skip the repository
-(`no CircleCI pipeline: .circleci/config.yml is template content`), no pipeline to check, no tag build to verify,
-and the branch is not read for it. It sits beside `generate: false` (the `ci` block requires `generate`); `generate:
+repositories created from it, not its own pipeline: the reconciler's release step skips the repository
+(`no CircleCI pipeline: .circleci/config.yml is template content`), no tag build to verify, and the circleci step
+only checks that no CircleCI pipeline builds it all the same (`circleci-pipeline-orphaned`); the branch is not read
+for it. It sits beside `generate: false` (the `ci` block requires `generate`); `generate:
 true` beside it is refused. A template that builds itself, like template-app, leaves the field out.
 
 `renovate: false` switches Renovate off for the repository: align-files runs no `devctl gen renovate` for the entry,
@@ -273,7 +274,7 @@ The verdicts are the ones the Repositories page shows:
 | `ok` | no drift |
 | `drift` | drift found; the lines `would: …` are the changes a repair would make |
 | `reported` | nothing the engine repairs, but findings with their fix for a person |
-| `skipped` | the step does not apply (repository missing or empty, archived or deleted, no client for the system) |
+| `skipped` | the step does not apply (repository missing or empty, archived or deleted, no client for the system, no CircleCI pipeline) |
 | `failed` | the step could not run to its end |
 
 The `circleci` line is the reconciler's run, which writes nothing on CircleCI: whether a CircleCI GitHub
@@ -291,6 +292,15 @@ pipeline's on the branch's first build, when none of its 5 commits before carrie
 advisory: `devctl repo follow-circleci` follows a repository CircleCI knows no project of, and that follow
 builds the head once as you before the GitHub App pipeline runs it. The next push shows whether an OAuth
 trigger builds too.
+
+A repository CircleCI has nothing to build in (no `.circleci/config.yml` on the default branch, one declared
+`gen.ci.templateContent`, or the `customer` flavour) is checked the other way round: the line stays `skipped` with
+the reason (`no CircleCI pipeline`, `flavour customer`) unless a CircleCI pipeline builds it all the same, and then
+it is `reported` with the advisory `circleci-pipeline-orphaned`: every push gets a failing CircleCI status, such as
+`CircleCI Pipeline` with "No configuration was found in your project". With a CircleCI login that is any enabled
+trigger of the project, GitHub App or OAuth; without one, any CircleCI status (a `ci/circleci:` job's or the
+`CircleCI Pipeline` one, posted by the GitHub App or a person) where the line reads statuses above. The fix is
+`devctl repo follow-circleci <repository> --stop`, and the run still converges.
 
 Under the steps: the verdict line, the last reconciler run with what it was for (created, added,
 transferred, archived, deprecated, changed, dispatched, nightly), the run the record expects after a
@@ -366,6 +376,23 @@ The command is idempotent:
 The login is `devctl auth login --circleci-only`, granted **Write** on the consent page; a Read-only
 login is refused on the first write with exit 8. A repository without `.circleci/config.yml` on its
 default branch is refused before any write.
+
+### `--stop`
+
+```nohighlight
+devctl repo follow-circleci giantswarm/my-config-repo --stop
+```
+
+The fix of the reconciler's advisory `circleci-pipeline-orphaned`: a repository CircleCI has nothing to build in
+that a CircleCI pipeline still builds, posting a failing status on every push. `--stop` deletes every enabled
+trigger of the repository's CircleCI project, of GitHub App and OAuth pipelines alike, with your CircleCI login
+(granted **Write**), and prints a line per trigger. The pipeline definitions stay, and a disabled trigger is left
+as it is; the command without `--stop` sets the repository up again. It refuses, before any write, a repository
+whose default branch carries `.circleci/config.yml`, unless its team-file entry declares that configuration
+template content (`gen.ci.templateContent: true`, read from giantswarm/github as `devctl pr wait` reads it). A
+project CircleCI does not know, or one without an enabled trigger, is a no-op with a line saying so; a project is
+never followed. It takes no `--migrate`, `--pending`, `--wait` or `--timeout`, and the `--pending` pass never
+stops anything.
 
 ### `--pending`
 
