@@ -70,7 +70,7 @@ type MainRollup struct {
 // rollup of their default branch's head.
 const mainRollupsQuery = `query($owner: String!, $first: Int!, $after: String) {
   repositoryOwner(login: $owner) {
-    repositories(first: $first, after: $after, orderBy: {field: NAME, direction: ASC}) {
+    repositories(first: $first, after: $after, ownerAffiliations: [OWNER], orderBy: {field: NAME, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         nameWithOwner
