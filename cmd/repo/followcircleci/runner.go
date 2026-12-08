@@ -143,7 +143,9 @@ func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp
 		for _, k := range result.DeletedKeys {
 			fmt.Fprintf(r.stdout, "%s/%s: removed CircleCI's deploy key %d (%s)\n", owner, repo, k.GetID(), k.GetTitle())
 		}
-		if result.KeysUnremoved != "" {
+		// Unread keys on a no-op are no warning: nothing was stopped, and
+		// the summary line says the keys were not checked.
+		if result.KeysUnremoved != "" && (result.Stopped() || !result.KeysUnread) {
 			fmt.Fprintf(r.stderr, "%s/%s: CircleCI's deploy key not removed: %s; without its webhook it builds nothing, and a repository admin removes it under Settings → Deploy keys\n", owner, repo, result.KeysUnremoved)
 		}
 	}
@@ -158,10 +160,12 @@ func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp
 		return microerror.Mask(err)
 	case !result.ProjectFound:
 		fmt.Fprintf(r.stdout, "%s/%s: CircleCI knows no project, nothing to stop\n", owner, repo)
-	case !result.Stopped() && result.KeysUnremoved != "":
+	case !result.Stopped() && result.KeysUnread:
 		// The deploy keys were not read (refused, or kept beside a working
 		// App pipeline): claim only what was checked.
 		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger or webhook, nothing to stop; deploy keys not checked\n", owner, repo)
+	case !result.Stopped() && result.KeysUnremoved != "":
+		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger or webhook, nothing to stop; CircleCI's deploy key stays\n", owner, repo)
 	case !result.Stopped():
 		fmt.Fprintf(r.stdout, "%s/%s: no enabled CircleCI trigger, webhook or deploy key, nothing to stop\n", owner, repo)
 	default:

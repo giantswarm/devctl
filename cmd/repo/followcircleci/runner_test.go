@@ -339,6 +339,7 @@ func TestRunStop(t *testing.T) {
 		require.NoError(t, stopping(gh, ci, &out).run(context.Background(), "giantswarm/github"))
 		require.Contains(t, out.String(), "giantswarm/github: no enabled CircleCI trigger or webhook, nothing to stop; deploy keys not checked")
 		require.NotContains(t, out.String(), "webhook or deploy key")
+		require.NotContains(t, out.String(), "deploy key not removed", "a no-op warns of no key it never saw")
 	})
 	t.Run("deletes the App trigger and stops the OAuth follow", func(t *testing.T) {
 		var out bytes.Buffer

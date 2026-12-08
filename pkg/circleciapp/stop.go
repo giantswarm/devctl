@@ -44,6 +44,10 @@ type StopResult struct {
 	// removed, or were kept, empty when they were removed or there were
 	// none. The webhook is what builds: without it the key builds nothing.
 	KeysUnremoved string
+	// KeysUnread says the deploy keys were never listed (refused, or kept
+	// beside a working App pipeline): KeysUnremoved names no key that is
+	// known to be there.
+	KeysUnread bool
 	// DeleteRefused says CircleCI refused a delete, not a read: the login
 	// lacks Write access, where a refused read is the project's access.
 	DeleteRefused bool
@@ -172,12 +176,14 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 		// left to it all the same: Stop removes nothing a working pipeline
 		// might read.
 		result.KeysUnremoved = "any is kept beside the working GitHub App pipeline"
+		result.KeysUnread = true
 		return result, nil
 	}
 	keys, err := gh.CircleCIDeployKeys(ctx, owner, repo)
 	switch {
 	case IsGitHubRefused(err):
 		result.KeysUnremoved = "GitHub refused the deploy keys: " + err.Error()
+		result.KeysUnread = true
 		return result, nil
 	case err != nil:
 		return result, microerror.Mask(fmt.Errorf("reading the deploy keys of %s/%s: %w", owner, repo, err))

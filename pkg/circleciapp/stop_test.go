@@ -100,6 +100,7 @@ func TestStopRefusedDeployKeys(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []string{"hook 720499358"}, gh.deleted)
 			require.Contains(t, result.KeysUnremoved, "GitHub refused")
+			require.Equal(t, name == "list", result.KeysUnread)
 		})
 	}
 }
