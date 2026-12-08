@@ -55,7 +55,9 @@ write. GitHub is read as devctl pr wait reads it: the devctl App login for
 giantswarm, your own gh login for every other owner.
 
 With --stop, instead of the set-up: every enabled trigger of the
-repository's CircleCI project is deleted, GitHub App and OAuth alike, so
+repository's own pipelines is deleted (the OAuth one, and GitHub App ones
+whose configuration and checkout are this repository; a shared pipeline
+built from another repository is left alone), so
 CircleCI stops building a repository it has nothing to build in -- no
 .circleci/config.yml on the default branch, or one the team-file entry
 declares template content (gen.ci.templateContent) -- and stops posting a

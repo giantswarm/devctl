@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -185,9 +186,9 @@ func (r *Runner) circleCIFromStatuses(ctx context.Context, s *run, sr *StepResul
 // With a CircleCI client the project's pipeline definitions are read: any
 // enabled trigger, of a GitHub App or an OAuth definition, builds the
 // repository; a project CircleCI does not know, or refuses, builds nothing
-// the run can see. Without one the CircleCI statuses say it, read where the
-// circleci step reads them (recentStatuses), any status of CircleCI's
-// (isCircleCIContext) from any poster, the App or a person. When nothing
+// the run can see. Without one the CircleCI statuses on the default
+// branch's recent commits say it, from any poster, the App or a person
+// (orphanFromStatuses). When nothing
 // builds it the step stays skipped as before, the reason its summary: a
 // repository without a pipeline converges as it did, and a read GitHub or
 // CircleCI refuses is named in the summary, not reported.
@@ -219,12 +220,15 @@ func (r *Runner) circleCIOrphan(ctx context.Context, s *run, sr *StepResult, rea
 
 // stopCircleCIFix is the fix of FindingCircleCIPipelineOrphaned.
 func stopCircleCIFix(slug string) string {
-	return fmt.Sprintf("`devctl repo follow-circleci %s --stop` as a member of the owning team: it deletes the enabled triggers of the repository's CircleCI project with your CircleCI login (devctl auth login --circleci-only, Write access), so CircleCI stops building it; it refuses while the default branch carries %s that is not declared template content (gen.ci.templateContent)", slug, circleCIConfig)
+	return fmt.Sprintf("`devctl repo follow-circleci %s --stop` as a member of the owning team: it deletes the enabled triggers of the repository's own CircleCI pipelines with your CircleCI login (devctl auth login --circleci-only, Write access), so CircleCI stops building it; it refuses while the default branch carries %s that is not declared template content (gen.ci.templateContent)", slug, circleCIConfig)
 }
 
 // orphanFromDefinitions is circleCIOrphan read through CircleCI: builds
-// names the definitions with an enabled trigger, empty when there is none;
-// unread says CircleCI refused a read.
+// names the repository's own definitions (PipelineDefinition.OwnRepository)
+// with an enabled trigger, empty when there is none; unread says CircleCI
+// refused a read. A GitHub App definition reading its configuration from,
+// or checking out, another repository is a shared pipeline's, which builds
+// the repository without a configuration of its own: no orphan.
 func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unread string, err error) {
 	refused := func(err error) bool { return circleciclient.IsForbidden(err) || circleciclient.IsNotFound(err) }
 	project, err := r.CircleCI.GetProject(ctx, s.owner, s.name)
@@ -244,7 +248,11 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 		return "", "", err
 	}
 	var triggered []string
+	repoID := strconv.FormatInt(s.repo.GetID(), 10)
 	for _, d := range defs {
+		if !d.OwnRepository(repoID) {
+			continue // a shared pipeline's, built from another repository
+		}
 		triggers, err := r.CircleCI.ListTriggers(ctx, project.ID, d.ID)
 		switch {
 		case refused(err):
@@ -267,11 +275,23 @@ func (r *Runner) orphanFromDefinitions(ctx context.Context, s *run) (builds, unr
 	return "its CircleCI project triggers the pipeline " + strings.Join(triggered, ", "), "", nil
 }
 
-// orphanFromStatuses is circleCIOrphan read from GitHub: builds names where
-// CircleCI's statuses were found and who posted them, empty when none was;
-// unread names what GitHub refused when none was found.
+// orphanFromStatuses is circleCIOrphan read from GitHub: builds names the
+// CircleCI statuses found and who posted them, empty when none was; unread
+// names what GitHub refused when none was found. A live orphan posts on
+// every push, so the default branch's head and recent commits are read
+// (branchStatuses), not the latest release or merged pull requests, whose
+// statuses outlive a pipeline long gone. Without a configuration only
+// CircleCIPipelineContext counts, the status CircleCI posts when it finds
+// none: a job's status there is an old build's, from before the repository
+// left CircleCI. A template's configuration is real, and starts jobs: any
+// CircleCI status counts (isCircleCIContext).
 func (r *Runner) orphanFromStatuses(ctx context.Context, s *run) (builds, unread string, err error) {
-	statuses, where, src, err := r.recentStatuses(ctx, s, isCircleCIContext)
+	match := isCircleCIPipelineContext
+	if templateContent(s.fields) {
+		match = isCircleCIContext
+	}
+	statuses, src, err := r.branchStatuses(ctx, s, match)
+	where := s.branch()
 	if err != nil {
 		return "", "", err
 	}
@@ -342,11 +362,23 @@ func (r *Runner) recentCircleCIStatuses(ctx context.Context, s *run) ([]*github.
 // circleci step's verdict on a pipeline, any CircleCI status
 // (isCircleCIContext) for its orphan check.
 func (r *Runner) recentStatuses(ctx context.Context, s *run, match func(context string) bool) ([]*github.RepoStatus, string, statusSources, error) {
+	statuses, src, err := r.branchStatuses(ctx, s, match)
+	if err != nil || len(statuses) > 0 {
+		return statuses, s.branch(), src, err
+	}
+	return r.releaseAndPullStatuses(ctx, s, match, src)
+}
+
+// branchStatuses returns the statuses match keeps of the newest of the
+// default branch's last recentCommits commits that carries any, the head
+// first; src.built names that commit (the branch for its head). None when
+// none carries one; src says what was read and what GitHub refused.
+func (r *Runner) branchStatuses(ctx context.Context, s *run, match func(context string) bool) ([]*github.RepoStatus, statusSources, error) {
 	var src statusSources
 	statuses, err := r.statusesOf(ctx, s, s.branch(), match)
 	if err != nil || len(statuses) > 0 {
 		src.built = s.branch()
-		return statuses, s.branch(), src, err
+		return statuses, src, err
 	}
 	commits, resp, err := r.GitHub.Repositories.ListCommits(ctx, s.owner, s.name, &github.CommitsListOptions{SHA: s.branch(), ListOptions: github.ListOptions{PerPage: recentCommits}})
 	switch {
@@ -356,7 +388,7 @@ func (r *Runner) recentStatuses(ctx context.Context, s *run, match func(context 
 		src.read = append(src.read, "the head of "+s.branch())
 		src.refused = append(src.refused, "the commits of "+s.branch())
 	case err != nil:
-		return nil, "", src, err
+		return nil, src, err
 	default:
 		if n := min(len(commits), recentCommits); n > 1 {
 			src.read = append(src.read, fmt.Sprintf("the last %d commits of %s", n, s.branch()))
@@ -371,9 +403,15 @@ func (r *Runner) recentStatuses(ctx context.Context, s *run, match func(context 
 		statuses, err := r.statusesOf(ctx, s, c.GetSHA(), match)
 		if err != nil || len(statuses) > 0 {
 			src.built = c.GetSHA()
-			return statuses, s.branch(), src, err
+			return statuses, src, err
 		}
 	}
+	return nil, src, nil
+}
+
+// releaseAndPullStatuses is the rest of recentCircleCIStatuses, after the
+// default branch's commits carried none (branchStatuses, src).
+func (r *Runner) releaseAndPullStatuses(ctx context.Context, s *run, match func(context string) bool, src statusSources) ([]*github.RepoStatus, string, statusSources, error) {
 
 	// The latest release and the recently merged pull requests are read
 	// newest first, by publish and merge time: a repository moved to the App
@@ -517,6 +555,12 @@ func (r *Runner) statusesOf(ctx context.Context, s *run, ref string, match func(
 // (CircleCIContextPrefix).
 func isCircleCIJobContext(context string) bool {
 	return strings.HasPrefix(context, CircleCIContextPrefix)
+}
+
+// isCircleCIPipelineContext says a status context is the one CircleCI
+// posts for a pipeline that started no job (CircleCIPipelineContext).
+func isCircleCIPipelineContext(context string) bool {
+	return context == CircleCIPipelineContext
 }
 
 // isCircleCIContext says a status context is CircleCI's: a job's

@@ -109,6 +109,9 @@ func (f *fakeCircleCI) CreateTrigger(_ context.Context, _, definitionID string, 
 }
 
 func (f *fakeCircleCI) DeleteTrigger(_ context.Context, _, triggerID string) error {
+	if f.forbidden {
+		return forbidden()
+	}
 	for d, ts := range f.triggers {
 		for i, t := range ts {
 			if t.ID == triggerID {

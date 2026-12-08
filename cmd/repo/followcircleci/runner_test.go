@@ -3,6 +3,7 @@ package followcircleci
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 type fakeCircleCI struct {
 	setUp          bool
 	refuse         int // the HTTP status of the first write's refusal; 0 accepts
+	refuseReads    int // the HTTP status the definitions read is refused with; 0 answers
 	workflowStatus string
 	writes         []string
 }
@@ -36,6 +38,9 @@ func (f *fakeCircleCI) Follow(context.Context, string, string) error {
 }
 
 func (f *fakeCircleCI) ListPipelineDefinitions(context.Context, string) ([]circleciclient.PipelineDefinition, error) {
+	if f.refuseReads != 0 {
+		return nil, apiError(f.refuseReads)
+	}
 	defs := []circleciclient.PipelineDefinition{{ID: "oauth", ConfigSource: circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubOAuth}}}
 	if f.setUp {
 		app := circleciclient.AppDefinition("mcp-template-app", "", "42")
@@ -236,6 +241,16 @@ func TestRunStop(t *testing.T) {
 		err := stopping(fakeGitHub{noConfig: true}, &fakeCircleCI{setUp: true, refuse: http.StatusForbidden}, &out).run(context.Background(), "github")
 		var authErr *authstore.AuthRequiredError
 		require.ErrorAs(t, err, &authErr)
+		require.Contains(t, err.Error(), "refused to delete the trigger")
+	})
+	t.Run("a refused read asks for no other login", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true, refuseReads: http.StatusForbidden}
+		err := stopping(fakeGitHub{noConfig: true}, ci, &out).run(context.Background(), "github")
+		var authErr *authstore.AuthRequiredError
+		require.False(t, errors.As(err, &authErr), "%v", err)
+		require.Contains(t, err.Error(), "CircleCI refused to read the pipelines or triggers of giantswarm/github")
+		require.Empty(t, ci.writes)
 	})
 	t.Run("excludes --migrate, --pending and the wait", func(t *testing.T) {
 		for _, f := range []flag{

@@ -445,6 +445,7 @@ func (r *fakeRepo) addIssue(login, title string, pullRequest bool) *github.Issue
 
 func (r *fakeRepo) toGitHub() *github.Repository {
 	return &github.Repository{
+		ID:                     new(int64(fakeRepoID)),
 		Name:                   new(r.name),
 		FullName:               new(r.owner + "/" + r.name),
 		HTMLURL:                new("https://github.com/" + r.owner + "/" + r.name),
@@ -1392,8 +1393,25 @@ func (p *fakeProject) addDefinition(name, provider string, trigger *circleciclie
 func (f *fakeCircleCI) addApp(org, repo string) *fakeProject {
 	p := f.project(org, repo)
 	p.addDefinition(repo, circleciclient.ProviderGitHubOAuth, nil)
-	trigger := circleciclient.AllPushesTrigger("1")
-	p.addDefinition("build", circleciclient.ProviderGitHubApp, &trigger)
+	trigger := circleciclient.AllPushesTrigger(strconv.Itoa(fakeRepoID))
+	d := p.addDefinition("build", circleciclient.ProviderGitHubApp, &trigger)
+	d.def.ConfigSource.Repo.ExternalID = strconv.Itoa(fakeRepoID)
+	d.def.CheckoutSource = circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubApp, Repo: circleciclient.DefinitionRepo{ExternalID: strconv.Itoa(fakeRepoID)}}
+	return p
+}
+
+// fakeRepoID is GitHub's id of every fake repository.
+const fakeRepoID = 1
+
+// addSharedApp seeds a GitHub App pipeline that builds the repository from
+// another repository's configuration (configRepoID), with its all-pushes
+// trigger: a shared pipeline's, not the repository's own.
+func (f *fakeCircleCI) addSharedApp(org, repo, configRepoID string) *fakeProject {
+	p := f.project(org, repo)
+	trigger := circleciclient.AllPushesTrigger(strconv.Itoa(fakeRepoID))
+	d := p.addDefinition("shared", circleciclient.ProviderGitHubApp, &trigger)
+	d.def.ConfigSource.Repo.ExternalID = configRepoID
+	d.def.CheckoutSource = circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubApp, Repo: circleciclient.DefinitionRepo{ExternalID: strconv.Itoa(fakeRepoID)}}
 	return p
 }
 

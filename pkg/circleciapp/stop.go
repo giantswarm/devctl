@@ -3,6 +3,7 @@ package circleciapp
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/giantswarm/microerror"
 
@@ -28,15 +29,23 @@ type StopResult struct {
 	// Deleted are the enabled triggers Stop deleted, empty when the project
 	// had none: nothing built the repository.
 	Deleted []StoppedTrigger
+	// DeleteRefused says CircleCI refused a delete, not a read: the login
+	// lacks Write access, where a refused read is the project's access.
+	DeleteRefused bool
 }
 
 // Stop makes CircleCI stop building a repository it has nothing to build
-// in, as the person: every enabled trigger of the repository's CircleCI
-// project is deleted, GitHub App and OAuth definitions alike, so a push
+// in, as the person: every enabled trigger of the repository's own
+// pipelines is deleted (PipelineDefinition.OwnRepository: the OAuth
+// definition, and GitHub App definitions whose configuration and checkout
+// are this repository), so a push
 // starts no pipeline and posts no failing status ("No configuration was
 // found in your project"). It is the fix of the reconciler's advisory
 // circleci-pipeline-orphaned. The definitions stay, and a disabled trigger
-// is left as it is: neither builds anything.
+// is left as it is: neither builds anything. A GitHub App definition that
+// reads its configuration from, or checks out, another repository is a
+// shared pipeline's and is left alone: the repository carries no
+// configuration of its own and is built all the same.
 //
 // A repository whose default branch carries .circleci/config.yml has a
 // pipeline to build, and is IsHasConfig before any write, unless its
@@ -48,7 +57,7 @@ type StopResult struct {
 // access only is refused with circleciclient.IsForbidden on the first
 // delete.
 func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*StopResult, error) {
-	_, branch, err := gh.Repository(ctx, owner, repo)
+	id, branch, err := gh.Repository(ctx, owner, repo)
 	if err != nil {
 		return nil, microerror.Mask(fmt.Errorf("reading %s/%s on GitHub: %w", owner, repo, err))
 	}
@@ -78,7 +87,11 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
+	repoID := strconv.FormatInt(id, 10)
 	for _, d := range defs {
+		if !d.OwnRepository(repoID) {
+			continue
+		}
 		triggers, err := ci.ListTriggers(ctx, project.ID, d.ID)
 		if err != nil {
 			return nil, microerror.Mask(err)
@@ -88,6 +101,7 @@ func Stop(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string) (*Sto
 				continue
 			}
 			if err := ci.DeleteTrigger(ctx, project.ID, t.ID); err != nil {
+				result.DeleteRefused = circleciclient.IsForbidden(err)
 				return result, microerror.Mask(err)
 			}
 			result.Deleted = append(result.Deleted, StoppedTrigger{Definition: d, TriggerID: t.ID})

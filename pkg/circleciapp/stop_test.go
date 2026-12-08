@@ -66,3 +66,38 @@ func TestStopWithoutProject(t *testing.T) {
 	require.Empty(t, result.Deleted)
 	require.Empty(t, ci.writes)
 }
+
+// TestStopLeavesSharedPipelines: a GitHub App definition reading its
+// configuration from another repository, or checking another one out, is a
+// shared pipeline's and keeps its trigger; the repository's own App and
+// OAuth triggers are deleted.
+func TestStopLeavesSharedPipelines(t *testing.T) {
+	shared := circleciclient.AppDefinition("shared", "", "42")
+	shared.ID = "shared"
+	shared.ConfigSource.Repo.ExternalID = "7"
+	other := circleciclient.AppDefinition("other", "", "7")
+	other.ID = "other"
+	ci := newFake(oauthDef(), appDef(), shared, other)
+	ci.triggers["oauth"] = []circleciclient.Trigger{{ID: "implicit"}}
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "all-pushes"}}
+	ci.triggers["shared"] = []circleciclient.Trigger{{ID: "shared-pushes"}}
+	ci.triggers["other"] = []circleciclient.Trigger{{ID: "other-pushes"}}
+
+	result, err := Stop(context.Background(), ci, &fakeGitHub{noConfig: true}, "giantswarm", "sample")
+	require.NoError(t, err)
+	require.Len(t, result.Deleted, 2)
+	require.Equal(t, []string{"delete trigger implicit", "delete trigger all-pushes"}, ci.writes)
+	require.Len(t, ci.triggers["shared"], 1)
+	require.Len(t, ci.triggers["other"], 1)
+}
+
+// TestStopDeleteRefused: CircleCI refusing the delete marks the result, so
+// the caller asks for a login granting Write.
+func TestStopDeleteRefused(t *testing.T) {
+	ci := newFake(oauthDef())
+	ci.triggers["oauth"] = []circleciclient.Trigger{{ID: "implicit"}}
+	ci.forbidden = true
+	result, err := Stop(context.Background(), ci, &fakeGitHub{noConfig: true}, "giantswarm", "sample")
+	require.True(t, circleciclient.IsForbidden(err), "%v", err)
+	require.True(t, result.DeleteRefused)
+}

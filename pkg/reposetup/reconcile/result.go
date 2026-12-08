@@ -51,8 +51,8 @@
 // keys one. A planned change costs the same reads; a repair adds one write
 // per change. A repository CircleCI has nothing to build in reads no
 // pipeline files and no tag build, and its circleci step looks for CircleCI
-// statuses where the step reads them for a pipeline (the head, the recent
-// commits, the latest release, the merged pull requests' heads).
+// statuses on the default branch's head and recent commits: up to six
+// reads.
 //
 // The reconciler workflow of giantswarm/github runs the steps under the App
 // identity, `devctl repo reconcile` runs them as the person, `devctl repo
@@ -168,9 +168,10 @@ const (
 	// repository — no .circleci/config.yml on the default branch, the
 	// configuration declared template content (gen.ci.templateContent), or
 	// a customer repository — yet a CircleCI pipeline still builds it: an
-	// enabled trigger of its CircleCI project, GitHub App or OAuth, or
-	// CircleCI statuses on its recent commits, release or merged pull
-	// requests. Every push then gets a failing CircleCI status ("No
+	// enabled trigger of its own pipelines (the OAuth one, or a GitHub App
+	// one whose configuration and checkout are the repository), or CircleCI
+	// statuses on the default branch's recent commits (only CircleCI
+	// Pipeline without a configuration). Every push then gets a failing CircleCI status ("No
 	// configuration was found in your project"). Advisory: the repository is
 	// set up as declared, the noise is CircleCI's. The fix is the person's
 	// `devctl repo follow-circleci --stop`, which deletes the project's

@@ -57,6 +57,19 @@ func (d PipelineDefinition) GitHubApp() bool {
 	return d.ConfigSource.Provider == ProviderGitHubApp
 }
 
+// OwnRepository says the definition is the pipeline of the repository of
+// GitHub id repoID alone: an OAuth definition, the project's own, or a
+// GitHub App definition whose configuration and checkout both come from
+// that repository. A GitHub App definition reading its configuration from,
+// or checking out, another repository is a shared pipeline's, which the
+// repository's own .circleci/config.yml does not decide.
+func (d PipelineDefinition) OwnRepository(repoID string) bool {
+	if !d.GitHubApp() {
+		return true
+	}
+	return d.ConfigSource.Repo.ExternalID == repoID && d.CheckoutSource.Provider == ProviderGitHubApp && d.CheckoutSource.Repo.ExternalID == repoID
+}
+
 // Trigger is what starts a definition's pipelines: for the GitHub App, a
 // preset of the repository's events.
 type Trigger struct {

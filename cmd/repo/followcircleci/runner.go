@@ -136,8 +136,12 @@ func (r *runner) stop(ctx context.Context, gh circleciapp.GitHub, ci circleciapp
 		}
 	}
 	switch {
-	case circleciclient.IsForbidden(err):
+	case circleciclient.IsForbidden(err) && result != nil && result.DeleteRefused:
 		return microerror.Mask(authstore.CircleCIWriteRequired("CircleCI refused to delete the trigger"))
+	case circleciclient.IsForbidden(err):
+		// A refused read: the project is not yours to see, and a login
+		// granting Write would be refused the same.
+		return microerror.Mask(fmt.Errorf("CircleCI refused to read the pipelines or triggers of %s/%s: your CircleCI login has no access to the project: %w", owner, repo, err))
 	case err != nil:
 		return microerror.Mask(err)
 	case !result.ProjectFound:

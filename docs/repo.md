@@ -297,10 +297,14 @@ A repository CircleCI has nothing to build in (no `.circleci/config.yml` on the 
 `gen.ci.templateContent`, or the `customer` flavour) is checked the other way round: the line stays `skipped` with
 the reason (`no CircleCI pipeline`, `flavour customer`) unless a CircleCI pipeline builds it all the same, and then
 it is `reported` with the advisory `circleci-pipeline-orphaned`: every push gets a failing CircleCI status, such as
-`CircleCI Pipeline` with "No configuration was found in your project". With a CircleCI login that is any enabled
-trigger of the project, GitHub App or OAuth; without one, any CircleCI status (a `ci/circleci:` job's or the
-`CircleCI Pipeline` one, posted by the GitHub App or a person) where the line reads statuses above. The fix is
-`devctl repo follow-circleci <repository> --stop`, and the run still converges.
+`CircleCI Pipeline` with "No configuration was found in your project". With a CircleCI login that is an enabled
+trigger of the repository's own pipelines: the OAuth one, or a GitHub App pipeline whose configuration and checkout
+are this repository. A GitHub App pipeline built from another repository's configuration is a shared pipeline and no
+orphan. Without a login it is a CircleCI status on the head or the last 5 commits of the default branch, posted by
+the GitHub App or a person: the `CircleCI Pipeline` status when there is no configuration, any CircleCI status for
+template content. The latest release and merged pull requests are not read, since their statuses outlive a pipeline
+that is gone, and neither are a job's old `ci/circleci:` statuses on a repository without a configuration. The fix
+is `devctl repo follow-circleci <repository> --stop`, and the run still converges.
 
 Under the steps: the verdict line, the last reconciler run with what it was for (created, added,
 transferred, archived, deprecated, changed, dispatched, nightly), the run the record expects after a
@@ -385,8 +389,10 @@ devctl repo follow-circleci giantswarm/my-config-repo --stop
 
 The fix of the reconciler's advisory `circleci-pipeline-orphaned`: a repository CircleCI has nothing to build in
 that a CircleCI pipeline still builds, posting a failing status on every push. `--stop` deletes every enabled
-trigger of the repository's CircleCI project, of GitHub App and OAuth pipelines alike, with your CircleCI login
-(granted **Write**), and prints a line per trigger. The pipeline definitions stay, and a disabled trigger is left
+trigger of the repository's own pipelines, the OAuth one and GitHub App ones whose configuration and checkout are
+this repository, with your CircleCI login (granted **Write**), and prints a line per trigger. A GitHub App pipeline
+reading its configuration from, or checking out, another repository is a shared pipeline and keeps its trigger. A
+refused delete asks for a login granting Write; a refused read names the project you have no access to. The pipeline definitions stay, and a disabled trigger is left
 as it is; the command without `--stop` sets the repository up again. It refuses, before any write, a repository
 whose default branch carries `.circleci/config.yml`, unless its team-file entry declares that configuration
 template content (`gen.ci.templateContent: true`, read from giantswarm/github as `devctl pr wait` reads it). A
