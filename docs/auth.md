@@ -82,6 +82,7 @@ log on every request, which separates an agent's actions from the person's own.
 | Merge through the ruleset bypass (`pr merge`): GitHub evaluates the merge as the person, so the owning team's or the admins' bypass applies | contents, pull requests: write |
 | Release: dispatch a workflow (`release promote`, `pr merge --dispatch`); the tag itself comes from the auto-release workflow's own token | actions, contents: write |
 | Approve and re-run workflow runs | actions: write |
+| Create a deployment, for tools run through `devctl auth exec` (`opsctl update installation`) | deployments: write |
 | Write the organization's project boards (Projects v2) | organization projects: write |
 | Redeliver the push webhook delivery of a CircleCI pipeline that never got a workflow (`pr rerun`, `release rerun`): the hooks, their deliveries, one delivery's payload, the redelivery | webhooks: read and write |
 
