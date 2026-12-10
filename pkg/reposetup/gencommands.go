@@ -136,6 +136,11 @@ func genCommands(f Fields, gc genContext) [][]string {
 		workflows = append(workflows, "--dispatch-update-chart-events-repo", g.DispatchUpdateChartEventsRepo)
 	}
 	workflows = append(workflows, releaseArgs...)
+	// The auto-release workflow of a multi-image repository tags what
+	// changed under its image directory.
+	if ci != nil && ci.ImagesDir != "" && knows(genWorkflows, "--images-dir") {
+		workflows = append(workflows, "--images-dir", ci.ImagesDir)
+	}
 	commands = append(commands, line(genWorkflows, workflows...))
 
 	if g.GenerateLlmRules == nil || *g.GenerateLlmRules {
@@ -244,6 +249,9 @@ func circleCIArgs(f Fields, flavour string, knows func(generator, flag string) b
 	}
 	if ci.ForcePublic {
 		add("--force-public")
+	}
+	if ci.ImagesDir != "" {
+		add("--images-dir", ci.ImagesDir)
 	}
 	if ci.OverrideChartAppVersion != nil {
 		add("--override-chart-app-version=" + strconv.FormatBool(*ci.OverrideChartAppVersion))

@@ -292,6 +292,35 @@
     ci:
       generate: true
       releaseWorkflow: none
+- name: images-dir-multi-image
+  componentType: unspecified
+  gen:
+    flavours:
+      - multi-image
+    language: generic
+    ci:
+      generate: true
+      releaseWorkflow: auto-release
+      imagesDir: harnesses
+- name: images-dir-no-multi-image
+  componentType: service
+  gen:
+    flavours:
+      - app
+    language: go
+    ci:
+      generate: true
+      imagesDir: harnesses
+- name: images-dir-not-a-segment
+  componentType: unspecified
+  gen:
+    flavours:
+      - multi-image
+    language: generic
+    ci:
+      generate: true
+      releaseWorkflow: auto-release
+      imagesDir: ../harnesses
 - name: release-none-fork
   componentType: service
   defaultBranch: giantswarm

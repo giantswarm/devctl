@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
-	"github.com/giantswarm/devctl/v8/pkg/gen"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input/workflows/internal/params"
 )
@@ -71,7 +70,7 @@ func NewAutoReleaseMultiImageInput(p params.Params) input.Input {
 		TemplateData: map[string]interface{}{
 			templateKeyHeader:        params.Header("#", autoReleaseMultiImageTemplateSha),
 			templateKeyReleaseBranch: p.ReleaseBranch,
-			"ImagesDir":              gen.MultiImageDir,
+			"ImagesDir":              p.ImagesDir,
 		},
 	}
 }

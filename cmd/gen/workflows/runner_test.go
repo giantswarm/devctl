@@ -512,3 +512,37 @@ func Test_Flag_ReleaseWorkflowNone(t *testing.T) {
 	unknown := &flag{Flavours: gen.FlavourSlice{gen.FlavourGeneric}, Language: "generic", ReleaseWorkflow: "nope"}
 	require.ErrorContains(t, unknown.Validate(), releaseWorkflowNone)
 }
+
+func Test_Run_MultiImageImagesDir(t *testing.T) {
+	dir := t.TempDir()
+	git(t, "init", "--quiet", dir)
+	t.Chdir(dir)
+
+	r := &runner{flag: &flag{
+		Flavours:        gen.FlavourSlice{gen.FlavourMultiImage},
+		Language:        "generic",
+		ReleaseWorkflow: releaseWorkflowAutoRelease,
+		ImagesDir:       "harnesses",
+	}}
+	require.NoError(t, r.Run(&cobra.Command{}, nil))
+
+	got, err := os.ReadFile(".github/workflows/zz_generated.auto_release.yaml")
+	require.NoError(t, err)
+	require.Contains(t, string(got), "IMAGES_DIR: harnesses\n")
+}
+
+func Test_Flag_ImagesDir(t *testing.T) {
+	multiImage := func(dir string) *flag {
+		return &flag{Flavours: gen.FlavourSlice{gen.FlavourMultiImage}, Language: "generic", ReleaseWorkflow: releaseWorkflowAutoRelease, ImagesDir: dir}
+	}
+	require.NoError(t, multiImage("").Validate())
+	require.NoError(t, multiImage("harnesses").Validate())
+
+	for _, dir := range []string{"..", "harnesses/omp", "../harnesses", "Harnesses"} {
+		err := multiImage(dir).Validate()
+		require.True(t, IsInvalidFlag(err), "%q: err = %v", dir, err)
+	}
+
+	other := &flag{Flavours: gen.FlavourSlice{gen.FlavourGeneric}, Language: "generic", ReleaseWorkflow: releaseWorkflowAutoRelease, ImagesDir: "harnesses"}
+	require.ErrorContains(t, other.Validate(), "--images-dir only applies with --flavour multi-image")
+}

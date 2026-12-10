@@ -32,6 +32,7 @@ const (
 	flagImageDockerfile         = "image-dockerfile"
 	flagImageNativeBuilds       = "image-native-builds"
 	flagImageResourceClass      = "image-resource-class"
+	flagImagesDir               = "images-dir"
 	flagResourceClass           = "resource-class"
 	flagSkipAppCatalog          = "skip-app-catalog"
 	flagSkipATS                 = "skip-ats"
@@ -68,6 +69,7 @@ type flag struct {
 	ImageDockerfile         string
 	ImageNativeBuilds       bool
 	ImageResourceClass      []string
+	ImagesDir               string
 	ResourceClass           string
 	GoBuildPath             string
 	GoTestArtifacts         string
@@ -117,7 +119,8 @@ func (f *flag) Init(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.ATSOnRelease, flagATSOnRelease, false, `Also run the app-test-suite (ATS) chart tests on the release tag. By default the chart pipeline runs architect/run-tests-with-ats once, as execute-chart-tests on every branch build, and the release tag only builds and pushes the chart (push-chart-release gates on build-chart): the tag is cut from the merge commit of a PR whose branch run already tested that tree. When set, the pre-v8.45.0 shape is generated: an additional execute-chart-tests-release job runs on the tag, after the release image when there is one, and push-chart-release gates on it. Set it for a repo whose .circleci/custom.yml jobs require execute-chart-tests-release, or whose branch protection does not make the ci/circleci statuses required checks so the tag-time run is the only enforced one. Mutually exclusive with --skip-ats. Only applies to the app flavour.`)
 	cmd.Flags().StringVar(&f.ATSResourceClass, flagATSResourceClass, "", `Override the CircleCI resource_class of the generated chart-test jobs (run-tests-with-ats resource_class on execute-chart-tests and, with --ats-on-release, execute-chart-tests-release). One of "medium", "large", "xlarge", "2xlarge"; empty renders nothing and the orb default "medium" (2 vCPU / 7.5 GB) applies. Raise it for chart tests that run a real workload on the job's kind cluster beside the chart under test (e.g. the kagent API v2 runtime with Agent Substrate). Deliberately separate from --resource-class, which sizes the cli go-build and the Node job. The kind cluster's configuration is not a flag: a kind Cluster file at .ats/kind-config.yaml in the repo is passed to both jobs as kind_config. Only applies to the app flavour without --skip-ats; rejected otherwise.`)
 	cmd.Flags().StringVar(&f.ATSVersion, flagATSVersion, circleci.DefaultATSVersion, `app-test-suite container tag the generated chart-test jobs run (run-tests-with-ats app-test-suite_container_tag). A 1.x tag (the default) also sets create_kind_cluster: true on both jobs -- app-test-suite 1.x no longer provisions clusters, the job creates the kind cluster and hands over its kubeconfig -- and switches the generated test dependency file from tests/ats/Pipfile (pipenv, ATS <= 0.15) to tests/ats/pyproject.toml + uv.lock (uv, ATS 1.x), deleting the Pipfile. The repo migrates the rest itself (.ats/main.yaml without the *-cluster-type keys, tests that install with Helm instead of an App CR); until it has, a 0.x tag such as 0.15.0 keeps the legacy dats.sh path and the Pipfile. Empty selects the default. Ignored with --skip-ats. Only applies to the app flavour.`)
-	cmd.Flags().VarP(gen.NewFlavourSliceFlagValue(&f.Flavours, gen.FlavourSlice{}), flagFlavour, "f", fmt.Sprintf(`List of project flavours. The "app" flavour selects the chart pipeline. The "%s" flavour selects the pipeline of a repository of images alone, one per %s/<name>/ directory holding a Dockerfile, each released as <name>/vX.Y.Z: the setup job builds an amd64 dev image of every image a branch changed, and a tag publishes its image multi-arch after the repository's check-image job in .circleci/custom.yml (when defined); the language selects nothing there. Possible values: <%s>`, gen.FlavourMultiImage, gen.MultiImageDir, strings.Join(gen.AllFlavours(), "|")))
+	cmd.Flags().VarP(gen.NewFlavourSliceFlagValue(&f.Flavours, gen.FlavourSlice{}), flagFlavour, "f", fmt.Sprintf(`List of project flavours. The "app" flavour selects the chart pipeline. The "%s" flavour selects the pipeline of a repository of images alone, one per <dir>/<name>/ directory holding a Dockerfile (<dir> is --%s, %s by default), each released as <name>/vX.Y.Z: the setup job builds an amd64 dev image of every image a branch changed, and a tag publishes its image multi-arch after the repository's check-image job in .circleci/custom.yml (when defined); the language selects nothing there. Possible values: <%s>`, gen.FlavourMultiImage, flagImagesDir, gen.MultiImageDir, strings.Join(gen.AllFlavours(), "|")))
+	cmd.Flags().StringVar(&f.ImagesDir, flagImagesDir, "", fmt.Sprintf("Directory of a %s repository whose <name>/ subdirectories holding a Dockerfile are its images, and the build context of every image. Empty means %s. A single lowercase path segment (e.g. harnesses). Only applies with --%s %s.", gen.FlavourMultiImage, gen.MultiImageDir, flagFlavour, gen.FlavourMultiImage))
 	cmd.Flags().VarP(gen.NewLanguageFlagValue(&f.Language, gen.Language("")), flagLanguage, "l", fmt.Sprintf(`The programming language. "go" selects the go-build job. Possible values: <%s>`, strings.Join(gen.AllLanguages(), "|")))
 	cmd.Flags().StringVarP(&f.RepoName, flagRepoName, "r", "", "Repository name under the giantswarm organization (used for the binary, chart, and job names).")
 	cmd.Flags().StringVar(&f.PackageManager, flagPackageManager, "", `Node package manager for the build/test job (one of "npm", "yarn", "yarn-classic", "pnpm"). Empty detects it from the lockfile (package-lock.json -> npm, pnpm-lock.yaml -> pnpm, yarn.lock -> yarn Berry or yarn-classic by its header). Only applies with --language=node.`)
@@ -149,6 +152,14 @@ func (f *flag) Validate() error {
 	}
 	if f.ATSBranchOnly && f.ATSOnRelease {
 		return microerror.Maskf(invalidFlagError, "--%s (deprecated, the default) and --%s are mutually exclusive", flagATSBranchOnly, flagATSOnRelease)
+	}
+	if f.ImagesDir != "" {
+		if !f.Flavours.Contains(gen.FlavourMultiImage) {
+			return microerror.Maskf(invalidFlagError, "--%s only applies with --%s %s", flagImagesDir, flagFlavour, gen.FlavourMultiImage)
+		}
+		if _, err := gen.ResolveMultiImageDir(f.ImagesDir); err != nil {
+			return microerror.Maskf(invalidFlagError, "--%s: %s", flagImagesDir, err)
+		}
 	}
 	if len(f.ImageResourceClass) > 0 && !f.ImageNativeBuilds {
 		return microerror.Maskf(invalidFlagError, "--%s only applies with --%s", flagImageResourceClass, flagImageNativeBuilds)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen"
@@ -328,4 +329,32 @@ func Test_AutoReleaseMultiImageVerifiesCircleCI(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Test_AutoReleaseMultiImageImagesDir pins that the tag job diffs and tags
+// the directory the repository names, the default one otherwise.
+func Test_AutoReleaseMultiImageImagesDir(t *testing.T) {
+	w, err := New(Config{Flavours: gen.FlavourSlice{gen.FlavourMultiImage}})
+	require.NoError(t, err)
+	require.Contains(t, renderInput(t, w.AutoReleaseMultiImage()), "IMAGES_DIR: "+gen.MultiImageDir+"\n")
+
+	w, err = New(Config{Flavours: gen.FlavourSlice{gen.FlavourMultiImage}, ImagesDir: "harnesses"})
+	require.NoError(t, err)
+	got := renderInput(t, w.AutoReleaseMultiImage())
+	require.Contains(t, got, "IMAGES_DIR: harnesses\n")
+	require.NotContains(t, got, "toolchains")
+}
+
+func Test_ImagesDirRejects(t *testing.T) {
+	for _, dir := range []string{"..", "harnesses/omp", "../harnesses", "Harnesses", ".harnesses"} {
+		t.Run("multi-image "+dir, func(t *testing.T) {
+			_, err := New(Config{Flavours: gen.FlavourSlice{gen.FlavourMultiImage}, ImagesDir: dir})
+			require.True(t, IsInvalidConfig(err), "err = %v", err)
+		})
+	}
+
+	t.Run("another flavour", func(t *testing.T) {
+		_, err := New(Config{Flavours: gen.FlavourSlice{gen.FlavourGeneric}, ImagesDir: "harnesses"})
+		require.True(t, IsInvalidConfig(err), "err = %v", err)
+	})
 }
