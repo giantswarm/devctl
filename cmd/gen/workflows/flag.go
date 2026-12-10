@@ -29,6 +29,7 @@ const (
 	flagPatchCandidates               = "patch-candidates"
 	flagReleaseWorkflow               = "release-workflow"
 	flagRepoName                      = "repo-name"
+	flagImagesDir                     = "images-dir"
 
 	releaseWorkflowLegacy      = "legacy"
 	releaseWorkflowAutoRelease = "auto-release"
@@ -57,6 +58,7 @@ type flag struct {
 	PatchCandidates               bool
 	ReleaseWorkflow               string
 	RepoName                      string
+	ImagesDir                     string
 }
 
 func (f *flag) Init(cmd *cobra.Command) {
@@ -78,6 +80,7 @@ func (f *flag) Init(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.MaintenanceBranches, flagMaintenanceBranches, false, fmt.Sprintf("If true, a fork line's maintenance branches release-X.Y cut releases too, each the patches of its own X.Y series counted from the series' highest stable tag. Only valid with --%s=%s and --%s=%s.", flagFlavour, gen.FlavourFork, flagReleaseWorkflow, releaseWorkflowAutoRelease))
 	cmd.Flags().BoolVar(&f.PatchCandidates, flagPatchCandidates, false, fmt.Sprintf("If true, a patch of the last stable release is cut as a release candidate vX.Y.Z-rc.N too, never tagged stable on its push: every stable release is a promotion of a candidate, for a repository whose consumers take its next patch on their own. Only valid with --%s=%s.", flagReleaseWorkflow, releaseWorkflowAutoRelease))
 	cmd.Flags().StringVar(&f.RepoName, flagRepoName, "", fmt.Sprintf("Repository name under the giantswarm organization for cliff.toml's [remote.github].repo field, needed only with --%s=%s. Defaults to <name> in the giantswarm/<name> path of the git origin remote (https or ssh URL, .git stripped); without an origin remote, or with one outside the giantswarm organization (a scaffold rendered into a bare directory has neither), the command fails and asks for this flag. The directory name is never used.", flagReleaseWorkflow, releaseWorkflowAutoRelease))
+	cmd.Flags().StringVar(&f.ImagesDir, flagImagesDir, "", fmt.Sprintf("Directory of a %s repository whose <name>/ subdirectories holding a Dockerfile are its images: the auto-release workflow tags each one whose directory, or a shared file in this directory, changed. Empty means %s. A single lowercase path segment (e.g. harnesses). Only applies with --%s %s.", gen.FlavourMultiImage, gen.MultiImageDir, flagFlavour, gen.FlavourMultiImage))
 }
 
 func (f *flag) Validate() error {
@@ -100,6 +103,15 @@ func (f *flag) Validate() error {
 
 	if f.MaintenanceBranches && (!f.Flavours.Contains(gen.FlavourFork) || f.ReleaseWorkflow != releaseWorkflowAutoRelease) {
 		return microerror.Maskf(invalidFlagError, "--%s is only valid with --%s=%s and --%s=%s: a repository of another flavour releases its release-X.x backport branches already", flagMaintenanceBranches, flagFlavour, gen.FlavourFork, flagReleaseWorkflow, releaseWorkflowAutoRelease)
+	}
+
+	if f.ImagesDir != "" {
+		if !f.Flavours.Contains(gen.FlavourMultiImage) {
+			return microerror.Maskf(invalidFlagError, "--%s only applies with --%s %s", flagImagesDir, flagFlavour, gen.FlavourMultiImage)
+		}
+		if _, err := gen.ResolveMultiImageDir(f.ImagesDir); err != nil {
+			return microerror.Maskf(invalidFlagError, "--%s: %s", flagImagesDir, err)
+		}
 	}
 
 	if f.Flavours.Contains(gen.FlavourMultiImage) {

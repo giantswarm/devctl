@@ -519,6 +519,11 @@ type Config struct {
 	// fallback, so a mismatch is rejected here rather than failing the build.
 	// Only applies with ImageNativeBuilds.
 	ImageResourceClasses map[string]string
+	// ImagesDir is the directory of a multi-image repository whose
+	// subdirectories holding a Dockerfile are its images, and the build
+	// context of each. Empty means gen.MultiImageDir. Only applies to the
+	// multi-image flavour.
+	ImagesDir string
 	// BuildConcurrency overrides how many architectures the cli-flavour
 	// go-build job compiles concurrently (the architect go-build
 	// `build_concurrency` param). Empty defaults to "auto" (nproc). Lower it
@@ -733,9 +738,9 @@ const (
 
 // newMultiImage renders the pipeline of a multi-image repository (the
 // multi-image flavour). Its images are found at pipeline runtime, so only
-// the knobs that apply to every image are read: ImageName (the prefix of the
-// image names), ImagePlatforms (of the release build), ForcePublic and
-// ImagePrivateOnly. The language selects nothing: the images are the build.
+// the knobs that apply to every image are read: ImagesDir, ImageName (the
+// prefix of the image names), ImagePlatforms (of the release build),
+// ForcePublic and ImagePrivateOnly. The language selects nothing: the images are the build.
 func newMultiImage(config Config) (*CircleCI, error) {
 	if len(config.ChartTestRequires) > 0 {
 		return nil, microerror.Maskf(invalidConfigError, "chart_tests.requires requires the chart-test job (app flavour without SkipATS, not a template or multi-image repository)")
@@ -746,8 +751,12 @@ func newMultiImage(config Config) (*CircleCI, error) {
 	if config.ForcePublic && config.ImagePrivateOnly {
 		return nil, microerror.Maskf(invalidConfigError, "ForcePublic and ImagePrivateOnly are mutually exclusive")
 	}
+	imagesDir, err := gen.ResolveMultiImageDir(config.ImagesDir)
+	if err != nil {
+		return nil, microerror.Maskf(invalidConfigError, "ImagesDir: %s", err)
+	}
 	if config.ImageDockerfile != "" || config.ImageNativeBuilds || len(config.ImageResourceClasses) > 0 || config.ImagePreBuildJob != "" {
-		return nil, microerror.Maskf(invalidConfigError, "ImageDockerfile, ImageNativeBuilds, ImageResourceClasses and ImagePreBuildJob do not apply to the %s flavour: each image is %s/<name>/Dockerfile, built in one multi-platform job", gen.FlavourMultiImage, gen.MultiImageDir)
+		return nil, microerror.Maskf(invalidConfigError, "ImageDockerfile, ImageNativeBuilds, ImageResourceClasses and ImagePreBuildJob do not apply to the %s flavour: each image is %s/<name>/Dockerfile, built in one multi-platform job", gen.FlavourMultiImage, imagesDir)
 	}
 
 	imageNamePrefix := config.ImageName
@@ -771,7 +780,7 @@ func newMultiImage(config Config) (*CircleCI, error) {
 			OrbVersion:             OrbVersion,
 			ContinuationOrbVersion: ContinuationOrbVersion,
 			MultiImage:             true,
-			ImagesDir:              gen.MultiImageDir,
+			ImagesDir:              imagesDir,
 			DefaultBranch:          MultiImageDefaultBranch,
 			ImageNamePrefix:        imageNamePrefix,
 			Registry:               registry,
@@ -782,6 +791,9 @@ func newMultiImage(config Config) (*CircleCI, error) {
 func New(config Config) (*CircleCI, error) {
 	if config.Flavours.Contains(gen.FlavourMultiImage) {
 		return newMultiImage(config)
+	}
+	if config.ImagesDir != "" {
+		return nil, microerror.Maskf(invalidConfigError, "ImagesDir only applies to the %s flavour", gen.FlavourMultiImage)
 	}
 
 	// Every job is derived from a signal. With none of them set the template

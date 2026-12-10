@@ -24,4 +24,8 @@ type Params struct {
 	// RepoName is the repository's name under the giantswarm organization,
 	// for cliff.toml's `[remote.github].repo` field.
 	RepoName string
+
+	// ImagesDir is the directory of a multi-image repository whose
+	// subdirectories holding a Dockerfile are its images.
+	ImagesDir string
 }

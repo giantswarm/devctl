@@ -1,6 +1,8 @@
 package workflows
 
 import (
+	"github.com/giantswarm/microerror"
+
 	"github.com/giantswarm/devctl/v8/pkg/gen"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input/workflows/internal/file"
@@ -25,6 +27,11 @@ type Config struct {
 	// RepoName is the repository's name under the giantswarm organization,
 	// for cliff.toml's `[remote.github].repo` field.
 	RepoName string
+
+	// ImagesDir is the directory of a multi-image repository whose
+	// subdirectories holding a Dockerfile are its images. Empty means
+	// gen.MultiImageDir. Only applies to the multi-image flavour.
+	ImagesDir string
 }
 
 type Workflows struct {
@@ -37,6 +44,14 @@ func New(config Config) (*Workflows, error) {
 		releaseBranch = "main"
 	}
 
+	if config.ImagesDir != "" && !config.Flavours.Contains(gen.FlavourMultiImage) {
+		return nil, microerror.Maskf(invalidConfigError, "ImagesDir only applies to the %s flavour", gen.FlavourMultiImage)
+	}
+	imagesDir, err := gen.ResolveMultiImageDir(config.ImagesDir)
+	if err != nil {
+		return nil, microerror.Maskf(invalidConfigError, "ImagesDir: %s", err)
+	}
+
 	w := &Workflows{
 		params: params.Params{
 			Dir:                 ".github/workflows",
@@ -45,6 +60,7 @@ func New(config Config) (*Workflows, error) {
 			MaintenanceBranches: config.MaintenanceBranches,
 			PatchCandidates:     config.PatchCandidates,
 			RepoName:            config.RepoName,
+			ImagesDir:           imagesDir,
 		},
 	}
 

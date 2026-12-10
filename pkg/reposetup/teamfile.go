@@ -290,7 +290,10 @@ type CIFields struct {
 	MaintenanceBranches bool `yaml:"maintenanceBranches"`
 	// PatchCandidates says a patch of the last stable release is cut as a
 	// release candidate too, never tagged stable on its push.
-	PatchCandidates         bool   `yaml:"patchCandidates"`
+	PatchCandidates bool `yaml:"patchCandidates"`
+	// ImagesDir is the image directory of a multi-image repository,
+	// gen.MultiImageDir when empty.
+	ImagesDir               string `yaml:"imagesDir"`
 	AppCatalog              string `yaml:"appCatalog"`
 	AppCatalogTest          string `yaml:"appCatalogTest"`
 	ChartName               string `yaml:"chartName"`

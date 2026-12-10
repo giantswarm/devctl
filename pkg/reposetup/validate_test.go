@@ -91,6 +91,9 @@ func TestValidateEntries(t *testing.T) {
 		{name: "patch-candidates-legacy", template: TemplateGo, verdict: VerdictFree, fields: []string{"gen.ci.patchCandidates"}},
 		{name: "release-none-multi-image", template: TemplateMinimal, verdict: VerdictFree, fields: []string{"gen.ci.releaseWorkflow"}},
 		{name: "release-none-fork", template: TemplateMinimal, verdict: VerdictFree, fields: []string{"gen.ci.releaseWorkflow"}},
+		{name: "images-dir-multi-image", template: TemplateMinimal, verdict: VerdictFree},
+		{name: "images-dir-no-multi-image", template: TemplateGo, verdict: VerdictFree, fields: []string{"gen.ci.imagesDir"}},
+		{name: "images-dir-not-a-segment", template: TemplateMinimal, verdict: VerdictFree, fields: []string{"gen.ci.imagesDir"}},
 	}
 
 	for _, tc := range tests {
@@ -132,7 +135,7 @@ func problemFields(problems []Problem) []string {
 func TestValidateMessagesNameTheReason(t *testing.T) {
 	v, tf := fixtureValidator(t)
 	result, err := v.Validate(context.Background(), Request{TeamFile: tf, Names: []string{
-		"node-ui", "plans-wrong-language", "hello-world-app", "chart-name-mismatch", "internal-visibility", "unknown-field", "unknown-flavour", "taken-name", "renamed-name", "twice", "no-gen", "template-content-generated", "maintenance-branches-no-fork", "patch-candidates-legacy", "release-none-multi-image",
+		"node-ui", "plans-wrong-language", "hello-world-app", "chart-name-mismatch", "internal-visibility", "unknown-field", "unknown-flavour", "taken-name", "renamed-name", "twice", "no-gen", "template-content-generated", "maintenance-branches-no-fork", "patch-candidates-legacy", "release-none-multi-image", "images-dir-no-multi-image",
 	}})
 	require.NoError(t, err)
 
@@ -151,6 +154,7 @@ func TestValidateMessagesNameTheReason(t *testing.T) {
 	require.Contains(t, messages["maintenance-branches-no-fork/gen.ci.maintenanceBranches"], "needs gen.flavours fork")
 	require.Contains(t, messages["patch-candidates-legacy/gen.ci.patchCandidates"], "needs gen.ci.releaseWorkflow auto-release")
 	require.Contains(t, messages["release-none-multi-image/gen.ci.releaseWorkflow"], "none does not apply to the fork and multi-image flavours")
+	require.Contains(t, messages["images-dir-no-multi-image/gen.ci.imagesDir"], "needs gen.flavours multi-image")
 	require.Contains(t, messages["internal-visibility/visibility"], "public")
 	require.Contains(t, messages["internal-visibility/lifecycle"], "archived")
 	require.Equal(t, "not a field of the repositories schema", messages["unknown-field/template"])
@@ -398,7 +402,7 @@ func TestValidateExistingMode(t *testing.T) {
 		})
 	}
 
-	t.Run("the whole file: only the schema, the duplicate and release workflow none refuse", func(t *testing.T) {
+	t.Run("the whole file: only the schema, the duplicate, release workflow none and an images dir off multi-image refuse", func(t *testing.T) {
 		result, err := v.Validate(context.Background(), Request{TeamFile: tf, Mode: ModeExisting})
 		require.NoError(t, err)
 		require.Len(t, result.Entries, len(tf.Entries))
@@ -408,7 +412,7 @@ func TestValidateExistingMode(t *testing.T) {
 				refused = append(refused, entry.Name)
 			}
 		}
-		require.Equal(t, []string{"empty-gen", "internal-visibility", "unknown-field", "unknown-flavour", "twice", "twice", "align-not-bool", "agent-merge-not-bool", "renovate-not-bool", "ci-without-generate", "release-none-multi-image", "release-none-fork"}, refused)
+		require.Equal(t, []string{"empty-gen", "internal-visibility", "unknown-field", "unknown-flavour", "twice", "twice", "align-not-bool", "agent-merge-not-bool", "renovate-not-bool", "ci-without-generate", "release-none-multi-image", "images-dir-no-multi-image", "images-dir-not-a-segment", "release-none-fork"}, refused)
 		require.False(t, result.Accepted)
 	})
 
