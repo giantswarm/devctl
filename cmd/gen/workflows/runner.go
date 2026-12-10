@@ -80,6 +80,7 @@ func (r *runner) run(ctx context.Context, _ *cobra.Command, _ []string) error {
 			MaintenanceBranches: r.flag.MaintenanceBranches,
 			PatchCandidates:     r.flag.PatchCandidates,
 			RepoName:            repoName,
+			ImagesDir:           r.flag.ImagesDir,
 		}
 
 		workflowsInput, err = workflows.New(c)

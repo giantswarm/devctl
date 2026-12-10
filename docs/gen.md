@@ -520,6 +520,8 @@ devctl gen workflows --flavour multi-image --language generic --release-workflow
 
 Every image is `giantswarm/<repo>/<name>` (`--image-name` sets the prefix), built with `toolchains/` as its context, so the images share the build files kept there beside them (`toolchains/lib/`).
 
+The image directory is `toolchains/` unless `--images-dir` names another one, given alike to both commands: `--images-dir harnesses` builds `harnesses/omp/Dockerfile` as the image `omp`. It is a single lowercase path segment (`^[a-z0-9]+([._-][a-z0-9]+)*$`), and both commands refuse it on another flavour. In giantswarm/github it is `gen.ci.imagesDir` on the repository entry. The rest of this section says `toolchains/` for the image directory.
+
 - `.circleci/config.yml` is a setup workflow that reads the image directories at pipeline runtime, so a pull request that adds an image builds it without a regeneration, and continues the pipeline with one copy of the per-image workflow of `.circleci/workflows.yml` for each image to build (`__IMAGE__` in it stands for the name). The optional `.circleci/custom.yml` is merged in last, as everywhere.
 - A branch pushes an amd64 dev image of each image whose directory changed against `main`; a change under `toolchains/` outside every image directory builds every image. `main` itself builds nothing: its merges are released by their tags.
 - A tag `<name>/vX.Y.Z` publishes that image multi-arch (`--image-platforms`, `linux/amd64,linux/arm64` by default) to gsoci.azurecr.io under its version and `latest`; `--force-public` for a private repository whose images are public, `--image-private-only` for gsociprivate alone. A tag that names no image fails the pipeline.

@@ -306,3 +306,29 @@ func TestGenCommandsReleaseWorkflowNone(t *testing.T) {
 	require.NotEmpty(t, workflows)
 	require.Contains(t, strings.Join(workflows, " "), "--release-workflow none")
 }
+
+// The image directory of a multi-image repository is passed to both
+// generators that read it, and only to a devctl that knows the flag.
+func TestGenCommandsImagesDir(t *testing.T) {
+	on := true
+	fields := Fields{Name: "harness-images", Gen: &GenFields{Flavours: []string{"multi-image"}, Language: "generic",
+		CI: &CIFields{Generate: &on, ReleaseWorkflow: releaseWorkflowAutoRelease, ImagesDir: "harnesses"}}}
+
+	lines := func(knows bool) map[string][]string {
+		byGenerator := map[string][]string{}
+		for _, c := range genCommands(fields, genContext{Knows: func(_, flag string) bool { return knows || flag != "--images-dir" }}) {
+			byGenerator[c[2]] = c
+		}
+		return byGenerator
+	}
+
+	for _, generator := range []string{genWorkflows, genCircleCI} {
+		require.Contains(t, strings.Join(lines(true)[generator], " "), "--images-dir harnesses", generator)
+		require.NotContains(t, lines(false)[generator], "--images-dir", generator)
+	}
+
+	fields.Gen.CI.ImagesDir = ""
+	for _, generator := range []string{genWorkflows, genCircleCI} {
+		require.NotContains(t, lines(true)[generator], "--images-dir", generator)
+	}
+}

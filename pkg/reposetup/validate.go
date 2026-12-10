@@ -407,6 +407,7 @@ func (v Validator) creationRules(ctx context.Context, owner string, entry *Entry
 	}
 
 	refuseReleaseNone(entry, fields)
+	refuseImagesDir(entry, fields)
 
 	// The name: lowercase, the chart's name where a chart exists, free on
 	// GitHub. A name the schema already refused is not checked on GitHub.
@@ -449,6 +450,7 @@ func (v Validator) creationRules(ctx context.Context, owner string, entry *Entry
 // and one that is missing is the reconciler's finding.
 func (v Validator) existingRules(ctx context.Context, owner string, entry *Entry, fields Fields) error {
 	refuseReleaseNone(entry, fields)
+	refuseImagesDir(entry, fields)
 	if derivesTemplate(fields) {
 		if err := derive(entry, fields); err != nil && !IsTemplateUnavailable(err) {
 			return microerror.Mask(err)
@@ -472,6 +474,17 @@ func refuseReleaseNone(entry *Entry, fields Fields) {
 	if fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.ReleaseWorkflow == releaseWorkflowNone &&
 		(slices.Contains(fields.Gen.Flavours, gen.FlavourFork.String()) || slices.Contains(fields.Gen.Flavours, gen.FlavourMultiImage.String())) {
 		entry.refuse("gen.ci.releaseWorkflow", "none does not apply to the fork and multi-image flavours: a fork line releases through auto-release alone, and each image of a multi-image repository is its own release line")
+	}
+}
+
+// refuseImagesDir refuses gen.ci.imagesDir on an entry without the
+// multi-image flavour, for an entry being created and for one whose
+// repository exists alike: `devctl gen` refuses --images-dir there, so
+// align-files would fail on every run.
+func refuseImagesDir(entry *Entry, fields Fields) {
+	if fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.ImagesDir != "" &&
+		!slices.Contains(fields.Gen.Flavours, gen.FlavourMultiImage.String()) {
+		entry.refuse("gen.ci.imagesDir", "needs gen.flavours multi-image: it names the directory of a multi-image repository's images")
 	}
 }
 
