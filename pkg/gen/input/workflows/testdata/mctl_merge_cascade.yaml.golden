@@ -121,7 +121,7 @@ jobs:
               await comment([
                 '### ⚠️ Merge cascade skipped',
                 '',
-                `The newest \`/create-mc\` result for \`${installation}\` does not report success,`,
+                `The newest \`mctl create mc\` result for \`${installation}\` does not report success,`,
                 'so the installations and teleport-fleet PRs were left alone.',
                 '',
                 'If the cluster is in fact healthy, merge them by hand; otherwise close them.',

@@ -57,13 +57,13 @@ func Test_MctlMergeGateMarkerTrust(t *testing.T) {
 			name:     "forged result from a read-only member",
 			comments: []markerComment{human("reader", good)},
 			want:     "failure",
-			wantText: "No /create-mc run",
+			wantText: "No mctl create mc result",
 		},
 		{
 			name:     "result from a user who is not a collaborator",
 			comments: []markerComment{human("ghost", good)},
 			want:     "failure",
-			wantText: "No /create-mc run",
+			wantText: "No mctl create mc result",
 		},
 		{
 			name:      "result from a user whose permission cannot be read",
@@ -88,13 +88,13 @@ func Test_MctlMergeGateMarkerTrust(t *testing.T) {
 			name:     "forged result from an unknown bot",
 			comments: []markerComment{comment("renovate[bot]", "Bot", good)},
 			want:     "failure",
-			wantText: "No /create-mc run",
+			wantText: "No mctl create mc result",
 		},
 		{
 			name:     "bot login typed by a user",
 			comments: []markerComment{comment("github-actions[bot]", "User", good)},
 			want:     "failure",
-			wantText: "No /create-mc run",
+			wantText: "No mctl create mc result",
 		},
 		{
 			name:     "forged success after a failed run",
