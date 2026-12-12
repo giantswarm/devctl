@@ -42,6 +42,20 @@ func Execute(ctx context.Context, files ...input.Input) error {
 			return microerror.Mask(err)
 		}
 	}
+	// Other generators (notably precommit) also create workflows. Refresh after
+	// all writes and deletions so the controller follows the actual caller names.
+	dirs := map[string]bool{}
+	for _, f := range files {
+		if strings.Contains(filepath.ToSlash(f.Path), ".github/workflows/") {
+			dir := filepath.Dir(f.Path)
+			if !dirs[dir] {
+				if err := refreshNancyWorkflowNames(ctx, dir); err != nil {
+					return microerror.Mask(err)
+				}
+				dirs[dir] = true
+			}
+		}
+	}
 
 	return nil
 }

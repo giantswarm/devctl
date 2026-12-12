@@ -25,6 +25,7 @@ func NewFixVulnerabilitiesInput(p params.Params) input.Input {
 			Right: templateDelimRight,
 		},
 		TemplateData: map[string]interface{}{
+			"NancyRemediation":              p.NancyRemediation,
 			templateKeyHeader:               params.Header("#", fixVulnerabilitiesTemplateSha),
 			templateKeyStepSetUpGitIdentity: params.StepSetUpGitIdentity(),
 		},

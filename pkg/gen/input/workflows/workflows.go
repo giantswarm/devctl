@@ -12,6 +12,9 @@ import (
 type Config struct {
 	Flavours gen.FlavourSlice
 
+	// NancyRemediation opts into confirmed-finding dispatch and guarded merging.
+	NancyRemediation bool
+
 	// ReleaseBranch is the branch whose pushes cut releases in the
 	// auto-release workflow; main when empty.
 	ReleaseBranch string
@@ -56,6 +59,7 @@ func New(config Config) (*Workflows, error) {
 		params: params.Params{
 			Dir:                 ".github/workflows",
 			Flavours:            config.Flavours,
+			NancyRemediation:    config.NancyRemediation,
 			ReleaseBranch:       releaseBranch,
 			MaintenanceBranches: config.MaintenanceBranches,
 			PatchCandidates:     config.PatchCandidates,
@@ -241,4 +245,9 @@ func (w *Workflows) AnalyzeGithubActions() input.Input {
 
 func (w *Workflows) ZizmorBaseYml() input.Input {
 	return file.NewZizmorBaseInput(w.params)
+}
+
+// NancyRemediation reacts to confirmed Nancy findings and completed CI.
+func (w *Workflows) NancyRemediation() input.Input {
+	return file.NewNancyRemediationInput(w.params)
 }

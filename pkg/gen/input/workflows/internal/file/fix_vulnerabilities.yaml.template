@@ -3,6 +3,10 @@
 name: Fix Go vulnerabilities
 
 on:
+{{{{- if .NancyRemediation }}}}
+  repository_dispatch:
+    types: [nancy-remediation]
+{{{{- end }}}}
   schedule:
     - cron: '0 21 * * 3'
   workflow_dispatch:
@@ -27,6 +31,9 @@ jobs:
     with:
       branch: ${{ inputs.branch || github.ref }}
       log_level: ${{ inputs.log_level || 'info' }}
+{{{{- if .NancyRemediation }}}}
+      guarded_merge: true
+{{{{- end }}}}
     secrets:
       HERALD_APP_ID: ${{ secrets.HERALD_APP_ID }}
       HERALD_APP_KEY: ${{ secrets.HERALD_APP_KEY }}

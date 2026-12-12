@@ -252,6 +252,8 @@ type LineGateFields struct {
 
 // GenFields is the gen block: the generators' inputs.
 type GenFields struct {
+	// NancyRemediation opts Go repositories into event-driven fixes and review-only App bypass.
+	NancyRemediation              bool            `yaml:"nancyRemediation"`
 	Flavours                      []string        `yaml:"flavours"`
 	Language                      string          `yaml:"language"`
 	InstallUpdateChart            bool            `yaml:"installUpdateChart"`

@@ -147,6 +147,9 @@ type Runner struct {
 	// [RulesetName], which it does not bypass, are green. 0 adds no release
 	// App to the review ruleset.
 	ReleaseAppID int64
+	// NancyAppID bypasses review only for Go entries declaring gen.nancyRemediation.
+	// Required checks remain in the default-branch ruleset; agentMerge: false wins.
+	NancyAppID int64
 	// GitHubRequests and CircleCIRequests count the requests the clients
 	// send, when the caller built the clients' transports over them (one
 	// [Counter] under GitHub, Checks and Dispatch, one under CircleCI). The

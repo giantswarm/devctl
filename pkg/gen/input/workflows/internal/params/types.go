@@ -7,7 +7,8 @@ type Params struct {
 	// should be generated.
 	Dir string
 
-	Flavours gen.FlavourSlice
+	Flavours         gen.FlavourSlice
+	NancyRemediation bool
 
 	// ReleaseBranch is the branch whose pushes cut releases in the
 	// auto-release workflow.
