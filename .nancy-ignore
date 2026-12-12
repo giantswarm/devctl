@@ -2,3 +2,6 @@ CVE-2025-4673
 # github.com/syndtr/goleveldb (graph-only: rekor's server dependencies via sigstore-go; not compiled into devctl).
 # NULL pointer dereference in the leveldb test/benchmark path; the project has published no fixed release since v1.0.0.
 CVE-2021-43668
+# github.com/sigstore/rekor (via sigstore-go): forged signer attribution in the jar v0.0.1 entry type.
+# devctl compiles only the dsse, hashedrekord and intoto types, never jar; no fixed release exists past v1.6.5.
+CVE-2026-148944
