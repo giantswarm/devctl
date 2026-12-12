@@ -154,7 +154,7 @@ const teamFilePrefix = "team-"
 // devctl release and reaches repos via align-files.
 //
 // renovate: datasource=orb depName=circleci/continuation
-const ContinuationOrbVersion = "2.0.1"
+const ContinuationOrbVersion = "2.0.2"
 
 // DefaultAppCatalog and DefaultAppCatalogTest are the catalogs the chart
 // pipeline publishes to when a repo does not override them. They match the
