@@ -86,13 +86,6 @@
       depNameTemplate: 'giantswarm/architect-orb',
       datasourceTemplate: 'github-tags',
     },
-    {
-      customType: 'regex',
-      managerFilePatterns: ['/pkg/gen/input/circleci/testdata/setup\\.config\\.yml$/'],
-      matchStrings: ['continuation: circleci/continuation@(?<currentValue>\\S+)'],
-      depNameTemplate: 'circleci/continuation',
-      datasourceTemplate: 'orb',
-    },
     // mctl image tag (MctlVersion) and the goldens that render it.
     {
       customType: 'regex',

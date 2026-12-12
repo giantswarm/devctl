@@ -76,6 +76,11 @@ const mergeExpression = `. as $item ireduce ({}; . *+ $item)`
 // after a deliberate template or orb-pin change, then review the diff.
 var update = flag.Bool("update", false, "rewrite the golden files under testdata/ from the current template")
 
+// continuationOrbPin matches the continuation orb pin. assertGolden ignores its
+// version, so a Renovate bump of ContinuationOrbVersion needs no golden regen;
+// Test_SetupConfigCarriesMergeExpression pins the rendered version instead.
+var continuationOrbPin = regexp.MustCompile(`circleci/continuation@\S+`)
+
 // assertGolden compares a rendered file with its golden, or rewrites the golden
 // when the test runs with -update.
 func assertGolden(t *testing.T, path, got string) {
@@ -92,9 +97,13 @@ func assertGolden(t *testing.T, path, got string) {
 	if err != nil {
 		t.Fatalf("read golden %s: %v", path, err)
 	}
-	if got != string(want) {
+	if ignoreContinuationVersion(got) != ignoreContinuationVersion(string(want)) {
 		t.Errorf("generated file does not match golden %s\n--- got ---\n%s\n--- want ---\n%s", path, got, string(want))
 	}
+}
+
+func ignoreContinuationVersion(s string) string {
+	return continuationOrbPin.ReplaceAllString(s, "circleci/continuation@VERSION")
 }
 
 // renderInput executes an input.Input the same way pkg/gen/internal.Execute
