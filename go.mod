@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.28.13
 	github.com/blang/semver v3.5.1+incompatible
 	github.com/bmatcuk/doublestar/v4 v4.10.7
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/fatih/color v1.19.0
 	github.com/giantswarm/gitsemver/v3 v3.1.4
 	github.com/giantswarm/go-selfupdate v1.7.7
