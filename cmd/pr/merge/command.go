@@ -38,12 +38,11 @@ Refused before any wait: a draft, a closed or merged pull request, one
 conflicting with its base, or behind a strict base that requires branches
 to be up to date (exit 3, naming the repository owner branch-protection
 setting and --update-branch); a pull request opened by another human
-(exit 5: bots, GitHub Apps, Giant Swarm's automation accounts -- taylorbot,
-which opens generated release pull requests not yet moved to the
-giantswarm-release App, and architectbot -- and the
-caller's own pull requests are fine); a repository whose team-file entry in
-giantswarm/github says agentMerge: false (exit 5, naming the field). A
-repository no team file declares is not opted out.
+(exit 5: bots, GitHub Apps such as giantswarm-release, which opens the
+generated release pull requests, Giant Swarm's automation account
+architectbot, and the caller's own pull requests are fine); a repository
+whose team-file entry in giantswarm/github says agentMerge: false (exit 5,
+naming the field). A repository no team file declares is not opted out.
 
 Green lands through the merge API as a squash (--rebase: a rebase merge) with
 the judged head as the expected head, so a head that moved is not merged; the
