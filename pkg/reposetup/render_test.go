@@ -320,9 +320,18 @@ func assertGolden(t *testing.T, golden, got string) {
 		return
 	}
 
-	if maskProvenance(got) != maskProvenance(string(want)) {
-		t.Errorf("scaffold does not match %s (run with -update to regenerate)\n%s", golden, firstDifference(maskProvenance(string(want)), maskProvenance(got)))
+	if maskGolden(got) != maskGolden(string(want)) {
+		t.Errorf("scaffold does not match %s (run with -update to regenerate)\n%s", golden, firstDifference(maskGolden(string(want)), maskGolden(got)))
 	}
+}
+
+// continuationOrbPin matches the continuation orb pin. assertGolden ignores its
+// version, so a Renovate bump of circleci.ContinuationOrbVersion needs no golden
+// regen; the circleci package's tests pin the rendered version instead.
+var continuationOrbPin = regexp.MustCompile(`circleci/continuation@\S+`)
+
+func maskGolden(s string) string {
+	return continuationOrbPin.ReplaceAllString(maskProvenance(s), "circleci/continuation@VERSION")
 }
 
 // preserveGoldenProvenance keeps each file's old link when its generator had
