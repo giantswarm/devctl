@@ -10,8 +10,10 @@
 # How it stays safe:
 #   * Only files under testdata/ may change. If `-update` touches anything
 #     else, the job fails and nothing is pushed.
-#   * After the update the tests run again without -update and have to pass,
-#     so a golden that does not converge is never pushed.
+#   * After the update the golden packages' tests run again without -update
+#     and have to pass, so a golden that does not converge is never pushed.
+#     Only those packages: the rest of the suite is go-build's job, and under
+#     -race on these runners its timing-sensitive tests fail spuriously.
 #   * A clean tree is a no-op. The push re-triggers this workflow on the new
 #     head; that run finds nothing to change and exits, so it never loops.
 #   * The push uses a short-lived token of the giantswarm-release GitHub App,
@@ -109,7 +111,8 @@ jobs:
             echo "$outside"
             exit 1
           fi
-          make test
+          # shellcheck disable=SC2086 # the package list is meant to split
+          go test $GOLDEN_PACKAGES
       - name: Set up git identity
         if: steps.token.outputs.available == 'true'
         run: |
