@@ -41,7 +41,7 @@ skip-steps: [functional, upgrade]
 version: 2.1
 setup: true
 orbs:
-  continuation: circleci/continuation@2.0.1
+  continuation: circleci/continuation@2.0.2
 
 jobs:
   setup:
@@ -2918,6 +2918,21 @@ subscriptionID: ""
       ],
       matchPackageNames: [
         'giantswarm/architect',
+      ],
+      enabled: false,
+    },
+    {
+      // The generated setup config also bakes in the circleci/continuation orb
+      // version. Scoped to the circleci manager so devctl's own pin, which a
+      // regex manager bumps from the same datasource, stays enabled.
+      matchManagers: [
+        'circleci',
+      ],
+      matchDatasources: [
+        'orb',
+      ],
+      matchPackageNames: [
+        'circleci/continuation',
       ],
       enabled: false,
     },
