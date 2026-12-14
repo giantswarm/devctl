@@ -21,5 +21,5 @@ jobs:
       # a skew against the consumer's own pre-commit job makes every sync PR fail
       # its schema check. The values-schema-json generator needs no pin here --
       # the helm-schema hook installs and pins it itself.
-      helm_docs_version: '1.14.2'
+      helm_docs_version: '1.15.1'
     secrets: inherit
