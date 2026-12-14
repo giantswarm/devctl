@@ -74,3 +74,86 @@ func TestLatestAKSKubernetesVersion(t *testing.T) {
 		})
 	}
 }
+
+// The part of the AKS Release Tracker data that devctl reads. West Europe is
+// one patch version of 1.37 ahead of East US, 1.38.0 is a preview and 1.30.100
+// a Long Term Support patch. The last region has no data.
+const aksReleaseTrackerData = `{
+  "LastUpdateTime": "2026-12-14T11:38:06Z",
+  "Sections": {
+    "KubernetesSupportedVersions": {
+      "SectionName": "Kubernetes Supported Versions",
+      "Components": {
+        "KubernetesVersions": {
+          "ComponentName": "KubernetesVersions",
+          "RegionalStatuses": {
+            "Europe": [
+              {
+                "RegionName": "West Europe",
+                "Current": {
+                  "Version": "<a href=\"https://example.com\">1.37.2</a>",
+                  "KubernetesVersionList": [
+                    {"VersionName": "1.38.0", "IsLTS": false, "IsPreview": true},
+                    {"VersionName": "1.37.2", "IsLTS": false, "IsPreview": false},
+                    {"VersionName": "1.37.1", "IsLTS": false, "IsPreview": false},
+                    {"VersionName": "1.36.6", "IsLTS": false, "IsPreview": false},
+                    {"VersionName": "1.30.100", "IsLTS": true, "IsPreview": false}
+                  ]
+                }
+              },
+              {"RegionName": "Nowhere", "Current": {"KubernetesVersionList": []}}
+            ],
+            "US": [
+              {
+                "RegionName": "East US",
+                "Current": {
+                  "KubernetesVersionList": [
+                    {"VersionName": "1.37.1", "IsLTS": false, "IsPreview": false},
+                    {"VersionName": "1.36.6", "IsLTS": false, "IsPreview": false},
+                    {"VersionName": "1.30.100", "IsLTS": true, "IsPreview": false}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}`
+
+func TestParseAKSReleaseTracker(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		want    []string
+		wantErr bool
+	}{
+		{name: "versions every region offers", data: aksReleaseTrackerData, want: []string{"1.36.6", "1.37.1"}},
+		{name: "no versions section", data: `{"Sections": {}}`, want: nil},
+		{name: "not JSON", data: `<!DOCTYPE html>`, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseAKSReleaseTracker([]byte(tc.data))
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got %v, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i].String() != tc.want[i] {
+					t.Errorf("version %d: got %s, want %s", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
