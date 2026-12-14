@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/giantswarm/microerror"
@@ -24,18 +25,37 @@ const (
 	// writes its shared set-up.
 	FlavourPlans Flavour = "plans"
 	// FlavourMultiImage is a repository of several images, each with its own
-	// release line: one image per toolchains/<name>/ directory holding a
-	// Dockerfile, released as <name>/vX.Y.Z. gen circleci renders its
+	// release line: one image per <dir>/<name>/ directory holding a
+	// Dockerfile, released as <name>/vX.Y.Z, where <dir> is MultiImageDir
+	// unless the repository names another one. gen circleci renders its
 	// per-image pipeline and gen workflows its per-directory Auto Release.
 	FlavourMultiImage Flavour = "multi-image"
 )
 
-// MultiImageDir is the directory of a multi-image repository whose
+// MultiImageDir is the default directory of a multi-image repository whose
 // subdirectories holding a Dockerfile are its images: toolchains/go/Dockerfile
-// is the image giantswarm/<repo>/go, released as go/vX.Y.Z. It is also the
-// build context of every image, so the images share the build files kept
-// there beside them, and a change to those releases every image.
+// is the image giantswarm/<repo>/go, released as go/vX.Y.Z. The directory is
+// also the build context of every image, so the images share the build files
+// kept there beside them, and a change to those releases every image.
 const MultiImageDir = "toolchains"
+
+// multiImageDirPattern is a single relative path segment: the directory is
+// interpolated into shell steps and Dockerfile paths of the generated
+// pipelines, so it carries no separator, no leading dot and no space.
+var multiImageDirPattern = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*$`)
+
+// ResolveMultiImageDir returns the image directory of a multi-image
+// repository: dir, or MultiImageDir when dir is empty. A dir that is not a
+// single lowercase path segment is an invalid config error.
+func ResolveMultiImageDir(dir string) (string, error) {
+	if dir == "" {
+		return MultiImageDir, nil
+	}
+	if !multiImageDirPattern.MatchString(dir) {
+		return "", microerror.Maskf(invalidConfigError, "image directory %q must be a single path segment matching %s", dir, multiImageDirPattern)
+	}
+	return dir, nil
+}
 
 func AllFlavours() []string {
 	return []string{
@@ -65,7 +85,7 @@ var flavourDescriptions = map[Flavour]string{
 	FlavourClusterApp:              "project containing helm chart, that is a cluster app (e.g. cluster-aws, cluster-azure, ...)",
 	FlavourManagementClustersFleet: "project containing clusters using GitOps",
 	FlavourPlans:                   "team plans repository holding PRDs, companion websites and plan-workflow skills",
-	FlavourMultiImage:              "project building and releasing multiple images, one per toolchains/<name>/ directory",
+	FlavourMultiImage:              "project building and releasing multiple images, one per <dir>/<name>/ directory (toolchains/ unless --images-dir names another)",
 }
 
 // FlavourDescriptionList renders the flavours as an indented bullet list for a

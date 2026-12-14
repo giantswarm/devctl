@@ -64,6 +64,10 @@ type Config struct {
 	Client dynamic.Interface
 	// Timeout bounds the wait; zero means DefaultTimeout.
 	Timeout time.Duration
+	// SinglePoll returns pending when another observation is needed.
+	SinglePoll bool
+	// ReleaseOnly uses the HelmRelease itself for chart identity and readiness.
+	ReleaseOnly bool
 	// Reconcile asks Flux to reconcile the sources and HelmReleases that
 	// are behind once, instead of waiting for their next interval.
 	Reconcile bool
@@ -86,6 +90,7 @@ type Waiter struct {
 	helmReleaseNames                   []string
 	client                             dynamic.Interface
 	timeout                            time.Duration
+	singlePoll, releaseOnly            bool
 	reconcile                          bool
 	signIn                             string
 	clock                              agentcli.Clock
@@ -146,6 +151,8 @@ func New(config Config) (*Waiter, error) {
 		helmReleaseNames: config.HelmReleases,
 		client:           config.Client,
 		timeout:          config.Timeout,
+		singlePoll:       config.SinglePoll,
+		releaseOnly:      config.ReleaseOnly,
 		reconcile:        config.Reconcile,
 		signIn:           config.SignIn,
 		clock:            config.Clock,
@@ -196,10 +203,17 @@ func ValidateHelmReleases(names []string) error {
 func (w *Waiter) Wait(ctx context.Context, result *Result) error {
 	// The last poll runs at the deadline itself; only a read hanging past it ends here.
 	parent := ctx
-	ctx, cancel := w.clock.Timeout(ctx, w.timeout+finalPollGrace)
+	bound := w.timeout
+	if !w.singlePoll {
+		bound += finalPollGrace
+	}
+	ctx, cancel := w.clock.Timeout(ctx, bound)
 	defer cancel()
 
 	err := w.wait(ctx, result)
+	if w.singlePoll {
+		return agentcli.SinglePollOutcome(ctx, err)
+	}
 	if ctx.Err() != nil && parent.Err() == nil {
 		var outcome agentcli.ExitCoder
 		if err == nil || !errors.As(err, &outcome) {
@@ -266,6 +280,9 @@ func (w *Waiter) wait(ctx context.Context, result *Result) error {
 		}
 		if outcome != nil {
 			w.progress.Printf("waiting for a deployment to follow %s on %s; GitOps may not have applied the version selector yet", w.target(), w.installation)
+		}
+		if w.singlePoll {
+			return agentcli.NewExitError(agentcli.ExitTimeout, agentcli.VerdictPending, "waiting for %s to roll out on %s", w.target(), w.installation)
 		}
 		left := deadline.Sub(w.clock.Now())
 		if left <= 0 {

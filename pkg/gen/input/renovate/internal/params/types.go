@@ -12,9 +12,10 @@ type Params struct {
 	// key entirely.
 	Reviewers []string
 	// CircleCIGenerated indicates the repo's .circleci/config.yml is generated
-	// by `devctl gen circleci`, which bakes in the giantswarm/architect orb
-	// version. When true, the generated Renovate config disables Renovate's
-	// architect orb updates so they stop fighting align-files regeneration.
+	// by `devctl gen circleci`, which bakes in the giantswarm/architect and
+	// circleci/continuation orb versions. When true, the generated Renovate
+	// config disables Renovate's updates of both orbs so they stop fighting
+	// align-files regeneration.
 	CircleCIGenerated bool
 	// RepoName is the repository name under the giantswarm organization. It is
 	// only used to build the `github>giantswarm/<repo>:renovate-custom.json5`

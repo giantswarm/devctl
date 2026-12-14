@@ -30,7 +30,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "devctl.serviceAccountName" . }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ not (empty .Values.appInstallation) }}
       {{- /*
       A merge runs in the call that started it and is kept in memory
       (pr_merge_status reads it): a terminating pod drains its calls for at
@@ -53,6 +53,9 @@ spec:
             - --no-progress-timeout={{ .Values.noProgressTimeout }}
             {{- if .Values.metrics.enabled }}
             - --metrics-address=:{{ .Values.metrics.port }}
+            {{- end }}
+            {{- with .Values.appInstallation }}
+            - --app-installation={{ . }}
             {{- end }}
             {{- with .Values.github.grantApp }}
             - --grant-app={{ . }}

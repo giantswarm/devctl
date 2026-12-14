@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen"
@@ -452,4 +453,43 @@ func Test_MultiImageReleaseCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Test_MultiImageImagesDir pins that the image directory names where both
+// generated files look for the images and what they build them from.
+func Test_MultiImageImagesDir(t *testing.T) {
+	c := multiImageConfig()
+	c.ImagesDir = "harnesses"
+	in := newCircleCI(t, c)
+
+	setup := renderInput(t, in.SetupConfig())
+	require.Contains(t, setup, "IMAGES_DIR: harnesses\n")
+	require.NotContains(t, setup, "toolchains")
+
+	workflows := renderInput(t, in.Workflows())
+	require.Contains(t, workflows, "dockerfile: ./harnesses/__IMAGE__/Dockerfile")
+	require.Contains(t, workflows, "build-context: ./harnesses\n")
+	require.NotContains(t, strings.ReplaceAll(workflows, "agent-toolchains", ""), "toolchains")
+}
+
+func Test_ImagesDirRejects(t *testing.T) {
+	for _, dir := range []string{"..", "harnesses/omp", "../harnesses", "Harnesses", ".harnesses"} {
+		t.Run("multi-image "+dir, func(t *testing.T) {
+			c := multiImageConfig()
+			c.ImagesDir = dir
+			_, err := New(c)
+			require.True(t, IsInvalidConfig(err), "err = %v", err)
+		})
+	}
+
+	t.Run("another flavour", func(t *testing.T) {
+		_, err := New(Config{
+			RepoName:      "example",
+			Language:      gen.LanguageGo,
+			Flavours:      gen.FlavourSlice{gen.FlavourCLI},
+			HasDockerfile: true,
+			ImagesDir:     "harnesses",
+		})
+		require.True(t, IsInvalidConfig(err), "err = %v", err)
+	})
 }

@@ -350,7 +350,7 @@ func evaluate(s snapshot) *evaluation {
 		e.checks = append(e.checks, check)
 	}
 
-	for _, run := range latestWorkflowRuns(s.runs) {
+	for _, run := range LatestWorkflowRuns(s.runs) {
 		action := ActionRun{
 			Name:       run.GetName(),
 			RunID:      run.GetID(),
@@ -723,18 +723,18 @@ func newestWorkflowRuns(runs []*github.WorkflowRun) map[string]*github.WorkflowR
 	for _, run := range runs {
 		key := workflowKey(run)
 		current, ok := newest[key]
-		if !ok || run.GetID() > current.GetID() {
+		if !ok || run.GetID() > current.GetID() || (run.GetID() == current.GetID() && run.GetRunAttempt() > current.GetRunAttempt()) {
 			newest[key] = run
 		}
 	}
 	return newest
 }
 
-// latestWorkflowRuns keeps one run per workflow, the one with the highest id:
+// LatestWorkflowRuns keeps one run per workflow, the one with the highest id:
 // a run for the same head created later (a title check run again after the
 // retitle) replaces the stale one. Two workflows that share a name are kept
 // apart by their workflow id.
-func latestWorkflowRuns(runs []*github.WorkflowRun) []*github.WorkflowRun {
+func LatestWorkflowRuns(runs []*github.WorkflowRun) []*github.WorkflowRun {
 	latest := newestWorkflowRuns(runs)
 	out := make([]*github.WorkflowRun, 0, len(latest))
 	for _, run := range latest {

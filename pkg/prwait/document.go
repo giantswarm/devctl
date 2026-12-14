@@ -9,6 +9,9 @@ import (
 // Command is the command a wait's document names.
 const Command = "pr wait"
 
+// CommitCommand is the command a commit's wait's document names.
+const CommitCommand = "commit wait"
+
 // Document is the JSON of a wait: the envelope and the wait's result.
 type Document struct {
 	agentcli.Envelope
@@ -35,4 +38,22 @@ func (d *Document) Take(result *Result) {
 	for _, w := range result.Warnings {
 		d.Warn(w)
 	}
+}
+
+// CommitDocument is the JSON of a commit's wait: a Document without the
+// pull request's number and base, which a commit has none of.
+type CommitDocument struct {
+	Document
+	// Number and BaseRef hide the Result's fields of the same names:
+	// encoding/json takes the shallower field of a name, and leaves these
+	// empty ones out.
+	Number  int    `json:"number,omitempty"`
+	BaseRef string `json:"baseRef,omitempty"`
+}
+
+// NewCommitDocument is the document of a commit's wait started at now.
+func NewCommitDocument(now time.Time) CommitDocument {
+	doc := NewDocument(now)
+	doc.Command = CommitCommand
+	return CommitDocument{Document: doc}
 }

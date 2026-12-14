@@ -33,6 +33,11 @@ type Config struct {
 	// request is sent once more with the token it returns, and an error it
 	// returns is the request's. Nil sends every request with AccessToken.
 	Renew func(ctx context.Context, rejected string) (string, error)
+	// NoAuthorization sends every request without a token, for a proxy at
+	// BaseURL that authorizes them itself (devctl serve's App mode, whose
+	// requests pro's lane sends with the App installation's token).
+	// AccessToken and Renew must then be empty.
+	NoAuthorization bool
 }
 
 type Client struct {
@@ -50,7 +55,10 @@ func New(config Config) (*Client, error) {
 	if config.Logger == nil {
 		return nil, microerror.Maskf(invalidConfigError, "%T.Logger must not be empty", config)
 	}
-	if config.AccessToken == "" {
+	switch {
+	case config.NoAuthorization && (config.AccessToken != "" || config.Renew != nil):
+		return nil, microerror.Maskf(invalidConfigError, "%T.NoAuthorization excludes AccessToken and Renew", config)
+	case !config.NoAuthorization && config.AccessToken == "":
 		return nil, microerror.Maskf(invalidConfigError, "%T.AccessToken must not be empty", config)
 	}
 
@@ -62,7 +70,10 @@ func New(config Config) (*Client, error) {
 		Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: config.AccessToken}),
 		Base:   base,
 	}
-	if config.Renew != nil {
+	switch {
+	case config.NoAuthorization:
+		transport = base
+	case config.Renew != nil:
 		transport = &reauthorizing{base: base, renew: config.Renew, token: config.AccessToken}
 	}
 	if config.DryRun {

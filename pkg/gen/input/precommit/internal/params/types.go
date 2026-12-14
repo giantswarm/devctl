@@ -39,4 +39,28 @@ type Params struct {
 	// values.schema.json. Set only when the helmchart flavor is active.
 	HelmValuesSchemaJSONVersion string
 	SchemalintVersion           string
+	// HelmVersion pins the helm binary the helm-schema hook of a chart with a
+	// SchemaDependency installs to fetch it. Set only when the helmchart flavor is active.
+	HelmVersion string
+	// SchemaDependencies maps a chart name to the dependency its .schema.yaml names in
+	// schemaRoot.ref. A chart without a schemaRoot.ref has no entry.
+	SchemaDependencies map[string]SchemaDependency
+}
+
+// SchemaDependency is the dependency of a chart whose values schema the chart's
+// .schema.yaml references at its root: schemaRoot.ref is charts/<dependency>/<path>.
+type SchemaDependency struct {
+	// Ref is schemaRoot.ref, relative to the chart directory, which is where
+	// helm-values-schema-json resolves it from.
+	Ref string
+	// Name is the dependency's chart name, which its package unpacks to.
+	Name string
+	// Dir is the dependency's directory below charts/, relative to the repository root,
+	// with forward slashes: its alias when it has one, else its name.
+	Dir string
+	// Archive is the dependency's chart package, nil when the dependency is not fetched.
+	Archive []byte
+	// SourceDir is the directory of a file:// dependency, relative to the repository
+	// root, with forward slashes.
+	SourceDir string
 }

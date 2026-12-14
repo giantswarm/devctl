@@ -2,7 +2,9 @@ package file
 
 import (
 	"embed"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
@@ -41,6 +43,17 @@ var createPreCommitConfigTemplateSha = input.TemplateSHA(createPreCommitConfigTe
 // and is the last writer, so any formatting done here would be discarded.
 const refFixPython = `import json,sys; h=lambda o: {**{k:v for k,v in o.items() if k!="additionalProperties"},"unevaluatedProperties":False} if ("$ref" in o and o.get("additionalProperties") is False) else o; p=sys.argv[1]; f=open(p,encoding="utf-8"); d=json.load(f,object_hook=h); f.close(); f=open(p,"w",encoding="utf-8"); json.dump(d,f); f.close()`
 
+// lockedDependencyPython prints the repository and version of a chart's dependency, the
+// helm-schema hook's input to `helm pull`: argv[1] is the chart directory, argv[2] the
+// dependency's name. It reads Chart.lock, and Chart.yaml when Chart.lock has no such
+// dependency. Both are read as the block layout Helm writes and Chart.yaml uses, without
+// a YAML library, which the hook's python3 does not have.
+//
+// It lives here rather than inline in the template so Test_LockedDependencyPython can
+// execute the exact program that gets generated. It holds no single quote: the template
+// embeds it in shell single quotes.
+const lockedDependencyPython = `import os,re,sys; c,n=sys.argv[1],sys.argv[2]; r=lambda p: open(p,encoding="utf-8").read() if os.path.exists(p) else ""; ds=lambda t: [dict((k,v.strip(chr(34)+chr(39))) for k,v in re.findall(r"^[ \t]*(name|version|repository):[ \t]*(.*?)[ \t]*$",i,re.M)) for m in [re.search(r"^dependencies:[ \t]*\n((?:[ \t-].*\n?|[ \t]*\n)*)",t,re.M)] if m for i in re.split(r"^[ \t]*-[ \t]+",m.group(1),flags=re.M)[1:]]; hit=[d for f in ("Chart.lock","Chart.yaml") for d in ds(r(os.path.join(c,f))) if d.get("name")==n][:1]; hit or sys.exit("helm-schema: no dependency "+n+" in "+c+"/Chart.yaml"); print(hit[0].get("repository",""),hit[0].get("version",""))`
+
 // goModRequireCommentRegex is the pattern of the generated go-mod-require-comment hook
 // (language pygrep, searched line by line): a require line -- `require <module> <version>`
 // or a `<module> <version>` line of a require block -- whose trailing comment has two or
@@ -74,11 +87,44 @@ func NewCreatePreCommitConfigInput(p params.Params) input.Input {
 			"NodeDevLintHook":             p.NodeDevLintHook,
 			"HelmValuesSchemaJSONVersion": p.HelmValuesSchemaJSONVersion,
 			"SchemalintVersion":           p.SchemalintVersion,
+			"HelmVersion":                 p.HelmVersion,
+			"SchemaDependencies":          hookSchemaDependencies(p.HelmCharts, p.SchemaDependencies),
+			"LockedDependencyPython":      lockedDependencyPython,
 			"RegenerateCommand":           shellQuote(regenerateCommand(p)),
 		},
 	}
 
 	return i
+}
+
+// hookSchemaDependency is a params.SchemaDependency as the helm-schema hook renders it.
+type hookSchemaDependency struct {
+	Name string
+	Dir  string
+	// SchemaDirPattern matches the directory of the referenced schema in the hook's
+	// files: regular expression.
+	SchemaDirPattern string
+	// ShellDir and ShellName are quoted for the hook's script.
+	ShellDir  string
+	ShellName string
+}
+
+func hookSchemaDependencies(chartNames []string, deps map[string]params.SchemaDependency) map[string]hookSchemaDependency {
+	hooks := make(map[string]hookSchemaDependency, len(deps))
+	for _, chartName := range chartNames {
+		dep, ok := deps[chartName]
+		if !ok {
+			continue
+		}
+		hooks[chartName] = hookSchemaDependency{
+			Name:             dep.Name,
+			Dir:              dep.Dir,
+			SchemaDirPattern: regexp.QuoteMeta(path.Dir(path.Join("helm", chartName, dep.Ref))),
+			ShellDir:         shellQuote(dep.Dir),
+			ShellName:        shellQuote(dep.Name),
+		}
+	}
+	return hooks
 }
 
 // regenerateCommand retains the options needed to regenerate both the schema and

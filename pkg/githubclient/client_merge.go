@@ -214,11 +214,15 @@ func (c *Client) graphQL(ctx context.Context, op, document string, variables map
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		failure := microerror.Maskf(executionError, "%s: %s", op, GraphQLRefusal(resp.Header, fmt.Sprintf("GraphQL answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))))
+		if resp.StatusCode >= http.StatusInternalServerError && resp.StatusCode < 600 {
+			return &graphQLServerError{failure}
+		}
+		return failure
+	}
 	if err != nil {
 		return microerror.Mask(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return microerror.Maskf(executionError, "%s: %s", op, GraphQLRefusal(resp.Header, fmt.Sprintf("GraphQL answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))))
 	}
 	var answer struct {
 		Data   json.RawMessage `json:"data"`

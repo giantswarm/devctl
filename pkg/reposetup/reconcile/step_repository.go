@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -318,7 +319,7 @@ func (r *Runner) leaveCircleCI(ctx context.Context, s *run, sr *StepResult) erro
 		return err
 	}
 	for _, k := range keys {
-		if k.GetTitle() != circleCIDeployKeyTitle {
+		if !IsCircleCIDeployKey(k) {
 			continue
 		}
 		err := s.plan(sr, fmt.Sprintf("delete CircleCI's deploy key %d", k.GetID()), func() error {
@@ -332,9 +333,35 @@ func (r *Runner) leaveCircleCI(ctx context.Context, s *run, sr *StepResult) erro
 	return nil
 }
 
-// circleCIDeployKeyTitle is the title of the deploy key CircleCI adds to a
-// repository an OAuth project builds.
-const circleCIDeployKeyTitle = "CircleCI"
+// CircleCIDeployKeyTitle is the title of the deploy key CircleCI adds to a
+// repository an OAuth project builds: the key its OAuth pipeline checks the
+// repository out with.
+const CircleCIDeployKeyTitle = "CircleCI"
+
+// circleCIDeployKeyTitle is CircleCIDeployKeyTitle.
+const circleCIDeployKeyTitle = CircleCIDeployKeyTitle
+
+// IsCircleCIDeployKey says key is the deploy key CircleCI added for an
+// OAuth project (CircleCIDeployKeyTitle).
+func IsCircleCIDeployKey(key *github.Key) bool {
+	return key.GetTitle() == CircleCIDeployKeyTitle
+}
+
+// IsCircleCIHook says hook is the webhook of a CircleCI OAuth project: it
+// posts to https://circleci.com/hooks/github, the endpoint a follow
+// registers. An OAuth project builds through it, not through the trigger
+// CircleCI's API lists for its implicit definition, which is synthetic and
+// cannot be deleted (DELETE …/triggers/<id> answers 404 "Trigger not found",
+// seen live on giantswarm/github 2026-12-08); CircleCI's own "Stop
+// Building" removes this webhook and the deploy key. A GitHub App pipeline
+// needs neither: the App receives the pushes and checks out.
+func IsCircleCIHook(hook *github.Hook) bool {
+	u, err := url.Parse(hook.GetConfig().GetURL())
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "circleci.com") && strings.TrimSuffix(u.Path, "/") == "/hooks/github"
+}
 
 func firstOr(v, fallback string) string {
 	if v != "" {

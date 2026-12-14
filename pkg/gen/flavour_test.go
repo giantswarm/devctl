@@ -3,6 +3,8 @@ package gen
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // Test_FlavourDescriptions guards the pairing that let the "customer" flavour go
@@ -30,5 +32,30 @@ func Test_FlavourDescriptionList(t *testing.T) {
 		if !strings.Contains(list, "  - "+f+" - ") {
 			t.Errorf("description list is missing flavour %q:\n%s", f, list)
 		}
+	}
+}
+
+func Test_ResolveMultiImageDir(t *testing.T) {
+	for _, tc := range []struct {
+		dir  string
+		want string
+	}{
+		{dir: "", want: MultiImageDir},
+		{dir: "toolchains", want: "toolchains"},
+		{dir: "harnesses", want: "harnesses"},
+		{dir: "agent-images.v2", want: "agent-images.v2"},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			got, err := ResolveMultiImageDir(tc.dir)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	for _, dir := range []string{"..", ".", "../harnesses", "harnesses/omp", "/harnesses", "harnesses/", ".hidden", "Harnesses", "har nesses", "harnesses-", "a--b", "$(id)"} {
+		t.Run("refuses "+dir, func(t *testing.T) {
+			_, err := ResolveMultiImageDir(dir)
+			require.True(t, IsInvalidConfig(err), "err = %v", err)
+		})
 	}
 }

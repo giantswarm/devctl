@@ -1,0 +1,131 @@
+# Regenerates the golden files of devctl's generator tests on Renovate and
+# Dependabot PR branches, and pushes the result back onto the branch.
+#
+# Why: many bumps change a version that devctl renders into the files it
+# generates (an action pin, a tool version, an orb). The goldens under
+# testdata/ then no longer match, go-build fails, and the PR stalls until a
+# person runs `go test -update` and pushes. The Mend-hosted Renovate app cannot
+# run postUpgradeTasks, so the regeneration happens here instead.
+#
+# How it stays safe:
+#   * Only files under testdata/ may change. If `-update` touches anything
+#     else, the job fails and nothing is pushed.
+#   * After the update the golden packages' tests run again without -update
+#     and have to pass, so a golden that does not converge is never pushed.
+#     Only those packages: the rest of the suite is go-build's job, and under
+#     -race on these runners its timing-sensitive tests fail spuriously.
+#   * A clean tree is a no-op. The push re-triggers this workflow on the new
+#     head; that run finds nothing to change and exits, so it never loops.
+#   * The push uses a short-lived token of the giantswarm-release GitHub App,
+#     not GITHUB_TOKEN: a GITHUB_TOKEN push does not re-trigger the required
+#     checks on the new commit.
+#   * renovate.json5 lists the commit author in gitIgnoredAuthors, so Renovate
+#     keeps rebasing the PR as if the commit were its own.
+name: golden-regen
+
+on:
+  pull_request: {}
+
+permissions: {}
+
+concurrency:
+  group: golden-regen-${{ github.head_ref }}
+  cancel-in-progress: true
+
+env:
+  # The packages whose tests compare against goldens and take -update.
+  GOLDEN_PACKAGES: >-
+    ./pkg/gen/input/circleci
+    ./pkg/gen/input/renovate
+    ./pkg/gen/input/workflows
+    ./pkg/reposetup
+
+jobs:
+  regen:
+    name: Regenerate and push
+    # Only dependency-bot branches: on a person's PR the author owns the goldens.
+    if: startsWith(github.head_ref, 'renovate/') || startsWith(github.head_ref, 'dependabot/')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check the bot token is available
+        id: token
+        env:
+          RELEASE_BOT_CLIENT_ID: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RELEASE_BOT_CLIENT_ID" ] || [ -z "$RELEASE_BOT_PRIVATE_KEY" ]; then
+            echo "::warning::The giantswarm-release App secrets are not available to this run, nothing is regenerated. Fork PRs and Dependabot runs see no Actions secrets, so this is expected there."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate the giantswarm-release token
+        if: steps.token.outputs.available == 'true'
+        id: release-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Check out the PR branch
+        if: steps.token.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+          # The App token is kept in the checkout so `git push` below uses it.
+          token: ${{ steps.release-token.outputs.token }}
+      - name: Set up Go
+        if: steps.token.outputs.available == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Prepare what make test prepares
+        if: steps.token.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          # go generate writes the gitignored *.template.sha files the code
+          # embeds; git-cliff and yq are the pinned tools some cases run.
+          make generate-go git-cliff yq
+          for dir in .build/*/*/; do
+            echo "$PWD/$dir" >> "$GITHUB_PATH"
+          done
+      - name: Regenerate the goldens
+        if: steps.token.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          # Each package defines its own -update flag, so they run one by one:
+          # go test rejects a flag that any package in the list lacks.
+          for pkg in $GOLDEN_PACKAGES; do
+            go test "$pkg" -update
+          done
+      - name: Check only goldens changed and the tests pass
+        if: steps.token.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          outside="$(git status --porcelain | awk '{print $2}' | grep -v '/testdata/' || true)"
+          if [ -n "$outside" ]; then
+            echo "::error::-update changed files outside testdata/, nothing is pushed:"
+            echo "$outside"
+            exit 1
+          fi
+          # shellcheck disable=SC2086 # the package list is meant to split
+          go test $GOLDEN_PACKAGES
+      - name: Set up git identity
+        if: steps.token.outputs.available == 'true'
+        run: |
+          git config --local user.email "342014845+giantswarm-release[bot]@users.noreply.github.com"
+          git config --local user.name "giantswarm-release[bot]"
+      - name: Commit and push the regenerated goldens
+        if: steps.token.outputs.available == 'true'
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "goldens already in sync, nothing to push"
+            exit 0
+          fi
+          git add -A
+          git commit -m "test: regenerate goldens for the dependency bump"
+          git push

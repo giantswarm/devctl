@@ -41,7 +41,7 @@ skip-steps: [functional, upgrade]
 version: 2.1
 setup: true
 orbs:
-  continuation: circleci/continuation@2.0.1
+  continuation: circleci/continuation@2.0.2
 
 jobs:
   setup:
@@ -80,7 +80,7 @@ workflows:
 # workflow in .circleci/config.yml merges into this file at pipeline runtime.
 version: 2.1
 orbs:
-  architect: giantswarm/architect@10.18.0
+  architect: giantswarm/architect@10.21.0
 
 commands:
   # Pre-steps of the chart-test jobs: pull the images run-tests-with-ats starts
@@ -273,7 +273,7 @@ jobs:
     # single-file permission on the two mapping files, nothing else there.
     - name: Mint App token for the user mapping
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -324,7 +324,7 @@ jobs:
     - name: Mint App token for the label
       id: app-token
       if: ${{ env.LABEL != '' && env.LABEL != 'null' && env.LABEL != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -359,7 +359,7 @@ jobs:
     # single-file permission on the two mapping files, nothing else there.
     - name: Mint App token for the mappings
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -419,7 +419,7 @@ jobs:
     - name: Mint App token for the board
       id: app-token
       if: ${{ env.BOARD != 'null' && env.BOARD != ''  && env.BOARD != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -454,7 +454,7 @@ jobs:
     - name: Mint App token for the board
       id: app-token
       if: ${{ env.BOARD != 'null' && env.BOARD != '' && env.BOARD != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -479,7 +479,7 @@ jobs:
     steps:
     - name: Mint App token for the board
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -1027,7 +1027,7 @@ jobs:
       - name: Generate the giantswarm-release token
         id: release-token
         if: steps.decide.outputs.tag != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -1130,7 +1130,7 @@ jobs:
       - name: Generate the release token for catch-up
         id: catch-up-token
         if: steps.catch-up.outputs.prepare == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -1450,7 +1450,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_DOCS_VERSION: "1.14.2"
+  HELM_DOCS_VERSION: "1.15.1"
 
 jobs:
   pre-commit:
@@ -1756,7 +1756,7 @@ repos:
   # writes to the repo's own charts, so the vendored subtree stays untouched
   # like it does for the base hooks above.
   - repo: https://github.com/norwoodj/helm-docs
-    rev: "v1.14.2"
+    rev: "v1.15.1"
     hooks:
       - id: helm-docs
         # The upstream script hook uses helm-docs from PATH. Build this rev
@@ -1822,7 +1822,7 @@ below. Where they differ from this block, they take precedence.
 # Changelog
 
 The changes of each release are in its notes on GitHub Releases:
-https://github.com/giantswarm/example/releases
+<https://github.com/giantswarm/example/releases>
 
 This file is not updated any more: a pull request does not edit it. The
 pull request title is the release note.
@@ -2162,7 +2162,7 @@ check-env:
 ##@ Chart tests
 
 # renovate: datasource=github-releases depName=helm-unittest/helm-unittest
-HELM_UNITTEST_VERSION ?= v1.2.1
+HELM_UNITTEST_VERSION ?= v1.3.0
 HELM_UNITTEST_ATTEMPTS ?= 3
 HELM_UNITTEST_RETRY_DELAY ?= 5
 
@@ -2915,6 +2915,21 @@ subscriptionID: ""
       ],
       matchPackageNames: [
         'giantswarm/architect',
+      ],
+      enabled: false,
+    },
+    {
+      // The generated setup config also bakes in the circleci/continuation orb
+      // version. Scoped to the circleci manager so devctl's own pin, which a
+      // regex manager bumps from the same datasource, stays enabled.
+      matchManagers: [
+        'circleci',
+      ],
+      matchDatasources: [
+        'orb',
+      ],
+      matchPackageNames: [
+        'circleci/continuation',
       ],
       enabled: false,
     },

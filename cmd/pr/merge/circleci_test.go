@@ -3,6 +3,7 @@ package merge
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -43,17 +44,25 @@ func Test_run_circleCIFromStatuses(t *testing.T) {
 	for _, tc := range []struct {
 		state     string
 		failedLog bool
-		exit      int
-		verdict   string
-		merges    int
+		// noFlag runs without --circleci-from-statuses and without a
+		// CircleCI token: both waits read the statuses all the same.
+		noFlag  bool
+		exit    int
+		verdict string
+		merges  int
 	}{
 		{state: "success", exit: agentcli.ExitReleaseUnconfirmed, verdict: "release_unconfirmed", merges: 1},
 		{state: "failure", exit: agentcli.ExitRed, verdict: "red"},
 		{state: "success", failedLog: true, exit: agentcli.ExitAuthRequired, verdict: "auth_required"},
+		{state: "success", noFlag: true, exit: agentcli.ExitReleaseUnconfirmed, verdict: "release_unconfirmed", merges: 1},
+		{state: "success", noFlag: true, failedLog: true, exit: agentcli.ExitAuthRequired, verdict: "auth_required"},
 	} {
 		name := tc.state
 		if tc.failedLog {
 			name += " with failed logs"
+		}
+		if tc.noFlag {
+			name += " without a token"
 		}
 		t.Run(name, func(t *testing.T) {
 			routes := green()
@@ -66,14 +75,20 @@ func Test_run_circleCIFromStatuses(t *testing.T) {
 			r, stdout, stderr, server := newRunner(t, routes, loggedIn, nil)
 			cmd := &cobra.Command{}
 			r.flag.Init(cmd)
-			if err := cmd.ParseFlags([]string{"--circleci-from-statuses", "--progress"}); err != nil {
+			if err := cmd.ParseFlags([]string{"--progress"}); err != nil {
 				t.Fatal(err)
+			}
+			if !tc.noFlag {
+				if err := cmd.ParseFlags([]string{"--circleci-from-statuses"}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.failedLog {
 				if err := cmd.ParseFlags([]string{"--failed-log"}); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			} else if !tc.noFlag {
+				// A nil token gate would panic if status mode asked for it.
 				r.requireCircleCI = nil
 			}
 			clock := agentcli.NewVirtualClock(time.Now())
@@ -107,6 +122,9 @@ func Test_run_circleCIFromStatuses(t *testing.T) {
 			}
 			if tc.failedLog && !strings.Contains(doc["reason"].(string), "devctl auth login --circleci-only") {
 				t.Errorf("CircleCI log access should name the login: %v", doc)
+			}
+			if warnings := fmt.Sprint(doc["warnings"]); tc.noFlag && !tc.failedLog && !strings.Contains(warnings, "judged from the commit statuses its jobs post to GitHub, without a usable CircleCI token") {
+				t.Errorf("the fallback to the commit statuses should be warned about: %v", doc)
 			}
 			merges := 0
 			for _, req := range server.Requests() {

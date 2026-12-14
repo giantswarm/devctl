@@ -21,6 +21,9 @@ import (
 const (
 	helmValuesSchemaJSONModule = "github.com/losisin/helm-values-schema-json/v2"
 	schemalintModule           = "github.com/giantswarm/schemalint/v2"
+	// helmModule is pinned the same way by the hook of a chart whose .schema.yaml
+	// references a dependency's values schema, which the hook fetches.
+	helmModule = "helm.sh/helm/v4"
 )
 
 type Config struct {
@@ -55,13 +58,29 @@ func New(config Config) (*PreCommit, error) {
 		}
 		p.HelmCharts = helmCharts
 
-		p.HelmValuesSchemaJSONVersion, p.SchemalintVersion = pinnedVersions()
-		if p.HelmValuesSchemaJSONVersion == "" || p.SchemalintVersion == "" {
+		p.HelmValuesSchemaJSONVersion, p.SchemalintVersion, p.HelmVersion = pinnedVersions()
+		if p.HelmValuesSchemaJSONVersion == "" || p.SchemalintVersion == "" || p.HelmVersion == "" {
 			return nil, microerror.Maskf(
 				executionFailedError,
-				"could not determine pinned version of %s or %s from devctl's own build info; is go.mod missing one of them?",
-				helmValuesSchemaJSONModule, schemalintModule,
+				"could not determine pinned version of %s, %s or %s from devctl's own build info; is go.mod missing one of them?",
+				helmValuesSchemaJSONModule, schemalintModule, helmModule,
 			)
+		}
+
+		p.SchemaDependencies = map[string]params.SchemaDependency{}
+		for _, chartName := range helmCharts {
+			ref, err := file.ReadSchemaRootRef(workingDir, chartName)
+			if err != nil {
+				return nil, microerror.Mask(err)
+			}
+			if ref == "" {
+				continue
+			}
+			dep, err := file.ResolveSchemaDependency(workingDir, chartName, ref)
+			if err != nil {
+				return nil, microerror.Mask(err)
+			}
+			p.SchemaDependencies[chartName] = *dep
 		}
 	}
 
@@ -124,9 +143,9 @@ func (p *PreCommit) CreateValuesSchemaInputs() []input.Input {
 }
 
 // pinnedVersions reads devctl's own module dependency graph to find the exact versions of
-// the two libraries the generated hook pins via additional_dependencies, so go.mod stays
+// the modules the generated hook pins via additional_dependencies, so go.mod stays
 // the single source of truth instead of hardcoding them a second time in the template.
-func pinnedVersions() (helmValuesSchemaJSONVersion, schemalintVersion string) {
+func pinnedVersions() (helmValuesSchemaJSONVersion, schemalintVersion, helmVersion string) {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range bi.Deps {
 			switch dep.Path {
@@ -134,11 +153,13 @@ func pinnedVersions() (helmValuesSchemaJSONVersion, schemalintVersion string) {
 				helmValuesSchemaJSONVersion = dep.Version
 			case schemalintModule:
 				schemalintVersion = dep.Version
+			case helmModule:
+				helmVersion = dep.Version
 			}
 		}
 	}
-	if helmValuesSchemaJSONVersion != "" && schemalintVersion != "" {
-		return helmValuesSchemaJSONVersion, schemalintVersion
+	if helmValuesSchemaJSONVersion != "" && schemalintVersion != "" && helmVersion != "" {
+		return helmValuesSchemaJSONVersion, schemalintVersion, helmVersion
 	}
 
 	// ponytail: debug.ReadBuildInfo().Deps is only populated for a real `go build` binary
@@ -152,10 +173,10 @@ func pinnedVersions() (helmValuesSchemaJSONVersion, schemalintVersion string) {
 	return pinnedVersionsFromGoMod()
 }
 
-func pinnedVersionsFromGoMod() (helmValuesSchemaJSONVersion, schemalintVersion string) {
+func pinnedVersionsFromGoMod() (helmValuesSchemaJSONVersion, schemalintVersion, helmVersion string) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
-		return "", ""
+		return "", "", ""
 	}
 
 	for dir := filepath.Dir(thisFile); ; {
@@ -163,7 +184,7 @@ func pinnedVersionsFromGoMod() (helmValuesSchemaJSONVersion, schemalintVersion s
 		if err == nil {
 			mf, err := modfile.Parse("go.mod", content, nil)
 			if err != nil {
-				return "", ""
+				return "", "", ""
 			}
 			for _, req := range mf.Require {
 				switch req.Mod.Path {
@@ -171,14 +192,16 @@ func pinnedVersionsFromGoMod() (helmValuesSchemaJSONVersion, schemalintVersion s
 					helmValuesSchemaJSONVersion = req.Mod.Version
 				case schemalintModule:
 					schemalintVersion = req.Mod.Version
+				case helmModule:
+					helmVersion = req.Mod.Version
 				}
 			}
-			return helmValuesSchemaJSONVersion, schemalintVersion
+			return helmValuesSchemaJSONVersion, schemalintVersion, helmVersion
 		}
 
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", ""
+			return "", "", ""
 		}
 		dir = parent
 	}

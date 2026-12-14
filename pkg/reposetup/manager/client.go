@@ -214,7 +214,7 @@ func (r toolResult) retryableInterrupted() bool {
 	var meta struct {
 		Interrupted struct {
 			Retryable bool `json:"retryable"`
-		} `json:"giantswarm.io/interrupted"`
+		} `json:"io.giantswarm.muster/interrupted"`
 	}
 	return r.IsError && json.Unmarshal(r.Meta, &meta) == nil && meta.Interrupted.Retryable
 }

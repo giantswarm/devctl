@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/require"
 
 	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
@@ -41,7 +42,8 @@ func TestEnsureSelectsTheRequestedCheckout(t *testing.T) {
 				ci.triggers["app"] = []circleciclient.Trigger{trigger}
 			}
 
-			result, err := Ensure(context.Background(), ci, repo, true)
+			gh := &fakeGitHub{hooks: []*github.Hook{circleCIHook()}, keys: []*github.Key{circleCIKey()}}
+			result, err := Ensure(context.Background(), ci, gh, repo, true)
 			require.NoError(t, err)
 			require.Equal(t, "42", result.Definition.CheckoutSource.Repo.ExternalID,
 				"migration must leave an App pipeline that builds the requested repository")
@@ -53,13 +55,13 @@ func TestEnsureSelectsTheRequestedCheckout(t *testing.T) {
 			require.Equal(t, !tc.matchingPresent, result.CreatedDefinition)
 			require.Equal(t, !tc.matchingActive, result.CreatedTrigger)
 			require.Equal(t, otherTriggers, ci.triggers["other"], "unrelated triggers must be preserved")
-			require.Equal(t, []string{"implicit"}, result.DeletedOAuthTriggers)
-			require.Empty(t, ci.triggers["oauth"])
+			require.Equal(t, []int64{720499358}, result.DeletedOAuthHooks)
+			require.Equal(t, []string{"hook 720499358"}, gh.deleted, "the webhook goes, the deploy key stays")
 			require.Len(t, ci.triggers[wantID], 1)
 			require.Equal(t, "42", ci.triggers[wantID][0].EventSource.Repo.ExternalID)
 
 			ci.writes = nil
-			again, err := Ensure(context.Background(), ci, repo, true)
+			again, err := Ensure(context.Background(), ci, gh, repo, true)
 			require.NoError(t, err)
 			require.Equal(t, wantID, again.Definition.ID)
 			require.False(t, again.Changed())

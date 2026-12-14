@@ -33,6 +33,25 @@ type Clusters interface {
 	Installations() []string
 }
 
+// localCluster opens only the installation hosting the server.
+type localCluster struct {
+	name   string
+	config func() (*rest.Config, error)
+}
+
+func (l localCluster) Installations() []string { return []string{l.name} }
+
+func (l localCluster) Open(_ context.Context, name string, wrap func(http.RoundTripper) http.RoundTripper) (dynamic.Interface, error) {
+	if name != l.name {
+		return nil, agentcli.NewExitError(agentcli.ExitNotApplicable, agentcli.VerdictNotApplicable, "this server serves installation %q, requested %q", l.name, name)
+	}
+	cfg, err := l.config()
+	if err != nil {
+		return nil, fmt.Errorf("opening installation %q in-cluster: %w", l.name, err)
+	}
+	return rolloutwait.NewClient(cfg, wrap)
+}
+
 // NoClusters is the server that reaches no installation: every rollout wait
 // is not_applicable.
 type NoClusters struct{}

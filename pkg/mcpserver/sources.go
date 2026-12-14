@@ -20,6 +20,9 @@ type PRWaitSources struct {
 	GitHub  prwait.GitHub
 	Rate    prwait.RateSource
 	Entries prwait.EntryFinder
+	// Client is the client behind GitHub, which App mode's pr_get,
+	// commit_wait and main_status read with too; nil from a test double.
+	Client *githubclient.Client
 }
 
 // PRMergeSources are what a merge reads and writes, its release wait
@@ -48,6 +51,9 @@ type Sources interface {
 // GitHub. The private registry is read anonymously.
 type GitHubSources struct {
 	Endpoints agentcli.Endpoints
+	// NoAuthorization builds the GitHub clients without a token, for App
+	// mode's lane, which authorizes every request itself.
+	NoAuthorization bool
 }
 
 // PRWait implements [Sources].
@@ -56,7 +62,7 @@ func (g GitHubSources) PRWait(_ context.Context, token string, transport http.Ro
 	if err != nil {
 		return PRWaitSources{}, err
 	}
-	return PRWaitSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}}, nil
+	return PRWaitSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}, Client: github}, nil
 }
 
 // PRMerge implements [Sources].
@@ -76,6 +82,11 @@ func (g GitHubSources) ReleasePromote(_ context.Context, token string, transport
 	})
 }
 
+// identityApp is a wait's and a merge's identity on the server: a GitHub
+// App's token, the person's of their grant or, in App mode, the workspace
+// App installation's.
+const identityApp = "app"
+
 // IdentitySource is a promotion's identity source on the server: the token
 // the platform handed over for the person.
 const IdentitySource = "platform"
@@ -85,17 +96,18 @@ func (g GitHubSources) client(token string, transport http.RoundTripper) (*githu
 	logger := logrus.New()
 	logger.SetOutput(io.Discard)
 	return githubclient.NewConditional(githubclient.Config{
-		Logger:      logger,
-		AccessToken: token,
-		BaseURL:     g.Endpoints.GitHubAPIURL,
-		Transport:   transport,
+		Logger:          logger,
+		AccessToken:     token,
+		BaseURL:         g.Endpoints.GitHubAPIURL,
+		Transport:       transport,
+		NoAuthorization: g.NoAuthorization,
 	})
 }
 
 // ReleaseWait implements [Sources]: no CircleCI client, the wait reads
 // CircleCI through the commit statuses of the tag's commit.
 func (g GitHubSources) ReleaseWait(_ context.Context, token string, transport http.RoundTripper) (*releasewait.Sources, error) {
-	sources, err := releasewait.NewSources(g.Endpoints, transport, releasewait.Credentials{GitHubToken: token})
+	sources, err := releasewait.NewSources(g.Endpoints, transport, releasewait.Credentials{GitHubToken: token, NoAuthorization: g.NoAuthorization})
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,10 @@
 package wait
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/giantswarm/devctl/v8/e2e/mock/sequence"
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
+	"github.com/giantswarm/devctl/v8/pkg/authstore"
 )
 
 // publish only runs on tags; test cannot post until build has finished.
@@ -96,8 +100,45 @@ func Test_run_circleCIFromStatuses(t *testing.T) {
 	}
 }
 
+// Test_run_circleCIWithoutToken waits as --circleci-from-statuses does when
+// no CircleCI token is usable, and says so.
+func Test_run_circleCIWithoutToken(t *testing.T) {
+	r, stdout, _, _ := newRunner(t, circleRoutes(circleStatuses("pending"), circleStatuses("success")), loggedIn)
+	cmd := &cobra.Command{}
+	r.flag.Init(cmd)
+	if err := cmd.ParseFlags([]string{"--timeout=2m"}); err != nil {
+		t.Fatal(err)
+	}
+	clock := agentcli.NewVirtualClock(time.Now())
+	r.clock = func() (agentcli.Clock, error) { return clock, nil }
+
+	if err := r.run(t.Context(), []string{"o/r", "42"}); err != nil {
+		t.Fatalf("want green from the commit statuses, got %v\n%s", err, stdout)
+	}
+	doc := decode(t, stdout)
+	warnings := fmt.Sprint(doc["warnings"])
+	if doc["verdict"] != "green" || !strings.Contains(warnings, "judged from the commit statuses its jobs post to GitHub") || !strings.Contains(warnings, "devctl auth login --circleci-only") {
+		t.Errorf("document: %v", doc)
+	}
+}
+
+// Test_run_circleCIBrokenKeychain keeps a keychain that cannot be read the
+// wait's outcome: only a missing or expired token falls back.
+func Test_run_circleCIBrokenKeychain(t *testing.T) {
+	r, stdout, _, _ := newRunner(t, circleRoutes(circleStatuses("success")), loggedIn)
+	cmd := &cobra.Command{}
+	r.flag.Init(cmd)
+	r.requireCircleCI = func(context.Context) (authstore.Token, error) {
+		return authstore.Token{}, errors.New("the keychain is locked")
+	}
+	err := r.run(t.Context(), []string{"o/r", "42"})
+	if err == nil || !strings.Contains(err.Error(), "the keychain is locked") {
+		t.Fatalf("want the keychain's error, got %v\n%s", err, stdout)
+	}
+}
+
 func Test_run_circleCIAPIStillRequiresAuthentication(t *testing.T) {
-	for _, args := range [][]string{nil, {"--circleci-from-statuses", "--failed-log"}} {
+	for _, args := range [][]string{{"--failed-log"}, {"--circleci-from-statuses", "--failed-log"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			r, stdout, _, _ := newRunner(t, circleRoutes(circleStatuses("success")), loggedIn)
 			cmd := &cobra.Command{}

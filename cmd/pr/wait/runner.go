@@ -2,6 +2,7 @@ package wait
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,6 +130,11 @@ func (r *runner) wait(ctx context.Context, args []string, doc *prwait.Document) 
 		openCircleCI = func(ctx context.Context) (*circleciclient.Client, error) {
 			token, err := r.requireCircleCI(ctx)
 			if err != nil {
+				// Without a failed log to read, the wait judges CircleCI from
+				// its commit statuses, as with --circleci-from-statuses.
+				if failedLogLines == 0 && errors.Is(err, authstore.ErrAuthRequired) {
+					return nil, circleciclient.FromStatuses(err)
+				}
 				return nil, err
 			}
 			doc.Warn(token.Warning)

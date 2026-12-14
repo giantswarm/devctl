@@ -140,7 +140,7 @@ func (r *fakeRepo) headSubject(branch string) string {
 type fakeProtection struct {
 	reviews                             int
 	enforceAdmins, allowForce, allowDel bool
-	strict                              bool
+	strict, dismissStale                bool
 	checks                              []string
 }
 
@@ -445,6 +445,7 @@ func (r *fakeRepo) addIssue(login, title string, pullRequest bool) *github.Issue
 
 func (r *fakeRepo) toGitHub() *github.Repository {
 	return &github.Repository{
+		ID:                     new(int64(fakeRepoID)),
 		Name:                   new(r.name),
 		FullName:               new(r.owner + "/" + r.name),
 		HTMLURL:                new("https://github.com/" + r.owner + "/" + r.name),
@@ -1110,7 +1111,7 @@ func (f *fakeGitHub) routes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{
 			"required_status_checks":        map[string]any{"strict": p.strict, "contexts": p.checks, "checks": checks},
 			"enforce_admins":                map[string]bool{"enabled": p.enforceAdmins},
-			"required_pull_request_reviews": map[string]int{"required_approving_review_count": p.reviews},
+			"required_pull_request_reviews": map[string]any{"required_approving_review_count": p.reviews, "dismiss_stale_reviews": p.dismissStale},
 			"allow_force_pushes":            map[string]bool{"enabled": p.allowForce},
 			"allow_deletions":               map[string]bool{"enabled": p.allowDel},
 		})
@@ -1121,6 +1122,7 @@ func (f *fakeGitHub) routes(mux *http.ServeMux) {
 		p := &fakeProtection{enforceAdmins: in.EnforceAdmins}
 		if in.RequiredPullRequestReviews != nil {
 			p.reviews = in.RequiredPullRequestReviews.RequiredApprovingReviewCount
+			p.dismissStale = in.RequiredPullRequestReviews.DismissStaleReviews
 		}
 		if in.AllowForcePushes != nil {
 			p.allowForce = *in.AllowForcePushes
@@ -1391,8 +1393,39 @@ func (p *fakeProject) addDefinition(name, provider string, trigger *circleciclie
 func (f *fakeCircleCI) addApp(org, repo string) *fakeProject {
 	p := f.project(org, repo)
 	p.addDefinition(repo, circleciclient.ProviderGitHubOAuth, nil)
-	trigger := circleciclient.AllPushesTrigger("1")
-	p.addDefinition("build", circleciclient.ProviderGitHubApp, &trigger)
+	trigger := circleciclient.AllPushesTrigger(strconv.Itoa(fakeRepoID))
+	d := p.addDefinition("build", circleciclient.ProviderGitHubApp, &trigger)
+	d.def.ConfigSource.Repo.ExternalID = strconv.Itoa(fakeRepoID)
+	d.def.CheckoutSource = circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubApp, Repo: circleciclient.DefinitionRepo{ExternalID: strconv.Itoa(fakeRepoID)}}
+	return p
+}
+
+// fakeRepoID is GitHub's id of every fake repository.
+const fakeRepoID = 1
+
+// circleCIHook is the webhook a CircleCI follow registers on the
+// repository: the OAuth project's builds come through it.
+func circleCIHook() *github.Hook {
+	return &github.Hook{ID: new(int64(720499358)), Name: new("web"), Active: new(true), Events: []string{"push", "pull_request"}, Config: &github.HookConfig{URL: new("https://circleci.com/hooks/github")}}
+}
+
+// addCustomApp seeds the repository's own GitHub App pipeline reading
+// path instead of .circleci/config.yml, with its all-pushes trigger.
+func (f *fakeCircleCI) addCustomApp(org, repo, path string) *fakeProject {
+	p := f.addApp(org, repo)
+	p.definitions[len(p.definitions)-1].def.ConfigSource.FilePath = path
+	return p
+}
+
+// addSharedApp seeds a GitHub App pipeline that builds the repository from
+// another repository's configuration (configRepoID), with its all-pushes
+// trigger: a shared pipeline's, not the repository's own.
+func (f *fakeCircleCI) addSharedApp(org, repo, configRepoID string) *fakeProject {
+	p := f.project(org, repo)
+	trigger := circleciclient.AllPushesTrigger(strconv.Itoa(fakeRepoID))
+	d := p.addDefinition("shared", circleciclient.ProviderGitHubApp, &trigger)
+	d.def.ConfigSource.Repo.ExternalID = configRepoID
+	d.def.CheckoutSource = circleciclient.DefinitionSource{Provider: circleciclient.ProviderGitHubApp, Repo: circleciclient.DefinitionRepo{ExternalID: strconv.Itoa(fakeRepoID)}}
 	return p
 }
 

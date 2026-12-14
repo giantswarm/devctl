@@ -34,7 +34,7 @@ var repo = Repository{Owner: "giantswarm", Name: "sample", ID: 42}
 // repository by GitHub id; a second Ensure finds both and writes nothing.
 func TestEnsureCreatesTheAppPipelineOnce(t *testing.T) {
 	ci := newFake(oauthDef())
-	result, err := Ensure(context.Background(), ci, repo, false)
+	result, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.True(t, result.CreatedDefinition)
 	require.True(t, result.CreatedTrigger)
@@ -44,61 +44,103 @@ func TestEnsureCreatesTheAppPipelineOnce(t *testing.T) {
 	}, ci.writes)
 
 	ci.writes = nil
-	again, err := Ensure(context.Background(), ci, repo, false)
+	again, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.False(t, again.Changed())
 	require.Equal(t, "created", again.Definition.ID)
 	require.Empty(t, ci.writes)
 }
 
-// TestEnsureReportsAndMigratesTheOAuthTrigger: an OAuth trigger left in
-// place is reported; with migrate it is deleted, and the disabled App
-// trigger counts as none.
+// TestEnsureReportsAndMigratesTheOAuthTrigger: an OAuth project building
+// through CircleCI's webhook is reported; with migrate the webhook is
+// removed on GitHub, not the synthetic OAuth trigger on CircleCI (which
+// answers 404), the deploy key stays, and a second run finds nothing to
+// report. The disabled App trigger counts as none.
 func TestEnsureReportsAndMigratesTheOAuthTrigger(t *testing.T) {
 	ci := newFake(oauthDef(), appDef())
 	ci.triggers["oauth"] = []circleciclient.Trigger{{ID: "implicit"}}
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "off", Disabled: true}}
+	gh := &fakeGitHub{hooks: []*github.Hook{circleCIHook()}, keys: []*github.Key{circleCIKey()}}
 
-	result, err := Ensure(context.Background(), ci, repo, false)
+	result, err := Ensure(context.Background(), ci, gh, repo, false)
 	require.NoError(t, err)
 	require.False(t, result.CreatedDefinition)
 	require.True(t, result.CreatedTrigger)
 	require.Equal(t, []string{"implicit"}, result.OAuthTriggers)
+	require.Empty(t, gh.deleted)
 
 	ci.writes = nil
-	result, err = Ensure(context.Background(), ci, repo, true)
+	result, err = Ensure(context.Background(), ci, gh, repo, true)
 	require.NoError(t, err)
-	require.Equal(t, []string{"implicit"}, result.DeletedOAuthTriggers)
+	require.Equal(t, []int64{720499358}, result.DeletedOAuthHooks)
+	require.True(t, result.Changed())
+	require.Empty(t, ci.writes, "no trigger is deleted on CircleCI")
+	require.Equal(t, []string{"hook 720499358"}, gh.deleted)
+	require.Len(t, gh.keys, 1, "the deploy key stays")
+
+	result, err = Ensure(context.Background(), ci, gh, repo, false)
+	require.NoError(t, err)
+	require.Empty(t, result.OAuthTriggers, "without its webhook the OAuth trigger builds nothing")
+	require.False(t, result.Changed())
+}
+
+// TestEnsureMigrateWithRefusedWebhooks: GitHub refusing the webhooks does not
+// fail the set-up; the result says why the OAuth pipeline still builds.
+func TestEnsureMigrateWithRefusedWebhooks(t *testing.T) {
+	ci := newFake(oauthDef(), appDef())
+	ci.triggers["oauth"] = []circleciclient.Trigger{{ID: "implicit"}}
+	gh := &fakeGitHub{hooksRefused: true}
+	result, err := Ensure(context.Background(), ci, gh, repo, true)
+	require.NoError(t, err)
+	require.Contains(t, result.OAuthHooksUnremoved, "GitHub refused the repository's webhooks")
+	require.Empty(t, result.DeletedOAuthHooks)
+
+	result, err = Ensure(context.Background(), ci, gh, repo, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"implicit"}, result.OAuthTriggers, "unreadable webhooks leave the trigger to say it")
+	require.Empty(t, result.OAuthHooksUnremoved, "nothing was to be removed without migrate")
+}
+
+// TestEnsureReadsNoWebhooksWithoutAnOAuthTrigger: without migrate and an
+// enabled OAuth trigger, the webhooks are not read at all.
+func TestEnsureReadsNoWebhooksWithoutAnOAuthTrigger(t *testing.T) {
+	ci := newFake(oauthDef(), appDef())
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "all-pushes"}}
+	result, err := Ensure(context.Background(), ci, &fakeGitHub{hooksRefused: true}, repo, false)
+	require.NoError(t, err)
+	require.Empty(t, result.OAuthHooksUnremoved)
 	require.Empty(t, result.OAuthTriggers)
-	require.Equal(t, []string{"delete trigger implicit"}, ci.writes)
 }
 
 // TestEnsureFollowsAMissingProject: CircleCI knows no project for a new
 // repository, so Ensure follows it as the person, which creates the project,
-// sets up the App pipeline and deletes the OAuth trigger the follow created,
-// also without migrate.
+// sets up the App pipeline and removes the webhook the follow registered,
+// also without migrate; the follow's synthetic OAuth trigger is not deleted
+// (CircleCI answers 404).
 func TestEnsureFollowsAMissingProject(t *testing.T) {
+	gh := &fakeGitHub{}
 	ci := newFake()
 	ci.noProject = true
 	ci.followCreates = true
-	result, err := Ensure(context.Background(), ci, repo, false)
+	ci.github = gh
+	result, err := Ensure(context.Background(), ci, gh, repo, false)
 	require.NoError(t, err)
 	require.True(t, result.FollowedProject)
 	require.True(t, result.Changed())
 	require.True(t, result.CreatedDefinition)
 	require.True(t, result.CreatedTrigger)
-	require.Equal(t, []string{"followed"}, result.DeletedOAuthTriggers)
+	require.Equal(t, []int64{720499358}, result.DeletedOAuthHooks)
 	require.Empty(t, result.OAuthTriggers)
 	require.Equal(t, []string{
 		"follow giantswarm/sample",
 		"create definition sample-app repo 42 file .circleci/config.yml",
 		"create trigger all-pushes on created",
-		"delete trigger followed",
 	}, ci.writes)
+	require.Equal(t, []string{"hook 720499358"}, gh.deleted)
 
 	// A second run finds the project and changes nothing.
 	ci.writes = nil
-	result, err = Ensure(context.Background(), ci, repo, false)
+	result, err = Ensure(context.Background(), ci, gh, repo, false)
 	require.NoError(t, err)
 	require.False(t, result.FollowedProject)
 	require.False(t, result.Changed())
@@ -109,17 +151,17 @@ func TestEnsureFollowsAMissingProject(t *testing.T) {
 // Read-only login is refused with CircleCI's 403 on the first write.
 func TestEnsureRefusals(t *testing.T) {
 	ci := &fakeCircleCI{noProject: true, triggers: map[string][]circleciclient.Trigger{}}
-	_, err := Ensure(context.Background(), ci, repo, false)
+	_, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.True(t, IsProjectNotFound(err), "%v", err)
 	require.Equal(t, []string{"follow giantswarm/sample"}, ci.writes)
 
 	ci = &fakeCircleCI{noProject: true, forbidden: true}
-	_, err = Ensure(context.Background(), ci, repo, false)
+	_, err = Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.True(t, circleciclient.IsForbidden(err), "%v", err)
 
 	ci = newFake()
 	ci.forbidden = true
-	_, err = Ensure(context.Background(), ci, repo, false)
+	_, err = Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.True(t, circleciclient.IsForbidden(err), "%v", err)
 }
 
@@ -247,7 +289,7 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	ci := newFake(appDef())
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
 	ci.setupWorkflows = false
-	result, err := Ensure(context.Background(), ci, repo, false)
+	result, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.True(t, result.EnabledSetupWorkflows)
 	require.True(t, result.Changed())
@@ -256,7 +298,7 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	ci = newFake(appDef())
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
 	ci.settingsRefused = true
-	result, err = Ensure(context.Background(), ci, repo, false)
+	result, err = Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.NotEmpty(t, result.SetupWorkflowsUnread)
 	require.False(t, result.Changed())
@@ -291,7 +333,7 @@ func TestEnsurePrefersTheTriggeredAppDefinition(t *testing.T) {
 	dormant.ID = "dormant"
 	ci := newFake(oauthDef(), dormant, appDef())
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
-	result, err := Ensure(context.Background(), ci, repo, false)
+	result, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.Equal(t, "app", result.Definition.ID)
 	require.False(t, result.Changed())
@@ -306,7 +348,7 @@ func TestEnsureTriggersTheCheckoutRepository(t *testing.T) {
 	d.ID = "app"
 	d.ConfigSource.Repo.ExternalID = "7" // a shared configuration repository
 	ci := newFake(d)
-	_, err := Ensure(context.Background(), ci, repo, false)
+	_, err := Ensure(context.Background(), ci, &fakeGitHub{}, repo, false)
 	require.NoError(t, err)
 	require.Equal(t, "42", ci.triggers["app"][0].EventSource.Repo.ExternalID)
 }

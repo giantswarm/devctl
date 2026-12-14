@@ -1,0 +1,277 @@
+# What `devctl workstation check` requires of a laptop. Released with devctl:
+# changing a minimum or a fix command needs only a change here and a release.
+#
+# The minimums follow the post-quantum (PQC) target profile: every key
+# exchange we control uses hybrid ML-KEM (X25519MLKEM768 for TLS,
+# mlkem768x25519-sha256 for SSH). See docs/workstation.md.
+#
+# Fixes are keyed by GOOS (darwin, linux, windows). install, fix and the
+# openssl and curl entries are commands, one per line, printed as one block
+# to copy; configFix, buildFix and instructions are text. An OS without an
+# entry gets docs, the page that says how to install the tool there.
+
+goBinaries:
+  # Go 1.24 is the first release whose crypto/tls offers X25519MLKEM768 by
+  # default.
+  minGoVersion: "1.24"
+  tools:
+    - name: kubectl
+      install:
+        darwin: brew install kubectl
+        linux: brew install kubectl
+        windows: winget install --id Kubernetes.kubectl
+    - name: helm
+      install:
+        darwin: brew install helm
+        linux: brew install helm
+        windows: winget install --id Helm.Helm
+    - name: flux
+      # The flux release our runbooks require.
+      minVersion: "2.7.0"
+      versionArgs: ["--version"]
+      install:
+        darwin: brew install fluxcd/tap/flux
+        linux: brew install fluxcd/tap/flux
+        windows: winget install --id FluxCD.Flux
+    - name: devctl
+      install:
+        darwin: devctl version update
+        linux: devctl version update
+        windows: devctl version update
+    - name: opsctl
+      install:
+        darwin: opsctl version update
+        linux: opsctl version update
+        windows: opsctl version update
+    - name: tsh
+      # The cluster decides tsh's version: the Teleport (tsh) check names
+      # how to install it.
+      docs: the fix of the Teleport (tsh) check
+    - name: cilium
+      install:
+        darwin: brew install cilium-cli
+        linux: brew install cilium-cli
+      docs: https://docs.cilium.io/en/stable/gettingstarted/k8s-install-default/#install-the-cilium-cli
+    - name: hubble
+      install:
+        darwin: brew install hubble
+        linux: brew install hubble
+      docs: https://docs.cilium.io/en/stable/observability/hubble/setup/#install-the-hubble-client
+    - name: kubectl-gs
+      install:
+        darwin: kubectl krew upgrade gs
+        linux: kubectl krew upgrade gs
+        windows: kubectl krew upgrade gs
+    - name: muster
+      install:
+        darwin: brew install giantswarm/muster/muster
+        linux: muster self-update
+        windows: muster self-update
+    - name: mctl
+      docs: https://github.com/giantswarm/mctl/releases/latest
+    - name: agentlab
+      install:
+        darwin: agentlab self-update
+        linux: agentlab self-update
+        windows: agentlab self-update
+    - name: mcp-kubernetes
+      install:
+        darwin: go install github.com/giantswarm/mcp-kubernetes@latest
+        linux: go install github.com/giantswarm/mcp-kubernetes@latest
+        windows: go install github.com/giantswarm/mcp-kubernetes@latest
+    - name: marge
+      install:
+        darwin: marge self-update
+        linux: marge self-update
+        windows: marge self-update
+    - name: konfigure
+      docs: https://github.com/giantswarm/konfigure/releases/latest
+    - name: platformctl
+      install:
+        darwin: platformctl self-update
+        linux: platformctl self-update
+        windows: platformctl self-update
+    # MCP servers muster starts on the laptop, which read the installations
+    # as the person.
+    - name: mcp-prometheus
+      install:
+        darwin: mcp-prometheus self-update
+        linux: mcp-prometheus self-update
+        windows: mcp-prometheus self-update
+      docs: https://github.com/giantswarm/mcp-prometheus/releases/latest
+    - name: mcp-capi
+      install:
+        darwin: mcp-capi self-update
+        linux: mcp-capi self-update
+        windows: mcp-capi self-update
+    # 1Password's CLI, which hands our CLIs their secrets, and GitHub's,
+    # whose login devctl uses when it has none of its own.
+    - name: op
+      install:
+        darwin: brew install --cask 1password-cli
+        windows: winget install --id AgileBits.1Password.CLI
+      docs: https://developer.1password.com/docs/cli/get-started/
+    - name: gh
+      install:
+        darwin: brew install gh
+        linux: brew install gh
+        windows: winget install --id GitHub.cli
+
+openssh:
+  minVersion: "10.4"
+  kex: mlkem768x25519-sha256
+  # ssh -G resolves this host's configuration, to find a KexAlgorithms
+  # override that drops the hybrid key exchange.
+  host: github.com
+  install:
+    darwin: brew install openssh
+    linux: brew install openssh
+    windows: winget install --id Microsoft.OpenSSH.Preview
+  # The fix when the configuration for host drops the key exchange.
+  configFix:
+    darwin: "remove or extend the KexAlgorithms line in ~/.ssh/config (or a file it includes) so it lists mlkem768x25519-sha256 first"
+    linux: "remove or extend the KexAlgorithms line in ~/.ssh/config (or a file it includes) so it lists mlkem768x25519-sha256 first"
+    windows: "remove or extend the KexAlgorithms line in %USERPROFILE%\\.ssh\\config so it lists mlkem768x25519-sha256 first"
+
+tls:
+  # The first OpenSSL release with ML-KEM.
+  minOpenSSLVersion: "3.5"
+  # install puts the tool in place; binDir, where there is one, is put
+  # first on PATH in the profile of the user's shell.
+  openssl:
+    install:
+      darwin: brew install openssl@3
+      linux: brew install openssl@3
+      windows: winget install --id ShiningLight.OpenSSL.Light
+    binDir:
+      darwin: $(brew --prefix openssl@3)/bin
+      linux: $(brew --prefix openssl@3)/bin
+  curl:
+    install:
+      darwin: brew install curl
+      linux: brew install curl
+      windows: winget install --id cURL.cURL
+    binDir:
+      darwin: $(brew --prefix curl)/bin
+      linux: $(brew --prefix curl)/bin
+  # macOS: git's HTTPS helper links the system libcurl (LibreSSL).
+  gitHTTPS:
+    darwin: git config --global url."git@github.com:".insteadOf "https://github.com/"
+
+teleport:
+  pingURL: https://teleport.giantswarm.io/webapi/ping
+  # The cluster names the client version it wants (tools_version). With
+  # client tool updates on (tools_auto_update), tsh update installs it;
+  # otherwise tsh update does nothing, and install puts that version in
+  # place: {version} is tools_version.
+  update:
+    darwin: tsh update
+    linux: tsh update
+    windows: tsh update
+  install:
+    darwin: |
+      curl -fsSLO https://cdn.teleport.dev/teleport-{version}.pkg
+      sudo installer -pkg teleport-{version}.pkg -target /
+      rm teleport-{version}.pkg
+    linux: curl -fsSL https://cdn.teleport.dev/install.sh | bash -s {version}
+  instructions:
+    windows: "download https://cdn.teleport.dev/teleport-v{version}-windows-amd64-bin.zip and put its tsh.exe first on PATH"
+
+vpn:
+  minOpenSSLVersion: "3.5"
+  tunnelblick:
+    app: /Applications/Tunnelblick.app
+    minVersion: "10.0.3"
+    install:
+      darwin: brew upgrade --cask tunnelblick
+    # The fix when the default or a connection's OpenVPN build uses an older
+    # OpenSSL.
+    buildFix:
+      darwin: "in Tunnelblick, open VPN Details > Configurations > <connection> > Settings > Advanced > OpenVPN version, and choose an openssl-3.5 build (or the default)"
+  openvpn:
+    instructions:
+      linux: "update openvpn with your distribution's package manager, e.g. sudo apt install --only-upgrade openvpn or sudo dnf upgrade openvpn"
+
+cloudCLIs:
+  minOpenSSLVersion: "3.5"
+  tools:
+    - name: aws
+      install:
+        darwin: brew upgrade awscli
+        linux: brew upgrade awscli
+        windows: winget upgrade --id Amazon.AWSCLI
+    - name: az
+      install:
+        darwin: brew upgrade azure-cli
+        linux: brew upgrade azure-cli
+        windows: winget upgrade --id Microsoft.AzureCLI
+
+sshKeys:
+  minRSABits: 3072
+  # The key type a key used for GitHub is replaced with, until GitHub
+  # accepts hybrid keys, and the one for any other use when ssh can make it.
+  gitHubKeyType: ed25519
+  hybridKeyType: mldsa44-ed25519
+  # GitHub's public lists of a user's keys, read to tell GitHub keys from
+  # others; {login} is the user's GitHub login.
+  gitHubKeys:
+    authentication: /users/{login}/keys
+    signing: /users/{login}/ssh_signing_keys
+
+environment:
+  # A variable holds a credential when its value has one of these formats,
+  # whatever its name; or when its name matches names, has no PUBLIC in it
+  # and is none of ignoreNames, and its value is at least minLength long,
+  # no reference (references) and no file's path. Values are never printed.
+  formats:
+    - name: GitHub token
+      pattern: '^(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})$'
+    - name: GitLab token
+      pattern: '^glpat-[A-Za-z0-9_-]{20,}$'
+    - name: CircleCI token
+      pattern: '^CCIPAT_[A-Za-z0-9_]{20,}$'
+    - name: Slack token
+      pattern: '^xox[abposr]-[A-Za-z0-9-]{10,}$'
+    - name: Anthropic API key
+      pattern: '^sk-ant-[A-Za-z0-9_-]{20,}$'
+    - name: OpenAI API key
+      pattern: '^sk-(proj-|svcacct-)?[A-Za-z0-9_-]{20,}$'
+    - name: 1Password service account token
+      pattern: '^ops_[A-Za-z0-9_-]{20,}$'
+    - name: Vault token
+      pattern: '^hv[sbr]\.[A-Za-z0-9_-]{20,}$'
+    - name: npm token
+      pattern: '^npm_[A-Za-z0-9]{36}$'
+    - name: Docker Hub token
+      pattern: '^dckr_pat_[A-Za-z0-9_-]{20,}$'
+    - name: Hugging Face token
+      pattern: '^hf_[A-Za-z0-9]{30,}$'
+    - name: Google API key
+      pattern: '^AIza[0-9A-Za-z_-]{35}$'
+    - name: age secret key
+      pattern: '^AGE-SECRET-KEY-'
+    - name: private key
+      pattern: '-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
+    - name: JSON web token
+      pattern: '^eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+$'
+  names: '(?i)(^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|APIKEY|API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|CREDENTIALS?|PAT)($|_)'
+  ignoreNames:
+    # The ID of an AWS access key, not the secret that goes with it.
+    - AWS_ACCESS_KEY_ID
+    # Hyprland's workspace token, and the Claude desktop app's token for
+    # one session's messages.
+    - HL_INITIAL_WORKSPACE_TOKEN
+    - CLAUDE_CODE_MESSAGING_TOKEN
+  minLength: 8
+  references:
+    - op://
+  # Under op run, devctl's environment holds the secrets op resolved for it.
+  wrappers:
+    - op
+  fix:
+    darwin: 'Keep each secret in 1Password and delete the line that sets it. Where a tool needs one in its environment, export a reference instead, export NAME="op://<vault>/<item>/<field>", and run the tool with op run -- <tool>, which resolves it for that program alone. Then open a new shell.'
+    linux: 'Keep each secret in 1Password and delete the line that sets it. Where a tool needs one in its environment, export a reference instead, export NAME="op://<vault>/<item>/<field>", and run the tool with op run -- <tool>, which resolves it for that program alone. Then open a new shell.'
+    windows: 'Keep each secret in 1Password and delete it from your environment variables (Settings > System > About > Advanced system settings > Environment Variables). Where a tool needs one, set a reference instead (op://<vault>/<item>/<field>) and run the tool with op run -- <tool>. Then open a new shell.'
+  instead:
+    GITHUB_TOKEN: devctl and gh keep their GitHub login in the system keychain (devctl auth login, gh auth login), so neither needs GITHUB_TOKEN exported. The devctl commands that still read GITHUB_TOKEN, devctl repo setup, repo checks, repo reconcile and app installation, get it from gh auth token for that run alone.
+    GH_TOKEN: gh keeps its login in the system keychain (gh auth login), so it needs no GH_TOKEN.

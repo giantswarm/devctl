@@ -2,6 +2,7 @@ package merge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -249,6 +250,11 @@ func (r *runner) merge(ctx context.Context, args []string, doc *document) error 
 			}
 			token, err := r.requireCircleCI(ctx)
 			if err != nil {
+				// Without a failed log to read, both waits judge CircleCI
+				// from its commit statuses, as with --circleci-from-statuses.
+				if failedLogLines == 0 && errors.Is(err, authstore.ErrAuthRequired) {
+					return nil, circleciclient.FromStatuses(err)
+				}
 				return nil, err
 			}
 			doc.Warn(token.Warning)

@@ -86,7 +86,8 @@ func (p RegistryProber) Probe(ctx context.Context, artifact Artifact) (string, b
 		answer.Code = string(terr.Errors[0].Code)
 	}
 	switch {
-	case terr.StatusCode == http.StatusUnauthorized && artifact.private && p.Keychain == nil:
+	case (terr.StatusCode == http.StatusUnauthorized || terr.StatusCode == http.StatusForbidden) && artifact.private && p.Keychain == nil:
+		answer.anonymousDenied = true
 		answer.Hint = "the private registry refused an anonymous read, and no registry credentials were handed in"
 	case terr.StatusCode == http.StatusUnauthorized && artifact.private:
 		answer.Hint = fmt.Sprintf("the private registry refused the docker keychain's credentials; run `docker login %s`", ref.Context().RegistryStr())

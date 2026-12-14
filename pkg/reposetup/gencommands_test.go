@@ -40,6 +40,12 @@ func TestGenCommandsNothingForAForkLine(t *testing.T) {
 	predates = genContext{Knows: func(_, flag string) bool { return flag != "--patch-candidates" }}
 	require.NotContains(t, genCommands(released, predates)[0], "--patch-candidates")
 
+	// none on a fork line renders nothing either: only the auto-release flow
+	// is ever rendered for a fork line.
+	released.Gen.CI.PatchCandidates = false
+	released.Gen.CI.ReleaseWorkflow = "none"
+	require.Empty(t, genCommands(released, genContext{}))
+
 	service := Fields{Name: "service", Gen: &GenFields{Flavours: []string{"app"}, Language: "go"}}
 	require.NotEmpty(t, genCommands(service, genContext{}))
 	require.True(t, hasCIJob(service))
@@ -284,4 +290,45 @@ func circleCILine(commands [][]string) []string {
 		}
 	}
 	return nil
+}
+
+// A repository that is never released declares gen.ci.releaseWorkflow none,
+// which gen workflows receives as is.
+func TestGenCommandsReleaseWorkflowNone(t *testing.T) {
+	gitops := Fields{Name: "acme-management-clusters", Gen: &GenFields{Flavours: []string{"fleet"}, Language: "generic", CI: &CIFields{ReleaseWorkflow: "none"}}}
+
+	var workflows []string
+	for _, cmd := range genCommands(gitops, genContext{}) {
+		if len(cmd) > 2 && cmd[1] == "gen" && cmd[2] == "workflows" {
+			workflows = cmd
+		}
+	}
+	require.NotEmpty(t, workflows)
+	require.Contains(t, strings.Join(workflows, " "), "--release-workflow none")
+}
+
+// The image directory of a multi-image repository is passed to both
+// generators that read it, and only to a devctl that knows the flag.
+func TestGenCommandsImagesDir(t *testing.T) {
+	on := true
+	fields := Fields{Name: "harness-images", Gen: &GenFields{Flavours: []string{"multi-image"}, Language: "generic",
+		CI: &CIFields{Generate: &on, ReleaseWorkflow: releaseWorkflowAutoRelease, ImagesDir: "harnesses"}}}
+
+	lines := func(knows bool) map[string][]string {
+		byGenerator := map[string][]string{}
+		for _, c := range genCommands(fields, genContext{Knows: func(_, flag string) bool { return knows || flag != "--images-dir" }}) {
+			byGenerator[c[2]] = c
+		}
+		return byGenerator
+	}
+
+	for _, generator := range []string{genWorkflows, genCircleCI} {
+		require.Contains(t, strings.Join(lines(true)[generator], " "), "--images-dir harnesses", generator)
+		require.NotContains(t, lines(false)[generator], "--images-dir", generator)
+	}
+
+	fields.Gen.CI.ImagesDir = ""
+	for _, generator := range []string{genWorkflows, genCircleCI} {
+		require.NotContains(t, lines(true)[generator], "--images-dir", generator)
+	}
 }

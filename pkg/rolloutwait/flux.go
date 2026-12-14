@@ -38,6 +38,62 @@ type source struct {
 // helmReleases returns the HelmReleases on the cluster that deploy one of
 // the charts or that --helmrelease names, judged against the version.
 func (w *Waiter) helmReleases(ctx context.Context) ([]Deployment, error) {
+	var sources map[string]*unstructured.Unstructured
+	if !w.releaseOnly {
+		var err error
+		sources, err = w.chartSources(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	items, err := w.list(ctx, helmReleases, "")
+	if err != nil {
+		return nil, err
+	}
+	w.seenHelmReleases = len(items)
+	var list []Deployment
+	for i := range items {
+		hr := &items[i]
+		src, ok := sourceOf(hr, sources)
+		named := w.named(hr.GetNamespace(), hr.GetName())
+		if w.releaseOnly && str(hr, "spec", "chartRef", "kind") != "" {
+			src, ok = reportedSource(hr)
+		}
+		if !ok {
+			// Of the HelmReleases that name no chart yet, wait only for one
+			// that may deploy a chart waited for: a never-fetched source
+			// elsewhere on the cluster must not hold every rollout.
+			if !named && (!w.releaseOnly || !w.mayDeploy(hr)) {
+				continue
+			}
+			d := Deployment{Kind: KindHelmRelease, Namespace: hr.GetNamespace(), Name: hr.GetName(), Workloads: []Workload{}}
+			reason := "its chart source does not exist yet"
+			if w.releaseOnly {
+				reason = "waiting for the HelmRelease to report its chart name"
+			}
+			list = append(list, d.set(StateProgressing, "%s", reason))
+			continue
+		}
+		if !named && !w.charts[src.chart] {
+			continue
+		}
+		d, err := w.judgeHelmRelease(ctx, hr, src)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, d)
+	}
+	return list, nil
+}
+
+// mayDeploy says whether a HelmRelease whose chart is not known yet may
+// deploy one of the charts: its chartRef or the HelmRelease itself is named
+// after it.
+func (w *Waiter) mayDeploy(hr *unstructured.Unstructured) bool {
+	return w.charts[str(hr, "spec", "chartRef", "name")] || w.charts[hr.GetName()]
+}
+
+func (w *Waiter) chartSources(ctx context.Context) (map[string]*unstructured.Unstructured, error) {
 	sources := map[string]*unstructured.Unstructured{}
 	for _, r := range []struct {
 		kind string
@@ -54,31 +110,25 @@ func (w *Waiter) helmReleases(ctx context.Context) ([]Deployment, error) {
 			sources[r.kind+" "+items[i].GetNamespace()+"/"+items[i].GetName()] = &items[i]
 		}
 	}
-	items, err := w.list(ctx, helmReleases, "")
-	if err != nil {
-		return nil, err
+	return sources, nil
+}
+
+// reportedSource identifies a chartRef by the chart name helm-controller
+// recorded in its newest snapshot. The reference names a source object,
+// which can have a different name from the chart it serves.
+func reportedSource(hr *unstructured.Unstructured) (source, bool) {
+	history, _, _ := unstructured.NestedSlice(hr.Object, "status", "history")
+	if len(history) == 0 {
+		return source{}, false
 	}
-	w.seenHelmReleases = len(items)
-	var list []Deployment
-	for i := range items {
-		hr := &items[i]
-		src, ok := sourceOf(hr, sources)
-		named := w.named(hr.GetNamespace(), hr.GetName())
-		if !named && (!ok || !w.charts[src.chart]) {
-			continue
-		}
-		if !ok {
-			d := Deployment{Kind: KindHelmRelease, Namespace: hr.GetNamespace(), Name: hr.GetName(), Workloads: []Workload{}}
-			list = append(list, d.set(StateProgressing, "its chart source does not exist yet"))
-			continue
-		}
-		d, err := w.judgeHelmRelease(ctx, hr, src)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, d)
+	entry, _ := history[0].(map[string]any)
+	chart, _ := entry["chartName"].(string)
+	ns := str(hr, "spec", "chartRef", "namespace")
+	if ns == "" {
+		ns = hr.GetNamespace()
 	}
-	return list, nil
+	ref := object{kind: str(hr, "spec", "chartRef", "kind"), namespace: ns, name: str(hr, "spec", "chartRef", "name")}
+	return source{object: ref, chart: chart, follows: "reported chart", admits: func(string) (bool, error) { return true, nil }}, chart != ""
 }
 
 // sourceOf resolves the chart source of a HelmRelease: spec.chartRef to an
@@ -179,6 +229,10 @@ func (w *Waiter) judgeHelmRelease(ctx context.Context, hr *unstructured.Unstruct
 	history, _, _ := unstructured.NestedSlice(hr.Object, "status", "history")
 	for _, entry := range history {
 		if h, ok := entry.(map[string]any); ok && h["status"] == statusDeployed {
+			// A chartRef may have switched charts since the last deployment.
+			if chart, _ := h["chartName"].(string); w.releaseOnly && chart != "" && chart != src.chart {
+				break
+			}
 			v, _ := h["chartVersion"].(string)
 			d.RunningVersion = bare(v)
 			release, _ = h["name"].(string)

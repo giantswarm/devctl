@@ -27,6 +27,9 @@ var renderCases = []struct {
 	template Template
 	chart    Template
 	options  map[string]string
+	// library adds a dependency on a library chart that ships the chart's values
+	// schema, served by libraryRenderer.
+	library bool
 }{
 	{name: "go-service", team: "team-bumblebee", template: TemplateGo},
 	// go-service-no-ci declares gen.ci.generate: false: the Go template's
@@ -44,6 +47,7 @@ var renderCases = []struct {
 		OptionUpstreamRepo:  "https://github.com/example-org/example-chart",
 		OptionUpstreamChart: "charts/example",
 	}},
+	{name: "chart-app-library", team: "team-shield", template: TemplateChart, library: true},
 	{name: "configuration", team: "team-honeybadger", template: TemplateMinimal},
 	{name: "plans", team: "team-cabbage", template: TemplatePlans},
 	{name: "customer", team: "team-planeteers", template: TemplateMinimal},
@@ -115,8 +119,13 @@ func Test_Render(t *testing.T) {
 				t.Fatalf("chart = %q, want %q", entry.Chart, tc.chart)
 			}
 
+			renderer, mask := testRenderer(), func(s string) string { return s }
+			if tc.library {
+				renderer, mask = libraryRenderer(t)
+			}
+
 			dir := filepath.Join(t.TempDir(), entry.Name)
-			scaffold, err := testRenderer().Render(context.Background(), RenderRequest{
+			scaffold, err := renderer.Render(context.Background(), RenderRequest{
 				Team:    tc.team,
 				Entry:   entry,
 				Dir:     dir,
@@ -126,7 +135,7 @@ func Test_Render(t *testing.T) {
 				t.Fatalf("render: %v", err)
 			}
 
-			got := manifest(t, scaffold)
+			got := mask(manifest(t, scaffold))
 			// Every kind generates, with or without generated CI, so every
 			// created repository starts with its Renovate configuration.
 			if !strings.Contains(got, "\n--- renovate.json5\n") {
@@ -168,8 +177,12 @@ func Test_Render_alignRunIsNoop(t *testing.T) {
 	for _, tc := range renderCases {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := declaration(t, strings.TrimSuffix(tc.name, "-vendir"), tc.team)
+			renderer := testRenderer()
+			if tc.library {
+				renderer, _ = libraryRenderer(t)
+			}
 			dir := filepath.Join(t.TempDir(), entry.Name)
-			scaffold, err := testRenderer().Render(context.Background(), RenderRequest{Team: tc.team, Entry: entry, Dir: dir, Options: tc.options})
+			scaffold, err := renderer.Render(context.Background(), RenderRequest{Team: tc.team, Entry: entry, Dir: dir, Options: tc.options})
 			if err != nil {
 				t.Fatalf("render: %v", err)
 			}

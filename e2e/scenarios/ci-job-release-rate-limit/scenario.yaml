@@ -10,7 +10,7 @@ keyring:
     expiresAt: "2099-01-01T00:00:00Z"
 github:
   routes:
-    "GET /repos/giantswarm/devctl/releases?per_page=100":
+    "GET /repos/giantswarm/devctl/releases?per_page=10":
       - status: 403
         headers:
           X-RateLimit-Remaining: "0"

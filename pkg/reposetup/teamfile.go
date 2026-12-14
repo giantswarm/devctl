@@ -182,6 +182,13 @@ type Fields struct {
 	// the default branch's ruleset has no bypass actor, so nothing merges
 	// past the required review. Nil is the default, true.
 	AgentMerge *bool `yaml:"agentMerge"`
+	// DismissStaleReviews makes a push that changes a pull request's diff
+	// dismiss its approvals, so that the review has to be given again. A
+	// repository whose approvals come from a workflow needs it, so that a
+	// push made after the approval cannot merge on it. Nil is the default,
+	// false, and it keeps the setting an existing classic protection
+	// already has.
+	DismissStaleReviews *bool `yaml:"dismissStaleReviews"`
 	// Renovate is the repository's opt-out from Renovate: with false no
 	// renovate.json5 is generated and the renovate step accepts a
 	// repository without a Renovate configuration, or with one that
@@ -283,7 +290,10 @@ type CIFields struct {
 	MaintenanceBranches bool `yaml:"maintenanceBranches"`
 	// PatchCandidates says a patch of the last stable release is cut as a
 	// release candidate too, never tagged stable on its push.
-	PatchCandidates         bool   `yaml:"patchCandidates"`
+	PatchCandidates bool `yaml:"patchCandidates"`
+	// ImagesDir is the image directory of a multi-image repository,
+	// gen.MultiImageDir when empty.
+	ImagesDir               string `yaml:"imagesDir"`
 	AppCatalog              string `yaml:"appCatalog"`
 	AppCatalogTest          string `yaml:"appCatalogTest"`
 	ChartName               string `yaml:"chartName"`

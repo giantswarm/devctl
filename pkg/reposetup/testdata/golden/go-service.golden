@@ -19,7 +19,7 @@ command: devctl gen renovate --language go --circleci-generated --repo-name exam
 version: 2.1
 setup: true
 orbs:
-  continuation: circleci/continuation@2.0.1
+  continuation: circleci/continuation@2.0.2
 
 jobs:
   setup:
@@ -58,7 +58,7 @@ workflows:
 # workflow in .circleci/config.yml merges into this file at pipeline runtime.
 version: 2.1
 orbs:
-  architect: giantswarm/architect@10.18.0
+  architect: giantswarm/architect@10.21.0
 
 workflows:
   build:
@@ -115,7 +115,7 @@ jobs:
     # single-file permission on the two mapping files, nothing else there.
     - name: Mint App token for the user mapping
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -166,7 +166,7 @@ jobs:
     - name: Mint App token for the label
       id: app-token
       if: ${{ env.LABEL != '' && env.LABEL != 'null' && env.LABEL != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -201,7 +201,7 @@ jobs:
     # single-file permission on the two mapping files, nothing else there.
     - name: Mint App token for the mappings
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -261,7 +261,7 @@ jobs:
     - name: Mint App token for the board
       id: app-token
       if: ${{ env.BOARD != 'null' && env.BOARD != ''  && env.BOARD != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -296,7 +296,7 @@ jobs:
     - name: Mint App token for the board
       id: app-token
       if: ${{ env.BOARD != 'null' && env.BOARD != '' && env.BOARD != null }}
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -321,7 +321,7 @@ jobs:
     steps:
     - name: Mint App token for the board
       id: app-token
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ secrets.PROJECT_AUTOMATION_CLIENT_ID }}
         private-key: ${{ secrets.PROJECT_AUTOMATION_PRIVATE_KEY }}
@@ -869,7 +869,7 @@ jobs:
       - name: Generate the giantswarm-release token
         id: release-token
         if: steps.decide.outputs.tag != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -972,7 +972,7 @@ jobs:
       - name: Generate the release token for catch-up
         id: catch-up-token
         if: steps.catch-up.outputs.prepare == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -1280,7 +1280,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
@@ -1292,8 +1292,26 @@ jobs:
           set -euo pipefail
           go mod tidy
           git diff --exit-code -- go.mod go.sum
-          go test -short -race ./...
-          go vet ./...
+          # A tools-only module has no packages, and `go test` exits 1 with "no
+          # packages to test". Skip only that case, in either form: Go files behind
+          # the `tools` build tag with nothing else ignored, or `tool` directives in
+          # go.mod with no Go files in the build. Any other module, such as one whose code sits
+          # behind another build tag, still reaches go test and fails there.
+          skip=false
+          packages=$(go list ./...)
+          if [[ -z "$packages" ]]; then
+            tool_packages=$(go list -tags tools ./...)
+            ignored=$(go list -tags tools -f '{{.IgnoredGoFiles}}' ./... | tr -d '[] \n')
+            tool_directives=$(go mod edit -json | jq '(.Tool // []) | length')
+            if [[ -n "$tool_packages" && -z "$ignored" ]]; then skip=true; fi
+            if [[ "$tool_directives" != 0 && -z "$tool_packages" ]]; then skip=true; fi
+          fi
+          if [[ "$skip" == true ]]; then
+            echo "::notice::Tools-only module without packages, skipping go test and go vet."
+          else
+            go test -short -race ./...
+            go vet ./...
+          fi
 
   release:
     needs: [modules, test]
@@ -1325,7 +1343,7 @@ jobs:
               if [[ "$identifier" =~ ^[0-9]+$ && "$identifier" == 0?* ]]; then exit 1; fi
             done
           fi
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.module }}/go.mod
           cache: false
@@ -1375,7 +1393,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_DOCS_VERSION: "1.14.2"
+  HELM_DOCS_VERSION: "1.15.1"
 
 jobs:
   pre-commit:
@@ -1389,7 +1407,7 @@ jobs:
       - name: Set up Python environment
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       - name: Set up Go environment
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           cache: false
@@ -1408,12 +1426,12 @@ jobs:
             pre-commit-go-${{ runner.os }}-
       - name: Install goimports
         run: |
-          go install golang.org/x/tools/cmd/goimports@v0.52.0
+          go install golang.org/x/tools/cmd/goimports@v0.54.0
       - name: Install golangci-lint
         uses: giantswarm/install-binary-action@5bef88f65012037dd836117c8d344b21bb559854 # v4.1.0
         with:
           binary: golangci-lint
-          version: "2.15.0"
+          version: "2.16.0"
           download_url: "https://github.com/golangci/golangci-lint/releases/download/v${version}/${binary}-${version}-linux-amd64.tar.gz"
       - name: Install pre-commit
         run: python -m pip install pre-commit
@@ -1603,13 +1621,35 @@ repos:
         stages: [commit-msg]
         args: [--strict]
 
-  # Go hooks
-  - repo: https://github.com/dnephin/pre-commit-golang
-    rev: v0.5.1
+  # Go hooks run the tools on the PATH: gofmt and go from the Go toolchain,
+  # goimports and golangci-lint at the versions zz_generated.pre-commit.yaml installs.
+  # They replace the archived dnephin/pre-commit-golang and keep its behaviour.
+  - repo: local
     hooks:
       - id: go-fmt
+        name: go fmt
+        language: system
+        files: '\.go$'
+        entry: >-
+          bash -c 'command -v gofmt > /dev/null || { echo "gofmt not installed or available in the PATH, see https://go.dev/doc/install"; exit 1; };
+          out="$(gofmt -l -w "$@")"; rc=$?;
+          [ -z "$out" ] || echo "$out";
+          [ $rc -eq 0 ] && [ -z "$out" ]' --
       - id: go-mod-tidy
+        name: go mod tidy
+        language: system
+        files: '\.go$'
+        pass_filenames: false
+        entry: >-
+          bash -c 'if go mod tidy -v 2>&1 | grep -q "updates to go.mod needed"; then exit 1; fi;
+          git diff --exit-code go.* > /dev/null 2>&1;
+          if [ $? -eq 1 ]; then echo "go.mod or go.sum differs, please re-add it to your commit"; exit 1; fi' --
       - id: golangci-lint
+        name: golangci-lint
+        language: system
+        types: [go]
+        pass_filenames: false
+        entry: golangci-lint run
         args:
           # Let independent sessions and worktrees lint at the same time.
           - --allow-parallel-runners
@@ -1619,6 +1659,14 @@ repos:
           - --max-same-issues=0
           - --max-issues-per-linter=0
       - id: go-imports
+        name: go imports
+        language: system
+        files: '\.go$'
+        entry: >-
+          bash -c 'command -v goimports > /dev/null || { echo "goimports not installed or available in the PATH, see https://pkg.go.dev/golang.org/x/tools/cmd/goimports"; exit 1; };
+          out="$(goimports -l -w "$@")"; rc=$?;
+          [ -z "$out" ] || echo "$out";
+          [ $rc -eq 0 ] && [ -z "$out" ]' --
         args: [ -local, github.com/giantswarm/example-service ]
 
   # Renovate's gomod manager reads a require line's trailing comment as one
@@ -1690,7 +1738,7 @@ below. Where they differ from this block, they take precedence.
 # Changelog
 
 The changes of each release are in its notes on GitHub Releases:
-https://github.com/giantswarm/example-service/releases
+<https://github.com/giantswarm/example-service/releases>
 
 This file is not updated any more: a pull request does not edit it. The
 pull request title is the release note.
@@ -2410,6 +2458,21 @@ func main() {}
       ],
       matchPackageNames: [
         'giantswarm/architect',
+      ],
+      enabled: false,
+    },
+    {
+      // The generated setup config also bakes in the circleci/continuation orb
+      // version. Scoped to the circleci manager so devctl's own pin, which a
+      // regex manager bumps from the same datasource, stays enabled.
+      matchManagers: [
+        'circleci',
+      ],
+      matchDatasources: [
+        'orb',
+      ],
+      matchPackageNames: [
+        'circleci/continuation',
       ],
       enabled: false,
     },

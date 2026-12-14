@@ -18,6 +18,11 @@ var createSchemaYamlTemplateFiles embed.FS
 var createSchemaYamlTemplateSha = input.TemplateSHA(createSchemaYamlTemplateFiles, "schema.yaml.template")
 
 func NewCreateSchemaYamlInput(p params.Params, chartName string) input.Input {
+	var schemaRootRef string
+	if dep, ok := p.SchemaDependencies[chartName]; ok {
+		schemaRootRef = dep.Ref
+	}
+
 	return input.Input{
 		Path:         filepath.Join(p.Dir, "helm", chartName, ".schema.yaml"),
 		TemplateBody: createSchemaYamlTemplate,
@@ -25,6 +30,7 @@ func NewCreateSchemaYamlInput(p params.Params, chartName string) input.Input {
 			templateKeyHeader:  params.Header("#", createSchemaYamlTemplateSha),
 			"ChartName":        chartName,
 			"K8sSchemaVersion": p.K8sSchemaVersion,
+			"SchemaRootRef":    schemaRootRef,
 		},
 	}
 }

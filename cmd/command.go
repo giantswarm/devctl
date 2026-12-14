@@ -9,6 +9,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
+	"github.com/giantswarm/devctl/v8/cmd/app"
 	"github.com/giantswarm/devctl/v8/cmd/auth"
 	"github.com/giantswarm/devctl/v8/cmd/ci"
 	"github.com/giantswarm/devctl/v8/cmd/completion"
@@ -23,6 +24,7 @@ import (
 	"github.com/giantswarm/devctl/v8/cmd/rollout"
 	"github.com/giantswarm/devctl/v8/cmd/serve"
 	"github.com/giantswarm/devctl/v8/cmd/version"
+	"github.com/giantswarm/devctl/v8/cmd/workstation"
 	"github.com/giantswarm/devctl/v8/pkg/project"
 )
 
@@ -46,6 +48,11 @@ func New(config Config) (*cobra.Command, error) {
 	}
 
 	var err error
+
+	appCmd, err := app.New(app.Config{Stderr: config.Stderr, Stdout: config.Stdout})
+	if err != nil {
+		return nil, microerror.Mask(err)
+	}
 
 	var authCmd *cobra.Command
 	{
@@ -211,6 +218,11 @@ func New(config Config) (*cobra.Command, error) {
 		}
 	}
 
+	workstationCmd, err := workstation.New(workstation.Config{Stderr: config.Stderr, Stdout: config.Stdout})
+	if err != nil {
+		return nil, microerror.Mask(err)
+	}
+
 	var deployCmd *cobra.Command
 	{
 		c := deploy.Config{
@@ -246,6 +258,7 @@ func New(config Config) (*cobra.Command, error) {
 
 	f.Init(c)
 
+	c.AddCommand(appCmd)
 	c.AddCommand(authCmd)
 	c.AddCommand(ciCmd)
 	c.AddCommand(completionCmd)
@@ -260,6 +273,7 @@ func New(config Config) (*cobra.Command, error) {
 	c.AddCommand(repoCmd)
 	c.AddCommand(reservationCmd)
 	c.AddCommand(versionCmd)
+	c.AddCommand(workstationCmd)
 
 	guardUsage(c)
 

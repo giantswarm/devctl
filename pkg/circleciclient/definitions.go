@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/giantswarm/microerror"
 )
@@ -55,6 +56,32 @@ type PipelineDefinition struct {
 // created it is not load-bearing.
 func (d PipelineDefinition) GitHubApp() bool {
 	return d.ConfigSource.Provider == ProviderGitHubApp
+}
+
+// OwnRepository says the definition is the pipeline of the repository of
+// GitHub id repoID alone: an OAuth definition, the project's own, or a
+// GitHub App definition whose configuration and checkout both come from
+// that repository. A GitHub App definition reading its configuration from,
+// or checking out, another repository is a shared pipeline's, which the
+// repository's own .circleci/config.yml does not decide.
+func (d PipelineDefinition) OwnRepository(repoID string) bool {
+	if !d.GitHubApp() {
+		return true
+	}
+	return d.ConfigSource.Repo.ExternalID == repoID && d.CheckoutSource.Provider == ProviderGitHubApp && d.CheckoutSource.Repo.ExternalID == repoID
+}
+
+// ConfigPath is the path of the definition's configuration file in its
+// configuration repository: ConfigFile when the definition names none (an
+// OAuth definition reads ConfigFile always). CircleCI lets a GitHub App
+// definition read another file, .circleci/build.yml say, so a repository
+// without ConfigFile may still be built by its own pipeline.
+func (d PipelineDefinition) ConfigPath() string {
+	p := strings.TrimPrefix(strings.TrimPrefix(d.ConfigSource.FilePath, "./"), "/")
+	if p == "" || !d.GitHubApp() {
+		return ConfigFile
+	}
+	return p
 }
 
 // Trigger is what starts a definition's pipelines: for the GitHub App, a

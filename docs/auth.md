@@ -82,6 +82,7 @@ log on every request, which separates an agent's actions from the person's own.
 | Merge through the ruleset bypass (`pr merge`): GitHub evaluates the merge as the person, so the owning team's or the admins' bypass applies | contents, pull requests: write |
 | Release: dispatch a workflow (`release promote`, `pr merge --dispatch`); the tag itself comes from the auto-release workflow's own token | actions, contents: write |
 | Approve and re-run workflow runs | actions: write |
+| Create a deployment, for tools run through `devctl auth exec` (`opsctl update installation`) | deployments: write |
 | Write the organization's project boards (Projects v2) | organization projects: write |
 | Redeliver the push webhook delivery of a CircleCI pipeline that never got a workflow (`pr rerun`, `release rerun`): the hooks, their deliveries, one delivery's payload, the redelivery | webhooks: read and write |
 
@@ -349,6 +350,7 @@ its final repository document. This is the CLI's behavior; `devctl serve` keeps 
 | 7 | `usage` | wrong usage, a newer devctl released (the reason names `devctl version update`), or a tooling failure |
 | 8 | `auth_required` | no usable token; the reason names `devctl auth login` |
 | 13 | `remote_error` | A CircleCI request failed. The command line was valid; the reason preserves the service error. Existing timeout and post-merge outcomes take precedence. |
+| 15 | `unavailable` | In `devctl serve` App mode, pro's lane refused a read or GitHub could not supply a `main_status` page. The reason identifies the failed read. Poll again after `_meta["io.giantswarm.devctl/pollAfterMs"]`. |
 
 ## Environment
 

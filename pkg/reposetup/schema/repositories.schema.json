@@ -32,6 +32,11 @@
         "default": true,
         "description": "The repository's opt-out from agent merges. With false no agent merges pull requests in this repository: devctl pr merge refuses with exit 5, naming this field, and the protection step writes the repository's ruleset without a bypass actor, so nothing merges past the required review. Plans and decision records merged by people after review are the case. With true (the default) agents merge through the ruleset's bypass actor, as everywhere else."
       },
+      "dismissStaleReviews": {
+        "type": "boolean",
+        "default": false,
+        "description": "Makes a push that changes a pull request's diff dismiss its approvals, so that the review has to be given again. The protection step sets the review rule's dismissal of stale reviews from it, in 'devctl: review' or, without that ruleset, in 'devctl: default branch'. A repository whose approvals come from a workflow needs it: without it a push made after the approval merges on that approval. With false an approval stays after a push, and leaving the field out does the same and keeps the setting a repository on classic protection already has. Requires devctl v8.171.0+."
+      },
       "renovate": {
         "type": "boolean",
         "default": true,
@@ -121,7 +126,7 @@
         "properties": {
           "flavours": {
             "type": "array",
-            "description": "devctl flavours of the repository (see devctl docs/flavours.md), passed to every 'devctl gen' the sync runs. 'customer' repositories get the generated GitHub workflows plus a generated renovate.json5 extending the giantswarm base preset, and no CircleCI. 'fork' is a fork line, a repository that carries an upstream release plus the carried patches on the branch its defaultBranch declares: nothing is generated for it, the scaffold and CODEOWNERS steps are skipped on it, every other step runs as declared, and the settings step keeps rebase merges on (merge commits as the repository has them): the carried patches land by rebase merge, one upstream-ready commit each. Requires devctl v8.78.0+. 'plans' is a team plans repository -- versioned PRDs, their companion websites and the plan-workflow agent skills -- declared on its own with language 'generic' and no generated CI (a 'generic' beside it changes nothing): it derives the template giantswarm/template-plans, and 'devctl gen plans' writes its .claude/settings.json enabling the gs-plans plugin (other settings kept). Requires devctl with 'gen plans' for the settings file. 'multi-image' is a repository of images alone, one per toolchains/<name>/ directory holding a Dockerfile, each released as its own <name>/vX.Y.Z line: declared on its own with language 'generic' and generated CI on the auto-release workflow (legacy is refused); 'devctl gen circleci' renders its per-image pipeline and 'devctl gen workflows' its per-image Auto Release. Requires devctl with the multi-image flavour.",
+            "description": "devctl flavours of the repository (see devctl docs/flavours.md), passed to every 'devctl gen' the sync runs. 'customer' repositories get the generated GitHub workflows plus a generated renovate.json5 extending the giantswarm base preset, and no CircleCI. 'fork' is a fork line, a repository that carries an upstream release plus the carried patches on the branch its defaultBranch declares: nothing is generated for it, the scaffold and CODEOWNERS steps are skipped on it, every other step runs as declared, and the settings step keeps rebase merges on (merge commits as the repository has them): the carried patches land by rebase merge, one upstream-ready commit each. Requires devctl v8.78.0+. 'plans' is a team plans repository -- versioned PRDs, their companion websites and the plan-workflow agent skills -- declared on its own with language 'generic' and no generated CI (a 'generic' beside it changes nothing): it derives the template giantswarm/template-plans, and 'devctl gen plans' writes its .claude/settings.json enabling the gs-plans plugin (other settings kept). Requires devctl with 'gen plans' for the settings file. 'multi-image' is a repository of images alone, one per <dir>/<name>/ directory holding a Dockerfile (<dir> is ci.imagesDir, toolchains by default), each released as its own <name>/vX.Y.Z line: declared on its own with language 'generic' and generated CI on the auto-release workflow (legacy is refused); 'devctl gen circleci' renders its per-image pipeline and 'devctl gen workflows' its per-image Auto Release. Requires devctl with the multi-image flavour.",
             "items": {
               "type": "string",
               "enum": [
@@ -222,9 +227,10 @@
                 "type": "string",
                 "enum": [
                   "legacy",
-                  "auto-release"
+                  "auto-release",
+                  "none"
                 ],
-                "description": "Release workflow to generate. 'auto-release' produces a single push-based auto-release.yaml + cliff.toml that tags + publishes a GitHub Release from conventional commits on every push to main (no release PR, no manual approval). 'legacy' produces the create-release-pr / create-release / validate-changelog trio (releases driven by manually-pushed `main#release#patch`-style branches). When omitted, the effective default depends on `gen.ci.generate`: `true` defaults to 'auto-release' (a devctl-managed CI surface implies a devctl-managed release surface), `false`/unset defaults to 'legacy'. Set `releaseWorkflow: legacy` explicitly to opt a `gen.ci.generate: true` repo back to the legacy trio. On a fork line (flavour `fork`) 'auto-release' generates the release flow alone, cut from `defaultBranch` and counted from the line's highest stable tag. Requires devctl v8.8.0+."
+                "description": "Release workflow to generate. 'none' generates no release workflow and deletes the files of both flows, for a repository that is never released, such as a GitOps repository (componentType: configuration); it needs a devctl with `gen workflows --release-workflow none` and is refused on the fork and multi-image flavours. 'auto-release' produces a single push-based auto-release.yaml + cliff.toml that tags + publishes a GitHub Release from conventional commits on every push to main (no release PR, no manual approval). 'legacy' produces the create-release-pr / create-release / validate-changelog trio (releases driven by manually-pushed `main#release#patch`-style branches). When omitted, the effective default depends on `gen.ci.generate`: `true` defaults to 'auto-release' (a devctl-managed CI surface implies a devctl-managed release surface), `false`/unset defaults to 'legacy'. Set `releaseWorkflow: legacy` explicitly to opt a `gen.ci.generate: true` repo back to the legacy trio. On a fork line (flavour `fork`) 'auto-release' generates the release flow alone, cut from `defaultBranch` and counted from the line's highest stable tag. Requires devctl v8.8.0+."
               },
               "maintenanceBranches": {
                 "type": "boolean",
@@ -233,6 +239,11 @@
               "patchCandidates": {
                 "type": "boolean",
                 "description": "With releaseWorkflow 'auto-release': a patch of the last stable release is cut as a release candidate vX.Y.Z-rc.N too, never tagged stable on its push, so every stable release is a promotion of a proven candidate (`devctl release promote`). For a repository whose consumers follow a semver range that takes its next patch on their own. Requires devctl v8.149.0+."
+              },
+              "imagesDir": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+([._-][a-z0-9]+)*$",
+                "description": "With gen.flavours multi-image: the directory whose <name>/ subdirectories holding a Dockerfile are the repository's images, and the build context of every image; 'toolchains' when unset. A single lowercase path segment (e.g. 'harnesses'). Passed to '--images-dir' of 'devctl gen circleci' and 'devctl gen workflows'; refused on another flavour. Requires devctl with --images-dir."
               },
               "appCatalog": {
                 "type": "string",

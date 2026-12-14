@@ -29,6 +29,11 @@ type Release struct {
 	// Timeout bounds the rollout, ReleaseTimeout the release wait first.
 	Timeout        time.Duration
 	ReleaseTimeout time.Duration
+	// SinglePoll evaluates each phase at most once.
+	SinglePoll bool
+	// ReleaseOnly limits rollout observations to chart releases, using the
+	// HelmRelease status without reading chart sources or external values.
+	ReleaseOnly bool
 	// Deadline, when set, ends the rollout by then whatever Timeout says:
 	// a caller with one budget for both waits.
 	Deadline time.Time
@@ -71,6 +76,7 @@ func (r Release) Wait(ctx context.Context, doc *Document) error {
 		PR:      r.PR,
 		// An installation follows the stable release a promote cuts from
 		// the candidate on the merge commit, not the candidate.
+		SinglePoll:           r.SinglePoll,
 		PreferPromoted:       true,
 		Timeout:              r.ReleaseTimeout,
 		Images:               r.Images,
@@ -92,15 +98,15 @@ func (r Release) Wait(ctx context.Context, doc *Document) error {
 		return err
 	}
 	if err := releaseWaiter.Wait(ctx, &doc.Release.Result); err != nil {
-		code, verdict := agentcli.Outcome(err)
+		_, verdict := agentcli.Outcome(err)
 		doc.Release.Verdict, doc.Release.Reason = verdict, err.Error()
 		// A pull request that releases nothing (a configuration change)
 		// rolls out as its merge commit, through what fetches the
 		// repository on the installation.
-		if releasewait.IsNoRelease(err) && r.PR != 0 && doc.Release.SHA != "" {
+		if !r.ReleaseOnly && releasewait.IsNoRelease(err) && r.PR != 0 && doc.Release.SHA != "" {
 			return r.waitRevision(ctx, doc, err)
 		}
-		return agentcli.NewExitError(code, verdict, "release: %s", err)
+		return fmt.Errorf("release: %w", err)
 	}
 	doc.Release.Verdict = agentcli.VerdictAvailable
 	// What rolls out is the tag the release wait found: without one,
@@ -177,6 +183,8 @@ func (r Release) config(c Config) Config {
 	c.KubeContext = r.KubeContext
 	c.HelmReleases = r.HelmReleases
 	c.Client = r.Client
+	c.SinglePoll = r.SinglePoll
+	c.ReleaseOnly = r.ReleaseOnly
 	c.Timeout = r.Timeout
 	if !r.Deadline.IsZero() {
 		// At least a moment, so the rollout reads the cluster once.

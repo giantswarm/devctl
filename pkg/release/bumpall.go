@@ -41,7 +41,7 @@ type appVersion struct {
 
 // BumpAll takes all apps and components in the `input` release and looks up on github for the latest version of each.
 // If the version is not specified in the `manuallyRequestedComponents` or `manuallyRequestedApps` it will be bumped to the latest version.
-func BumpAll(githubToken string, input v1alpha1.Release, manuallyRequestedComponents []string, manuallyRequestedApps []string, releaseType string, appsToDrop map[string]bool, requests []Request, yes bool, output string, changesOnly bool, requestedOnly bool, k8sMajorVersion uint64) ([]string, []string, error) {
+func BumpAll(githubToken string, input v1alpha1.Release, manuallyRequestedComponents []string, manuallyRequestedApps []string, releaseType string, appsToDrop map[string]bool, requests []Request, yes bool, output string, changesOnly bool, requestedOnly bool, k8sMajorVersion uint64, provider string) ([]string, []string, error) {
 	requestedComponents := map[string]componentVersion{}
 	requestedApps := map[string]appVersion{}
 
@@ -93,14 +93,21 @@ func BumpAll(githubToken string, input v1alpha1.Release, manuallyRequestedCompon
 						// For a patch release, we don't want to automatically bump anything.
 						// The user must manually request a bump for a component.
 						version.Version = comp.Version
+					} else if provider == providerAKS {
+						// AKS offers its own, older set of patch versions.
+						version.Version, err = getLatestAKSK8sVersion(githubToken, k8sMajorVersion, constraint)
 					} else { // major or minor
-						version.Version, err = getLatestK8sVersion(githubToken, k8sMajorVersion)
+						version.Version, err = getLatestK8sVersion(githubToken, k8sMajorVersion, constraint)
+						if err == nil && provider == providerEKS {
+							// EKS adds a new minor version later than upstream.
+							err = checkEKSKubernetesMinor(githubToken, k8sMajorVersion)
+						}
 					}
 				case "flatcar":
 					if releaseType == releaseTypePatch {
 						version.Version = comp.Version
 					} else { // minor or major
-						version.Version, err = getLatestFlatcarRelease()
+						version.Version, err = getLatestFlatcarRelease(constraint)
 					}
 				case containerdComponentName:
 					// Derived from os-tooling below, never bumped to the latest upstream
@@ -661,7 +668,7 @@ func findNewestComponentVersion(githubToken string, name string, constraint *sem
 
 	switch name {
 	case "flatcar":
-		version, err = getLatestFlatcarRelease()
+		version, err = getLatestFlatcarRelease(constraint)
 		if err != nil {
 			return "", microerror.Mask(err)
 		}
@@ -776,7 +783,26 @@ func getLatestGithubRelease(githubToken string, owner string, name string, const
 }
 
 // getLatestK8sVersion returns the latest patch version for a given k8s major.minor version.
-func getLatestK8sVersion(githubToken string, major uint64) (string, error) {
+// newestVersion returns the highest of the versions that satisfy the constraint.
+// A nil constraint allows every version. The constraint comes from the
+// requests.yaml of the provider, where a single version is a pin.
+func newestVersion(versions []semver.Version, constraint *semver.Range) (semver.Version, bool) {
+	var newest semver.Version
+	found := false
+	for _, v := range versions {
+		if constraint != nil && !(*constraint)(v) {
+			continue
+		}
+		if !found || v.GT(newest) {
+			newest = v
+			found = true
+		}
+	}
+
+	return newest, found
+}
+
+func getLatestK8sVersion(githubToken string, major uint64, constraint *semver.Range) (string, error) {
 	client, err := github.NewClient(github.WithAuthToken(githubToken))
 	if err != nil {
 		return "", microerror.Mask(err)
@@ -796,7 +822,7 @@ func getLatestK8sVersion(githubToken string, major uint64) (string, error) {
 		opt.Page = resp.NextPage
 	}
 
-	var latest semver.Version
+	var versions []semver.Version
 	for _, rel := range allReleases {
 		if rel.GetPrerelease() {
 			continue
@@ -811,14 +837,17 @@ func getLatestK8sVersion(githubToken string, major uint64) (string, error) {
 		}
 
 		if v.Major == 1 && v.Minor == major {
-			if v.GT(latest) {
-				latest = v
-			}
+			versions = append(versions, v)
 		}
 	}
 
-	if latest.Equals(semver.Version{}) {
+	if len(versions) == 0 {
 		return "", microerror.Maskf(releaseNotFoundError, "no kubernetes release found for major version v1.%d", major)
+	}
+
+	latest, found := newestVersion(versions, constraint)
+	if !found {
+		return "", microerror.Maskf(releaseNotFoundError, "no kubernetes v1.%d release satisfies the constraint in requests.yaml", major)
 	}
 
 	return latest.String(), nil
@@ -986,7 +1015,7 @@ func autoDetectVersion(githubToken, releaseName, componentName string) (string, 
 	return latestVersion, nil
 }
 
-func getLatestFlatcarRelease() (string, error) {
+func getLatestFlatcarRelease(constraint *semver.Range) (string, error) {
 	url := env.FlatcarReleasesURL.Val()
 	channel := env.FlatcarChannel.Val()
 
@@ -1014,7 +1043,7 @@ func getLatestFlatcarRelease() (string, error) {
 		return "", microerror.Mask(err)
 	}
 
-	var latest semver.Version
+	var versions []semver.Version
 	for name, rel := range target {
 		if rel.Channel == channel {
 			ver, err := semver.ParseTolerant(name)
@@ -1022,10 +1051,17 @@ func getLatestFlatcarRelease() (string, error) {
 				continue
 			}
 
-			if ver.GT(latest) {
-				latest = ver
-			}
+			versions = append(versions, ver)
 		}
+	}
+
+	latest, found := newestVersion(versions, constraint)
+	if !found {
+		if constraint != nil {
+			return "", microerror.Maskf(releaseNotFoundError, "no flatcar release in channel %q satisfies the constraint in requests.yaml", channel)
+		}
+		// Kept as before: without any release the zero version is returned.
+		return semver.Version{}.String(), nil
 	}
 
 	return latest.String(), nil

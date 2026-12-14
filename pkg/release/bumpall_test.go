@@ -87,3 +87,48 @@ func TestSameMajorConstraint_NotAppliedForMajorRelease(t *testing.T) {
 		t.Error("constraint should block version 8.1.0 for current 7.4.0")
 	}
 }
+
+func mustRange(t *testing.T, constraint string) *semver.Range {
+	t.Helper()
+
+	r, err := semver.ParseRange(constraint)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return &r
+}
+
+func TestNewestVersion(t *testing.T) {
+	versions := []semver.Version{
+		semver.MustParse("1.37.2"),
+		semver.MustParse("1.37.3"),
+		semver.MustParse("1.37.1"),
+	}
+
+	tests := []struct {
+		name       string
+		versions   []semver.Version
+		constraint *semver.Range
+		want       string
+		wantFound  bool
+	}{
+		{name: "no constraint takes the newest", versions: versions, want: "1.37.3", wantFound: true},
+		{name: "single version is a pin", versions: versions, constraint: mustRange(t, "1.37.2"), want: "1.37.2", wantFound: true},
+		{name: "range takes the newest inside it", versions: versions, constraint: mustRange(t, ">= 1.37.0 < 1.37.3"), want: "1.37.2", wantFound: true},
+		{name: "nothing satisfies the constraint", versions: versions, constraint: mustRange(t, "1.37.9")},
+		{name: "no versions", versions: nil},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, found := newestVersion(tc.versions, tc.constraint)
+			if found != tc.wantFound {
+				t.Fatalf("got found=%t, want %t", found, tc.wantFound)
+			}
+			if found && got.String() != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

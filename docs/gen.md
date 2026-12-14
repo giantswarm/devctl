@@ -27,14 +27,15 @@ Ordinary PR CI remains unchanged until explicitly transitioned.
 
 ### Release workflow
 
-`--release-workflow` selects which release flow to generate. Two values:
+`--release-workflow` selects which release flow to generate. Three values:
 
 | Value | What's emitted | When to use |
 |-------|----------------|-------------|
 | `legacy` (default) | `.github/workflows/zz_generated.create_release.yaml`, `zz_generated.create_release_pr.yaml`, `zz_generated.validate_changelog.yaml`. Releases driven by manually-pushed `main#release#patch`-style branches that open a release PR for human approval. | The historical flow; in use by most giantswarm repos today. |
 | `auto-release` | `.github/workflows/zz_generated.auto_release.yaml` and `cliff.toml` (at repo root). Releases driven by conventional commits on `main` -- the workflow runs `git-cliff --unreleased --bump` on every push, computes the next semver, and creates the next release candidate tag + GitHub pre-release atomically. A stable release is a manual promotion of the latest candidate. `feat` bumps the minor version, a breaking change the major, every other type the patch; `ci`, `chore`, `docs`, `style` and `test` commits are skipped and release nothing, except that `test:` can advance an existing candidate. | Repos that want push-button releases from conventional commits. Requires `semantic_pull_request` enforcement on PR titles. |
+| `none` | No release workflow. The files of both flows above, `zz_generated.validate_changelog.yaml` and `cliff.toml` included, are deleted. | Repos that are never released, such as GitOps repositories (`componentType: configuration`), declared with `gen.ci.releaseWorkflow: none` in giantswarm/github. Refused on a fork line, which gets no release files but its auto-release flow, and on a multi-image repository, whose images release through auto-release. |
 
-Switching between values is bidirectional and self-cleaning: the chosen branch generates its own files and emits deletion inputs for the files of the other branch, so a flipped `--release-workflow` value over two consecutive gen runs leaves the repo with exactly one set of release files.
+Switching between values is bidirectional and self-cleaning: the chosen branch generates its own files and emits deletion inputs for the files of the other branch, so a flipped `--release-workflow` value over two consecutive gen runs leaves the repo with exactly one set of release files, or none with `none`.
 
 A repository's release workflow is its declaration in giantswarm/github (`gen.ci.releaseWorkflow` in its team-file entry), which align-files passes as `--release-workflow`. Auto Release files added to a repository whose declaration says `legacy` are deleted again by the next run, so both places name the declaration as the place to change instead: a `legacy` run that deletes `zz_generated.auto_release.yaml` or `cliff.toml` warns on stderr, and the generated `zz_generated.validate_changelog.yaml` fails a pull request whose head carries either file (job "Release workflow matches the declaration").
 
@@ -50,8 +51,12 @@ With `--language go`, the generated `Nested Go modules` workflow discovers track
 nested `go.mod` files, excluding test fixtures, vendored dependencies and hidden
 directories. Each module runs independently with `GOWORK=off`, verifies that
 `go mod tidy` leaves its dependencies unchanged, and runs race tests in short
-mode and vet. Short mode compiles every test but lets tests that need external
-resources skip themselves through `testing.Short()`, as apptest-framework suites
+mode and vet. A tools-only module has no packages to test, so it skips both
+and emits a notice: either its Go files all sit behind the `tools` build tag, or
+it declares `tool` directives in `go.mod` and has no Go files in the build.
+Other modules without packages still fail, though code behind a build tag in a
+separate directory goes unnoticed. Short mode
+compiles every test but lets tests that need external resources skip themselves through `testing.Short()`, as apptest-framework suites
 do: they need a live management cluster and run through `/run app-test-suites`.
 The repository's existing root-module checks remain responsible for the root.
 
@@ -323,7 +328,7 @@ The preset reference needs the repository's name even before it has custom rules
 
 For a repository with an older generated config, run this command with the repository's existing generation options and commit both files before adding custom rules. If the pull request introduces `renovate-custom.json5`, regenerate the root config in that same pull request: adding the custom file alone to an older config still leaves its rules inactive until alignment. Once initialized, keep the custom file (use `{}` for no overrides), because Renovate cannot resolve a preset that has been deleted.
 
-The giantswarm/github align-files workflow runs this generator for repositories on devctl-generated CI (with `--circleci-generated`, which disables Renovate's architect-orb updates and extends the ATS preset because `gen circleci` bakes those in) and for the [`customer` flavour](flavours.md#customer) (without it: customer repositories have no CircleCI). Every other repository keeps its hand-maintained `renovate.json5`.
+The giantswarm/github align-files workflow runs this generator for repositories on devctl-generated CI (with `--circleci-generated`, which disables Renovate's architect and continuation orb updates and extends the ATS preset because `gen circleci` bakes those in) and for the [`customer` flavour](flavours.md#customer) (without it: customer repositories have no CircleCI). Every other repository keeps its hand-maintained `renovate.json5`.
 
 A GitHub fork takes `--flavour fork`. Renovate skips a fork ("Repository is a fork and not manually configured - skipping") unless its default config file, `renovate.json` and never `renovate.json5`, sets `forkProcessing` to `"enabled"` itself; a preset cannot set it. The fork flavour therefore writes the same config as JSONC (comments kept, otherwise strict JSON, which is how Renovate parses `renovate.json`) into `renovate.json` with that key, and removes `renovate.json5`; it leaves `.github/dependabot.yml`, which on a fork line is upstream's, where the other flavours remove it. The fork line's own rules (`enabledManagers`, `customManagers`, `dependencyDashboard`) go into `renovate-custom.json5` as on any other repository. A fork line whose config turns Renovate off (`enabled: false`) keeps it: the command refuses to replace the opt-out, and Renovate skips the fork anyway. align-files generates nothing for a fork line, so the command runs by hand.
 
@@ -515,6 +520,8 @@ devctl gen workflows --flavour multi-image --language generic --release-workflow
 
 Every image is `giantswarm/<repo>/<name>` (`--image-name` sets the prefix), built with `toolchains/` as its context, so the images share the build files kept there beside them (`toolchains/lib/`).
 
+The image directory is `toolchains/` unless `--images-dir` names another one, given alike to both commands: `--images-dir harnesses` builds `harnesses/omp/Dockerfile` as the image `omp`. It is a single lowercase path segment (`^[a-z0-9]+([._-][a-z0-9]+)*$`), and both commands refuse it on another flavour. In giantswarm/github it is `gen.ci.imagesDir` on the repository entry. The rest of this section says `toolchains/` for the image directory.
+
 - `.circleci/config.yml` is a setup workflow that reads the image directories at pipeline runtime, so a pull request that adds an image builds it without a regeneration, and continues the pipeline with one copy of the per-image workflow of `.circleci/workflows.yml` for each image to build (`__IMAGE__` in it stands for the name). The optional `.circleci/custom.yml` is merged in last, as everywhere.
 - A branch pushes an amd64 dev image of each image whose directory changed against `main`; a change under `toolchains/` outside every image directory builds every image. `main` itself builds nothing: its merges are released by their tags.
 - A tag `<name>/vX.Y.Z` publishes that image multi-arch (`--image-platforms`, `linux/amd64,linux/arm64` by default) to gsoci.azurecr.io under its version and `latest`; `--force-public` for a private repository whose images are public, `--image-private-only` for gsociprivate alone. A tag that names no image fails the pipeline.
@@ -542,6 +549,6 @@ A repository's `gen` options are its entry in `repositories/<team>.yaml` of gian
 
 A new option therefore lands in three steps:
 
-1. In devctl: the flag, the template and its golden test. Each generator under `pkg/gen/input/<name>/` compares its output with goldens under `testdata/`, rewritten by `go test ./pkg/gen/input/<name>/ -update`; the workflow tests swap the provenance header for a fixed string (`withFixedHeader`), so a template that is not committed yet renders the same. The provenance files (`*.template.sha`) are gitignored and written by `go generate ./...`, which `make test` runs first.
+1. In devctl: the flag, the template and its golden test. Each generator under `pkg/gen/input/<name>/` compares its output with goldens under `testdata/`, rewritten by `go test ./pkg/gen/input/<name>/ -update`; the workflow tests swap the provenance header for a fixed string (`withFixedHeader`), so a template that is not committed yet renders the same. The provenance files (`*.template.sha`) are gitignored and written by `go generate ./...`, which `make test` runs first. On Renovate and Dependabot branches, `.github/workflows/golden-regen.yaml` runs `-update` and pushes the result, so a bump of a version devctl renders needs no manual golden regeneration.
 2. In giantswarm/github, once the release is out: the devctl pin at that release or later, and the option on the repository's entry. A merged change to an entry aligns that repository; `gh workflow run align-files.yaml --repo giantswarm/github -f repository=<name>` aligns it again, and the run's log names the pull request it opened from `teams-alignment-branch`.
 3. In the repository: review and merge that pull request, then prove the generated workflow with a pull request that exercises it.

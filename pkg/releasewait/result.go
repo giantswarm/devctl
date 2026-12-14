@@ -16,6 +16,9 @@ const (
 	// ReleaseModelLegacy tags from a release branch and a release pull
 	// request; the tag is not on the merge commit of a feature pull request.
 	ReleaseModelLegacy = "legacy"
+	// ReleaseModelNone is an entry that declares no release workflow: the
+	// repository is never released.
+	ReleaseModelNone = "none"
 )
 
 // The CI models: where the names of the artifacts come from.
@@ -43,8 +46,9 @@ const (
 
 // The artifact states.
 const (
-	StateAvailable = "available"
-	StateMissing   = "missing"
+	StateAvailable    = "available"
+	StateMissing      = "missing"
+	StateInaccessible = "inaccessible"
 )
 
 // Artifact is one thing the release ships and where it stands.
@@ -56,7 +60,7 @@ type Artifact struct {
 	Reference string `json:"reference"`
 	// Digest is set once the artifact is available.
 	Digest string `json:"digest"`
-	// State is available or missing.
+	// State is available, missing, or inaccessible when a private registry denies an anonymous read.
 	State string `json:"state"`
 	// LastProbeError is the latest failed probe, cleared once the registry
 	// answers whether the artifact exists.
@@ -169,6 +173,8 @@ func NewResult(repository string) Result {
 // Document is the command's JSON: the envelope and the result.
 type Document struct {
 	agentcli.Envelope
+	// Identity names the GitHub identity used for the observation.
+	Identity string `json:"identity,omitempty"`
 	Result
 }
 
@@ -264,6 +270,8 @@ type RegistryAnswerError struct {
 	Status    int
 	Code      string
 	Hint      string
+	// anonymousDenied marks a private registry refusing a read without credentials.
+	anonymousDenied bool
 }
 
 func (e *RegistryAnswerError) Error() string {

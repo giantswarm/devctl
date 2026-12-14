@@ -16,7 +16,7 @@ import (
 )
 
 // The replica drain answers call_tool itself, without its usual envelope.
-const interruptedAnswer = `{"isError":true,"content":[{"type":"text","text":"interrupted: muster replica is shutting down"}],"_meta":{"giantswarm.io/interrupted":{"reason":"muster replica is shutting down","retryable":true}}}`
+const interruptedAnswer = `{"isError":true,"content":[{"type":"text","text":"interrupted: muster replica is shutting down"}],"_meta":{"io.giantswarm.muster/interrupted":{"reason":"muster replica is shutting down","retryable":true}}}`
 
 type musterRoundTripper func(*http.Request) (*http.Response, error)
 
@@ -134,7 +134,7 @@ func TestClientCallInterrupted(t *testing.T) {
 		},
 		{
 			name:      "case 6: unrelated retryable metadata",
-			answers:   []string{strings.ReplaceAll(interruptedAnswer, "giantswarm.io/interrupted", "other/error")},
+			answers:   []string{strings.ReplaceAll(interruptedAnswer, "io.giantswarm.muster/interrupted", "other/error")},
 			wantError: "interrupted: muster replica is shutting down",
 		},
 		{
@@ -149,7 +149,7 @@ func TestClientCallInterrupted(t *testing.T) {
 		},
 		{
 			name:        "case 9: success with interruption metadata",
-			answers:     []string{strings.ReplaceAll(wrapped(success), `"isError":false`, `"isError":false,"_meta":{"giantswarm.io/interrupted":{"retryable":true}}`)},
+			answers:     []string{strings.ReplaceAll(wrapped(success), `"isError":false`, `"isError":false,"_meta":{"io.giantswarm.muster/interrupted":{"retryable":true}}`)},
 			wantPayload: "ok",
 		},
 	}
