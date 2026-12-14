@@ -229,7 +229,7 @@ jobs:
             const skipped = comments.find(c => unchecked.has(c.user?.login) &&
               ((c.body || '').includes(resultToken) || /\*\*(Installations|Teleport fleet) PR:\*\*/.test(c.body || '')));
             if (skipped) {
-              await publish('error', `Rerun this check: could not read the permission of ${skipped.user.login}, who posted a /create-mc result or PR link.`);
+              await publish('error', `Rerun this check: could not read the permission of ${skipped.user.login}, who posted an mctl create mc result or PR link.`);
               return;
             }
 
@@ -257,11 +257,11 @@ jobs:
             const latestResult = results.length ? results[results.length - 1].body : '';
 
             if (!latestResult) {
-              await publish('failure', `No /create-mc run for ${installation} yet — comment /create-mc to bootstrap it.`);
+              await publish('failure', `No mctl create mc result for ${installation} yet — run mctl create mc, or comment /create-mc.`);
               return;
             }
             if (!latestResult.includes('created successfully')) {
-              await publish('failure', `The latest /create-mc run for ${installation} did not succeed — rerun /create-mc.`);
+              await publish('failure', `The latest mctl create mc result for ${installation} did not succeed — rerun mctl create mc or /create-mc.`);
               return;
             }
 
@@ -289,7 +289,7 @@ jobs:
             for (const target of targets) {
               const reported = findMarker(target.label);
               if (!reported) {
-                await publish('failure', `No ${target.name} PR reported for ${installation} — run /config, then /create-mc.`);
+                await publish('failure', `No ${target.name} PR reported for ${installation} — run mctl config, then mctl create mc (or /config, /create-mc).`);
                 return;
               }
 
