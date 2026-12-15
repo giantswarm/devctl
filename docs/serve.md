@@ -2,20 +2,46 @@
 
 ```
 devctl serve [--address :8080] [--progress-interval 10s] [--no-progress-timeout 20s] [--release-promote]
-             [--grant-app <app>] [--github-app <name>] [--installations <file>]
              [--metrics-address :9090]
-
-devctl serve --lane http://127.0.0.1:8081/ --app-organization <organization>
-             --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
-             [--app-caller-audience devctl] [--app-owner <GitHub account>] [--app-installation <name>] [--release-promote] …
+             [--lane http://127.0.0.1:8081/ --app-organization <organization>
+              --app-caller-issuer <dex issuer> --app-caller-clients <client>[,<client>…]
+              [--app-caller-audience devctl] [--app-owner <GitHub account>] [--app-installation <name>]]
+             [--grant-app <app> [--github-app <name>] [--installations <file>]]
 ```
 
 Serves the agent-facing commands as MCP tools over streamable HTTP, at `/mcp` (`/healthz` answers 200). A platform runs
-it behind its MCP gateway (muster), and an agent calls the tools as the person who invoked it. The laptop keeps the CLI;
-the server speaks no stdio. With `--lane` it runs in [App mode](#app-mode) instead: it acts as the installation's
-workspace GitHub App, for one organization's principal alone.
+it behind its MCP gateway (muster). The laptop keeps the CLI; the server speaks no stdio. It reaches GitHub through its
+GitHub App only and serves two kinds of [caller](#callers) at once, each request by the credential it proves:
+[an organization's principal](#the-organizations-principal) (`--lane`), for which it acts as the App's installation,
+and [persons](#persons) (`--grant-app`), for whom it acts with their own token of the App.
+
+## Callers
+
+| Caller | Its credential | The server acts on GitHub as | Flags |
+|---|---|---|---|
+| An organization's principal | `Authorization: Bearer` its Dex token for devctl's audience (client credentials) | the App's installation, through pro's lane | `--lane`, `--app-…` |
+| A person | their grant, their user access token of the GitHub App (`ghu_…`): `Authorization: Bearer` itself, [confirmed](#persons) as the App's on every call, or `X-Muster-Grant-<app>` next to their forwarded Dex token | the person, with their token | `--grant-app`, `--github-app`, `--installations` |
+
+`--lane` serves the principal, `--grant-app` persons, and both together serve both from one process. On a server of
+both, a request goes by what it carries:
+
+1. A bearer that is one of GitHub's tokens, a user access token (`ghu_…`, the grant) or another (`ghp_`,
+   `github_pat_`, `gho_`, `ghs_`, `ghr_`, no grant), or an `X-Muster-Grant-*` header: a person's request, whatever
+   else it carries, so a person's forwarded Dex token next to their grant is never taken for the principal's.
+2. A bearer whose `azp`, read before verifying, is one of `--app-caller-clients`: the principal's request. Its token
+   must [verify](#the-principals-token) in full, or the request is answered `401` before any lane request.
+3. Anything else, no bearer included: a person's request without a grant. The session opens and lists the tools, and
+   every tool call is `auth_required` with `status: grant_required`.
+
+On a server of the principal alone, every request is the principal's: anything that does not verify is `401`. On a
+server of persons alone, every request is a person's. The two never share a credential: a person's request never
+reaches the lane, whose installation token stays in pro, and the principal's token is verified and goes nowhere. Each
+caller gets its own session and its own [tools](#tools): the principal's are [listed below](#the-principals-tools). A
+GitHub token is never taken for a Dex token, so it is never sent to an installation's Dex.
 
 ## Tools
+
+A person is served these tools; the principal's are [listed below](#the-principals-tools).
 
 | Tool | Command | Arguments | Read-only |
 |---|---|---|---|
@@ -39,9 +65,9 @@ workspace GitHub App, for one organization's principal alone.
 
 `timeout` is a Go duration, 30m by default and at most 55m, below the hour a gateway keeps a progress-kept call alive.
 The release and rollout share one timeout. Use `timeout: "0s"` on `pr_wait`, `commit_wait`, `release_wait` or `rollout_wait` for one
-poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2), including when a read times out. In App mode a refused lane read returns
-`unavailable` (exit 15); a single poll that the busy lane defers (429) returns `pending` (exit 2), with the lane's
-reason and its retry interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.
+poll within `--no-progress-timeout`. An undecided poll returns `pending` (exit 2), including when a read times out. For
+the principal a refused lane read returns `unavailable` (exit 15); a single poll that the busy lane defers (429) returns
+`pending` (exit 2), with the lane's reason and its retry interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.
 `pr_merge_status` reads the merges this server runs, `pr_merge`'s, kept in memory; a laptop's detached merges stay on
 the laptop.
 
@@ -132,7 +158,7 @@ verdict in one call. Without a grant the call is `auth_required` as with a token
 
 ## rollout_wait
 
-In person mode, `rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
+A person's `rollout_wait` is `devctl rollout wait` in one call: the release wait, then every Flux `HelmRelease` and App CR of the
 release's charts on the installation's management cluster, as the CLI judges them; a `pr` that releases nothing is
 followed as its merge commit. It never asks Flux to reconcile (the CLI's `--reconcile`), so it stays read-only.
 
@@ -145,7 +171,8 @@ expires, so the cluster answers by the person's access:
 
 - A person the cluster's RBAC refuses gets its refusal, exit 7 with the cluster's message, and no data.
 - No forwarded token, or one the installation's Dex refuses (expired, of another Dex): `auth_required`, exit 8; the
-  person signs in to muster again.
+  person signs in to muster again. A call whose grant came as its bearer carries no Dex token: `auth_required`, its
+  reason saying so; muster forwards the Dex token only next to the grant in `X-Muster-Grant-<app>`.
 - An installation the server has no entry for: `not_applicable`, exit 3, naming the ones it reaches. The laptop's
   Teleport context stays the laptop's.
 
@@ -191,25 +218,26 @@ not take, is `refused` (exit 5) naming the holder, branch and end, or git's refu
 enabled, an app it does not serve, a release of what is not reserved or an extend of nothing is `not_applicable` (exit
 3). A `progressToken` keeps a call alive past the gateway's timeout while it clones, renders and pushes.
 
-## App mode
+## The organization's principal
 
-`--lane` serves App mode: the server acts on GitHub as the installation's workspace GitHub App and holds no GitHub
-credential at all. pro and `devctl serve` run once per platform installation, in their own namespace and in one pod:
-devctl is the second container, next to pro, which holds the App's key and owns one lane per App installation, a
-loopback HTTP stand-in for `https://api.github.com` that sends every request with the installation's token, one at a
-time, paced, with a conditional cache. pro's [GitHub lane](https://github.com/giantswarm/pro/blob/main/docs/github-lane.md)
-document is the contract between the two. App mode takes no person's
-token, no grant and no installations file; `--grant-app` and `--installations` are refused with it.
+`--lane` serves the organization's principal: for it the server acts on GitHub as the installation's workspace GitHub
+App and holds no GitHub credential at all. pro and `devctl serve` run once per platform installation, in their own
+namespace and in one pod: devctl is the second container, next to pro, which holds the App's key and owns one lane per
+App installation, a loopback HTTP stand-in for `https://api.github.com` that sends every request with the installation's
+token, one at a time, paced, with a conditional cache. pro's
+[GitHub lane](https://github.com/giantswarm/pro/blob/main/docs/github-lane.md) document is the contract between the
+two. The principal's calls take no person's token and no installations file; `--grant-app` and `--installations` serve
+[persons](#persons) next to it, and `--installations` without `--grant-app` is refused.
 
 | Flag | Default | |
 |---|---|---|
-| `--lane` | `$PRO_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Turns App mode on. |
+| `--lane` | `$PRO_LANE_ADDRESS` | The lane, `http://` on a loopback host (`127.0.0.1:8081` reads as `http://127.0.0.1:8081/`). Serves the principal. |
 | `--app-organization` | | The organization the server serves, which `--app-caller-clients` stand for. Required. |
 | `--app-caller-issuer` | | The Dex issuer of the callers' tokens. Required. |
 | `--app-caller-clients` | | The organization's principal clients at that Dex, comma-separated. Required. |
 | `--app-caller-audience` | `devctl` | devctl's own client at that Dex. |
 | `--app-owner` | `$PRO_APP_OWNER` | The GitHub account of the App's home installation: what `main_status` reads when its call names no `owner`. |
-| `--app-installation` | `$DEVCTL_APP_INSTALLATION` | The local installation served by `rollout_wait`. Empty disables this tool in App mode. |
+| `--app-installation` | `$DEVCTL_APP_INSTALLATION` | The local installation the principal's `rollout_wait` reads. Empty serves the principal no `rollout_wait`. |
 
 ### The lane
 
@@ -231,11 +259,10 @@ including during a blocking wait, devctl reports the observation to the lane for
 devctl returns the 60-second fallback and a warning. GitHub responses without the refusal header use their usual
 retry handling.
 
-### Callers
+### The principal's token
 
-Every MCP request, listings included, carries `Authorization: Bearer <token>`. muster sends the organization's
-principal's ID token, renewed before it expires, on every request; muster's side of sending it lands separately. The
-token passes when
+Every MCP request of the principal's, listings included, carries `Authorization: Bearer <token>`. muster sends the
+organization's principal's ID token, renewed before it expires, on every request. The token passes when
 
 - its signature verifies against the issuer's keys (`<issuer>/.well-known/openid-configuration` and its JWKS), RS256;
 - `iss` is `--app-caller-issuer`;
@@ -247,12 +274,14 @@ token passes when
   the client id and the client id (`Cg9vcmctYS1wcmluY2lwYWw` for `org-a-principal`). A person who signed in
   through the principal client has another subject and is refused.
 
-Anything else is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"` and a JSON `{"message"}`, before
-any tool runs and so before any lane request; an issuer whose discovery document does not answer is `503`. The calling
-organization comes from that token alone, never from an argument, a header or a repository's owner. A call's log line
-and metrics name the principal as `client:<id>` and log its `organization`.
+A token that does not pass is answered `401` with `WWW-Authenticate: Bearer error="invalid_token"` and a JSON
+`{"message"}`, before any tool runs and so before any lane request; an issuer whose discovery document does not answer
+is `503`. On a server of the principal alone that is every request without such a token; on a server of both, every
+request that [claims](#callers) a principal client. The calling organization comes from that token alone, never from an
+argument, a header or a repository's owner. A call's log line and metrics name the principal as `client:<id>` and log
+its `organization`.
 
-### Tools in App mode
+### The principal's tools
 
 | Tool | Arguments | Read-only |
 |---|---|---|
@@ -268,9 +297,9 @@ and metrics name the principal as `client:<id>` and log its `organization`.
 | `pr_open`, `pr_ready`, `pr_close`, `pr_revert` | as above | no |
 | `pr_merge`, `reservation_reserve`, `reservation_extend`, `reservation_release`, and `release_promote` with `--release-promote` | as above | no |
 
-Writes are off: the write tools are listed with their write annotations, so a caller can tell them from the reads, and a
-call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with `Writes are off`,
-before any GitHub request.
+The principal's writes are off: the write tools are listed with their write annotations, so a caller can tell them from
+the reads, and a call is an MCP error (`isError`) with devctl's document, `refused` (exit 5), its reason starting with
+`Writes are off`, before any GitHub request. A person's writes go with their grant.
 
 - `release_wait` reads GitHub through the lane and CircleCI through its GitHub statuses. It probes registries
   anonymously. A private registry denying the read sets the artifact state to `inaccessible` with a `lastProbeError`. Setting
@@ -318,7 +347,7 @@ before any GitHub request.
   (`owner/repo`). Each row also has `branch`, `sha`, `committedAt`, `verdict` and `state`. Pass `nextCursor` as
   `cursor` to read names strictly after it. The last page omits `nextCursor`. Both `total` and `counts` by verdict cover
   the whole listing on every page.
-  `commit_wait` gives devctl's own verdict for one repository in App mode.
+  `commit_wait` gives devctl's own verdict for one repository.
 
 ### Observations
 
@@ -331,8 +360,8 @@ call with `timeout` `0s`. After each poll it reports the cost to the lane, `GET
 `devctl.commit_wait:giantswarm/devctl@<ref or sha>` (without `@` for the default branch),
 `devctl.main_status:giantswarm`, `devctl.main_history:org-a/repo-a`, `devctl.release_wait:org-a/repo-a#42`, `devctl.release_wait:org-a/repo-a@v1.2.3`,
 and `devctl.rollout_wait:inst-a/org-a/repo-a@v1.2.3`. A lane that does not answer the report leaves a warning and a polling delay of 60,000 ms.
-For a fresh `main_status` listing, `_meta["io.giantswarm.devctl/pollAfterMs"]` is the remaining interval, at least 10,000. Every App-mode
-result's `_meta["io.giantswarm.devctl/githubPoints"]` is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
+For a fresh `main_status` listing, `_meta["io.giantswarm.devctl/pollAfterMs"]` is the remaining interval, at least 10,000. The
+`_meta["io.giantswarm.devctl/githubPoints"]` of every result of the principal's is `{rest, graphql}`, the points the call cost. The call that starts a sweep reports its
 points if it finishes within the budget. A call that joins a sweep or serves a listing from memory costs zero.
 
 An unchanged pull request or commit costs no primary budget, as the lane answers GitHub's `304` with its cached `200`
@@ -345,13 +374,27 @@ The server has no version gate (its deployment pins the version), reads no keych
 keeps nothing under `$XDG_STATE_HOME`, does not ignore SIGHUP (SIGTERM drains the running calls for 30s) and runs its
 waits at scale 1 whatever `DEVCTL_TIME_SCALE` says.
 
-## Credentials
+## Persons
 
-The server acts on GitHub with the token of the person a call is made for; with no token for them a call is
-`auth_required`. That token is the person's grant of the GitHub App muster keeps as `--grant-app` (muster's
-`aggregator.providerApps`; on a Giant Swarm installation the `<installation>-agents` App, the identity coding agents
-use for git): muster attaches it to every call in `X-Muster-Grant-<app>` once the person granted the App, because the
-server's `MCPServer` names the App in `spec.auth.providerApps`. The server stores no token and runs no sign-in.
+`--grant-app` serves persons: the server acts on GitHub with the token of the person a call is made for, never through
+the lane; with no token for them a call is `auth_required`. That token is the person's grant, their user access token
+of the GitHub App muster keeps as `--grant-app` (muster's `aggregator.providerApps`; on a Giant Swarm installation the
+`<installation>-agents` App, the identity coding agents use for git). muster sends it once the person granted the App,
+in either of two ways the server takes alike:
+
+- as `Authorization: Bearer ghu_…` itself, when the server's `MCPServer` names the App in `spec.auth.grantApp`;
+- in `X-Muster-Grant-<app>` on every call, when the `MCPServer` names the App in `spec.auth.providerApps`, next to the
+  person's forwarded Dex token in `Authorization` (`forwardToken`).
+
+The header wins when a request carries both. The server stores no token and runs no sign-in.
+
+A grant sent as the bearer is confirmed at GitHub on every call, whether or not the call names a repository, before
+any other request: it must be a user access token of the App `--github-app` names by its slug (empty is
+`--grant-app`). `GET /user/installations` with it, kept five minutes, lists only the installations of the App the
+token is of; the list must not be empty and every entry's `app_slug` must be that slug, case aside. Anything else is
+`auth_required`, exit 8, its reason naming the App, without `status: grant_required`: the person may hold a grant, of
+another App, and signing in again would not change the token muster sends. The grant in `X-Muster-Grant-<app>` is the
+one muster keeps for that App and is not confirmed this way.
 
 - The grant names the caller: GitHub's user for the token (`GET /user`, kept five minutes), its login and id.
 - No grant, or one GitHub refuses: every tool call, `pr_merge_status` included, is `auth_required` with
@@ -362,7 +405,8 @@ server's `MCPServer` names the App in `spec.auth.providerApps`. The server store
   minutes): `not_applicable`, exit 3, naming the owner and the App (`--github-app`). Such a repository is for devctl on
   a laptop.
 
-The forwarded ID token is not read for GitHub: it is what `rollout_wait` exchanges at an installation's Dex.
+The forwarded ID token is not read for GitHub: it is what `rollout_wait` exchanges at an installation's Dex. A call
+whose grant came as its bearer has none.
 
 A promotion's document names the identity source `platform`. The private registry is read anonymously.
 
@@ -401,7 +445,8 @@ Each call logs one JSON line on stderr — `tool`, the caller's GitHub `login` a
 `exitCode`, `duration` — and, with `--metrics-address`, counts it at `/metrics`:
 `devctl_mcp_tool_calls_total` and `devctl_mcp_tool_call_duration_seconds` by `tool`, `login`, `user_id`, `repository`
 and `verdict`. A call refused before its grant named the caller (no grant, a usage error) is `login` `anonymous` with
-an empty id. A metric's `repository` is a GitHub `owner/repo` of a call past its usage checks, else empty.
+an empty id; the organization's principal's is `client:<id>` with an empty id, its log line naming its `organization`.
+A metric's `repository` is a GitHub `owner/repo` of a call past its usage checks, else empty.
 
 ## Deployment
 
@@ -412,12 +457,13 @@ a version (its MCP `serverInfo.version`). One values change registers it with mu
 `providerApps: [<grantApp>]`, `timeout` 30 s and `progress.maxDuration` 3600 s. It runs one replica: a merge lives in
 the memory of the replica that runs it.
 
-In App mode, set `appInstallation` to the local installation name and configure the lane and caller flags using
-`extraArgs` or their supported environment variables. This value enables the ServiceAccount token mount and binds
-the chart's ServiceAccount to a read-only ClusterRole for HelmReleases, Apps, Deployments, StatefulSets and
-DaemonSets. When the Cilium policy is enabled it also permits egress to the Kubernetes API.
+To serve the organization's principal, set `appInstallation` to the local installation name and configure the lane and
+caller flags using `extraArgs` or their supported environment variables. This value enables the ServiceAccount token
+mount and binds the chart's ServiceAccount to a read-only ClusterRole for HelmReleases, Apps, Deployments, StatefulSets
+and DaemonSets. When the Cilium policy is enabled it also permits egress to the Kubernetes API. `github.grantApp`
+(`--grant-app`) serves persons next to the principal.
 
-In person mode, `installations`, by name, are what `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
+For persons, `installations`, by name, are what their `rollout_wait` reaches: `baseDomain` derives the API (`https://happaapi.<baseDomain>`)
 and the Dex (`https://dex.<baseDomain>`), and the exchange client is the hub muster's Secret
 `<name>-token-exchange-credentials` in the release namespace, mounted into the pod. With installations, the
 `MCPServer`'s `requiredAudiences` carry `dex-k8s-authenticator`, the audience the installations' Dex connectors accept.

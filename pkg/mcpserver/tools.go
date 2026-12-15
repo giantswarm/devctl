@@ -32,7 +32,7 @@ func progressDescription(noProgress time.Duration) string {
 func singlePollDescription(noProgress time.Duration) string {
 	return fmt.Sprintf("How long the wait may take, a Go duration (30m, 1h); at most 55m. Default 30m. "+
 		"0s answers after one poll, within %s: the verdict, or pending (exit 2) while the outcome is undecided or could not be read this time; "+
-		"in App mode _meta[io.giantswarm.devctl/pollAfterMs] says when to poll again.", noProgress)
+		"for the organization's principal, _meta[io.giantswarm.devctl/pollAfterMs] says when to poll again.", noProgress)
 }
 
 func prWaitTool(noProgress time.Duration) mcp.Tool {
@@ -56,8 +56,8 @@ func (s *Server) prWait(ctx context.Context, request mcp.CallToolRequest) (*mcp.
 	return withMeta(result, meta), err
 }
 
-// runPRWait waits as request asks into doc, and returns the call's lane in
-// App mode.
+// runPRWait waits as request asks into doc, and returns the call's lane,
+// the principal's.
 func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc *prwait.Document) (*laneCall, error) {
 	owner, repo, err := repository(request)
 	if err != nil {
@@ -146,7 +146,7 @@ func (s *Server) prMergeStatus(ctx context.Context, request mcp.CallToolRequest)
 func releaseWaitTool(noProgress time.Duration, app bool) mcp.Tool {
 	catalog := "Also wait for the chart in its catalog's index."
 	if app {
-		catalog = "App mode does not serve catalog indexes. Leave false."
+		catalog = "Catalog indexes are not read through pro's lane. Leave false."
 	}
 	return mcp.NewTool(ToolReleaseWait,
 		mcp.WithDescription("Wait until a release's images and charts are pullable and its tag pipeline is green, in one call: devctl release wait. "+
@@ -171,7 +171,7 @@ func (s *Server) releaseWait(ctx context.Context, request mcp.CallToolRequest) (
 	if s.app != nil {
 		doc.Identity = identityApp
 		if request.GetBool("catalog", false) {
-			return answer(&doc, agentcli.VerdictAvailable, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "catalog is unavailable in App mode"))
+			return answer(&doc, agentcli.VerdictAvailable, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "catalog is unavailable through pro's lane"))
 		}
 	}
 	meta, err := s.observeRelease(ctx, request, "", doc.Warn, func(ctx context.Context, w releaseObservation, progress *agentcli.Progress) error {

@@ -1,7 +1,9 @@
 // Package mcpserver is devctl serve: the agent-facing commands as MCP tools
-// over streamable HTTP, acting on GitHub as the person who calls them, or,
-// in App mode ([AppMode]), as the installation's workspace GitHub App through
-// pro's lane, for one organization's principal alone.
+// over streamable HTTP. It reaches GitHub through its GitHub App only and
+// serves two kinds of caller, each request by the credential it proves: an
+// organization's principal ([AppMode]), for which it acts as the App's
+// installation through pro's lane, and a person ([MusterGrant]), for whom
+// it acts with their user access token of the App.
 //
 // A tool answers with the command's JSON document, devctl's envelope
 // included, as structured content: the exit code is a field, and the call is
@@ -113,10 +115,14 @@ type Config struct {
 	Metrics *Metrics
 	// Logger logs one line per call; nil logs nothing.
 	Logger *slog.Logger
-	// App, when set, serves App mode instead of acting as a person:
-	// Credentials, Clusters and Sources are not used, every GitHub request
-	// goes to the lane, and every MCP request needs the token App.Callers
-	// verify. [AppMode.Check] must pass.
+	// App, when set, serves the organization's principal: its every GitHub
+	// request goes to the lane, its rollout_wait reads App.Installation, and
+	// its every MCP request needs the token App.Callers verify;
+	// Credentials, Clusters and Sources are not used for it. With
+	// Credentials set too, the server serves persons besides, with
+	// Credentials, Clusters and Sources, each request by the credential it
+	// proves (see [Server.Handler]); without, the principal alone.
+	// [AppMode.Check] must pass.
 	App *AppMode
 }
 
@@ -140,17 +146,38 @@ type Server struct {
 	merges            mergejob.Jobs
 	metrics           *Metrics
 	logger            *slog.Logger
-	// app is App mode's; nil in person mode.
+	// app is set on the organization's principal's server, nil on the
+	// persons'.
 	app *AppMode
-	// sweepMu guards the per-owner main_status state in App mode.
+	// principals is the organization's principal's server when this one,
+	// the persons', serves it too: [Server.Handler] routes each request to
+	// one of the two.
+	principals *Server
+	// sweepMu guards the principal's per-owner main_status state.
 	sweepMu sync.Mutex
 	sweeps  map[string]*mainStatusOwner
 	// pulls serialize writes to one pull request or head branch.
 	pulls pulls
 }
 
-// New returns the server of config with its tools registered.
+// New returns the server of config with its tools registered: the
+// organization's principal's with config.App, the persons' without, and
+// with config.App and config.Credentials both, the persons' that routes the
+// principal's requests to its own.
 func New(config Config) *Server {
+	if config.App == nil || config.Credentials == nil {
+		return newServer(config)
+	}
+	persons := config
+	persons.App = nil
+	s := newServer(persons)
+	s.principals = newServer(config)
+	return s
+}
+
+// newServer returns the server of one kind of caller: the organization's
+// principal's with config.App, the persons' without.
+func newServer(config Config) *Server {
 	if config.Credentials == nil {
 		config.Credentials = NoCredentials{}
 	}
@@ -164,8 +191,8 @@ func New(config Config) *Server {
 		config.Endpoints = agentcli.DefaultEndpoints()
 	}
 	if config.App != nil {
-		// No person's token: the lane is GitHub, and it
-		// authorizes every request with the App installation's token.
+		// No person's token: the lane is GitHub, and it authorizes every
+		// request with the App installation's token.
 		config.Credentials, config.Clusters = appCredentials{}, NoClusters{}
 		if config.App.Installation != "" {
 			inCluster := config.App.InClusterConfig
@@ -239,19 +266,49 @@ func New(config Config) *Server {
 }
 
 // Handler is the streamable HTTP handler of the server, at every path.
-// Sessions and listings need no grant, so a person who has not granted the
-// App yet sees the tools; every tool call is refused without one. In App
-// mode every request needs the organization's principal token, listings
-// included: one that does not verify is answered 401 before any tool runs.
+//
+// A person's sessions and listings need no grant, so a person who has not
+// granted the App yet sees the tools; every tool call is refused without
+// one. Every request of the organization's principal needs its token,
+// listings included: one that does not verify is answered 401 before any
+// tool runs. A server of both routes each request by the credential it
+// carries ([principalRequest]): the principal's to the principal's server,
+// any other to the persons', so a request with no credential it proves is
+// a person's without a grant.
 func (s *Server) Handler() http.Handler {
 	h := server.NewStreamableHTTPServer(s.mcp, server.WithHTTPContextFunc(httpContext))
-	if s.app == nil {
+	switch {
+	case s.app != nil:
+		return s.verifyCallers(s.app.Callers, h)
+	case s.principals == nil:
 		return h
 	}
-	return s.verifyCallers(s.app.Callers, h)
+	principals, callers := s.principals.Handler(), s.principals.app.Callers
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if principalRequest(r, callers) {
+			principals.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
-// MCP is the server's MCP server, for in-process clients.
+// principalRequest says whether r, on a server of both callers, is the
+// organization's principal's: its bearer is no GitHub token, it carries no
+// person's grant, and its bearer claims one of the principal clients
+// ([CallerTokens.claimed]). The claim picks the proof alone: the
+// principal's server verifies the token in full, and a person's request,
+// a forwarded Dex token next to a grant included, never reaches the lane.
+func principalRequest(r *http.Request, callers *CallerTokens) bool {
+	bearer := bearerOf(r)
+	if bearer == "" || isGitHubToken(bearer) || len(grantsOf(r)) > 0 {
+		return false
+	}
+	return callers.claimed(bearer)
+}
+
+// MCP is the server's MCP server, for in-process clients: the persons' on
+// a server of both callers.
 func (s *Server) MCP() *server.MCPServer { return s.mcp }
 
 // answer finishes doc with err, the outcome of its command, and returns it as

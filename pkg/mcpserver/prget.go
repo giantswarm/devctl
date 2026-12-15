@@ -16,7 +16,8 @@ import (
 	"github.com/giantswarm/devctl/v8/pkg/githubclient"
 )
 
-// ToolPRGet is the pull request read's name, served in App mode.
+// ToolPRGet is the pull request read's name, served to the organization's
+// principal.
 const ToolPRGet = "pr_get"
 
 // prGetCommand is the command pr_get's document names.
@@ -26,7 +27,7 @@ func prGetTool() mcp.Tool {
 	return mcp.NewTool(ToolPRGet,
 		mcp.WithDescription("Read a pull request without waiting: its state, head, base, draft state, review decision, approvals, changes requested and claim marker. "+
 			"Name exactly one of branch (the newest pull request of that head branch of the repository's owner, whatever its state) and number. "+
-			"Answers devctl's document: verdict listed with the pull request, not_applicable (exit 3) for a branch without one; in App mode _meta[io.giantswarm.devctl/pollAfterMs] says when to read it again."),
+			"Answers devctl's document: verdict listed with the pull request, not_applicable (exit 3) for a branch without one; _meta[io.giantswarm.devctl/pollAfterMs] says when to read it again."),
 		mcp.WithString("repository", mcp.Required(), mcp.Description("The repository, owner/repo.")),
 		mcp.WithString("branch", mcp.Description("The pull request's head branch.")),
 		mcp.WithInteger("number", mcp.Description("The pull request's number.")),
@@ -129,7 +130,7 @@ func (s *Server) runPRGet(ctx context.Context, request mcp.CallToolRequest, doc 
 	return lane, readPullRequest(ctx, sources.Client, owner, repo, branch, number, s.organization(), &doc.PullRequest)
 }
 
-// organization is the App's organization; empty in person mode.
+// organization is the App's organization; empty on the persons' server.
 func (s *Server) organization() string {
 	if s.app == nil {
 		return ""

@@ -27,10 +27,12 @@ import (
 
 const app = "github"
 
-// installed answers the owners the App is installed on, the same for every
-// token, and records the tokens it was asked with.
+// installed answers the owners the App is installed on and the Apps of
+// those installations, the same for every token, and records the tokens it
+// was asked the owners with.
 type installed struct {
 	owners []string
+	apps   []string
 
 	mu     sync.Mutex
 	tokens []string
@@ -42,6 +44,8 @@ func (i *installed) Owners(_ context.Context, token string) ([]string, error) {
 	i.mu.Unlock()
 	return i.owners, nil
 }
+
+func (i *installed) Apps(context.Context, string) ([]string, error) { return i.apps, nil }
 
 // users answer the same caller for every token, or err, and record the
 // tokens they were asked with.
@@ -248,6 +252,41 @@ func TestCallTraced(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(metricWith(t, registry, "alice", "4711", "giantswarm/devctl")); got != 1 {
 		t.Errorf("devctl_mcp_tool_calls_total for the caller and repository = %v, want 1", got)
+	}
+}
+
+// TestGitHubInstallations: a token's installations, their accounts and
+// their Apps' slugs, are read from GET /user/installations once per token
+// within the TTL.
+func TestGitHubInstallations(t *testing.T) {
+	var reads atomic.Int32
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		if r.URL.Path != "/user/installations" || r.Header.Get("Authorization") != "Bearer ghu_person" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "installations": []any{
+			map[string]any{"app_slug": "octo-agents", "account": map[string]any{"login": "octo-org"}},
+			map[string]any{"app_slug": "octo-agents", "account": map[string]any{"login": "user-a"}},
+		}})
+	}))
+	t.Cleanup(gh.Close)
+	g := &mcpserver.GitHubInstallations{BaseURL: gh.URL}
+	ctx := context.Background()
+	owners, err := g.Owners(ctx, "ghu_person")
+	if err != nil || !slices.Equal(owners, []string{"octo-org", "user-a"}) {
+		t.Errorf("owners %v, %v", owners, err)
+	}
+	apps, err := g.Apps(ctx, "ghu_person")
+	if err != nil || !slices.Equal(apps, []string{"octo-agents", "octo-agents"}) {
+		t.Errorf("apps %v, %v", apps, err)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("%d reads, want 1", n)
+	}
+	if _, err := g.Apps(ctx, "ghu_revoked"); agentcli.Exit(err) != agentcli.ExitAuthRequired {
+		t.Errorf("a token GitHub refuses: %v, want auth_required", err)
 	}
 }
 

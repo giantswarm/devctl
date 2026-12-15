@@ -20,7 +20,7 @@ type PRWaitSources struct {
 	GitHub  prwait.GitHub
 	Rate    prwait.RateSource
 	Entries prwait.EntryFinder
-	// Client is the client behind GitHub, which App mode's pr_get,
+	// Client is the client behind GitHub, which the principal's pr_get,
 	// commit_wait and main_status read with too; nil from a test double.
 	Client *githubclient.Client
 }
@@ -51,8 +51,8 @@ type Sources interface {
 // GitHub. The private registry is read anonymously.
 type GitHubSources struct {
 	Endpoints agentcli.Endpoints
-	// NoAuthorization builds the GitHub clients without a token, for App
-	// mode's lane, which authorizes every request itself.
+	// NoAuthorization builds the GitHub clients without a token, for the
+	// principal's lane, which authorizes every request itself.
 	NoAuthorization bool
 }
 
@@ -83,8 +83,8 @@ func (g GitHubSources) ReleasePromote(_ context.Context, token string, transport
 }
 
 // identityApp is a wait's and a merge's identity on the server: a GitHub
-// App's token, the person's of their grant or, in App mode, the workspace
-// App installation's.
+// App's token, the person's of their grant or, for the organization's
+// principal, the workspace App installation's.
 const identityApp = "app"
 
 // IdentitySource is a promotion's identity source on the server: the token
