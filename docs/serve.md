@@ -20,7 +20,7 @@ and [persons](#persons) (`--grant-app`), for whom it acts with their own token o
 | Caller | Its credential | The server acts on GitHub as | Flags |
 |---|---|---|---|
 | An organization's principal | `Authorization: Bearer` its Dex token for devctl's audience (client credentials) | the App's installation, through pro's lane | `--lane`, `--app-…` |
-| A person | their grant, their user access token of the GitHub App (`ghu_…`): `Authorization: Bearer` itself, or `X-Muster-Grant-<app>` next to their forwarded Dex token | the person, with their token | `--grant-app`, `--github-app`, `--installations` |
+| A person | their grant, their user access token of the GitHub App (`ghu_…`): `Authorization: Bearer` itself, [confirmed](#persons) as the App's on every call, or `X-Muster-Grant-<app>` next to their forwarded Dex token | the person, with their token | `--grant-app`, `--github-app`, `--installations` |
 
 `--lane` serves the principal, `--grant-app` persons, and both together serve both from one process. On a server of
 both, a request goes by what it carries:
@@ -387,6 +387,14 @@ in either of two ways the server takes alike:
   person's forwarded Dex token in `Authorization` (`forwardToken`).
 
 The header wins when a request carries both. The server stores no token and runs no sign-in.
+
+A grant sent as the bearer is confirmed at GitHub on every call, whether or not the call names a repository, before
+any other request: it must be a user access token of the App `--github-app` names by its slug (empty is
+`--grant-app`). `GET /user/installations` with it, kept five minutes, lists only the installations of the App the
+token is of; the list must not be empty and every entry's `app_slug` must be that slug, case aside. Anything else is
+`auth_required`, exit 8, its reason naming the App, without `status: grant_required`: the person may hold a grant, of
+another App, and signing in again would not change the token muster sends. The grant in `X-Muster-Grant-<app>` is the
+one muster keeps for that App and is not confirmed this way.
 
 - The grant names the caller: GitHub's user for the token (`GET /user`, kept five minutes), its login and id.
 - No grant, or one GitHub refuses: every tool call, `pr_merge_status` included, is `auth_required` with

@@ -85,8 +85,12 @@ again.
 A person sends their grant: their user access token of the GitHub App
 muster keeps as --grant-app, as the Authorization bearer (ghu_..., the
 MCPServer's spec.auth.grantApp) or in X-Muster-Grant-<app> next to their
-forwarded Dex token (spec.auth.providerApps). The server acts on GitHub as
-the person with it, never through the lane. The token names the caller: GitHub's user for it
+forwarded Dex token (spec.auth.providerApps). A grant sent as the bearer is
+confirmed on every call as a user access token of --github-app, the App's
+slug: GET /user/installations with it, kept five minutes, must list
+installations, each of that App; a token of another App is auth_required
+naming the App. The server acts on GitHub as the person with it, never
+through the lane. The token names the caller: GitHub's user for it
 (GET /user, kept five minutes), whose login and id each call's log line on
 stderr and its metrics at --metrics-address name, with the repository.
 Without the token, or with one GitHub refuses, every tool call is
@@ -162,7 +166,7 @@ func command(config Config) (*cobra.Command, *flag) {
 	c.Flags().BoolVar(&f.ReleasePromote, "release-promote", false, "Also serve release_promote, which cuts stable releases")
 	c.Flags().StringVar(&f.MetricsAddress, "metrics-address", "", "Address to serve /metrics on; empty serves none")
 	c.Flags().StringVar(&f.GrantApp, "grant-app", "", "Serve persons: the provider App in muster whose grant, the person's user access token of the GitHub App, comes as the Authorization bearer or in X-Muster-Grant-<app>; empty serves no person (a person's call is auth_required, or 401 with --lane)")
-	c.Flags().StringVar(&f.GitHubApp, "github-app", "", "The GitHub App behind --grant-app, as refusals name it; empty is --grant-app")
+	c.Flags().StringVar(&f.GitHubApp, "github-app", "", "The slug of the GitHub App behind --grant-app, which a grant sent as the bearer must be a user token of, as refusals name it; empty is --grant-app")
 	c.Flags().StringVar(&f.Installations, "installations", "", "A JSON file of the installations a person's rollout_wait reads as the person, through token exchange at each one's Dex; empty: a person's rollout_wait reaches none")
 	c.Flags().StringVar(&f.Lane, "lane", os.Getenv(prolane.EnvAddress), "Serve the organization's principal: pro's lane on loopback (http://127.0.0.1:8081/), which its every GitHub request goes to; default $"+prolane.EnvAddress+"; empty serves no principal")
 	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "The organization's principal: the organization the server serves, whose principal (--app-caller-clients) it is")

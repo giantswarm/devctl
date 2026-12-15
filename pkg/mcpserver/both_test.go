@@ -28,7 +28,7 @@ import (
 // X-Muster-Grant-<app>: it acts as the person exactly as the header does.
 func TestGrantAsBearer(t *testing.T) {
 	s := &sources{pr: greenHead()}
-	i := &installed{owners: []string{"giantswarm"}}
+	i := &installed{owners: []string{"giantswarm"}, apps: []string{app}}
 	u := &users{caller: alice}
 	c, err := connectAs(t, mcpserver.Config{
 		Credentials: mcpserver.MusterGrant{App: app, Users: u, Installations: i},
@@ -57,6 +57,66 @@ func TestGrantAsBearer(t *testing.T) {
 	}
 }
 
+// TestGrantAsBearerOfTheAppOnly: a grant sent as the bearer is confirmed as
+// a user access token of the App (--github-app, its slug) on every call:
+// GET /user/installations must list some installations, each of the App,
+// case aside. A token of another App is auth_required naming the App, not
+// grant_required, before any client is built or the caller read. The grant
+// in X-Muster-Grant-<app> is muster's of that App and is not confirmed.
+func TestGrantAsBearerOfTheAppOnly(t *testing.T) {
+	const slug = "octo-agents"
+	for name, tt := range map[string]struct {
+		apps    []string
+		headers map[string]string
+		ok      bool
+	}{
+		"the App":              {apps: []string{slug}, ok: true},
+		"the App, in capitals": {apps: []string{"Octo-Agents", "OCTO-AGENTS"}, ok: true},
+		"another App":          {apps: []string{"other-app"}},
+		"the App and another":  {apps: []string{slug, "other-app"}},
+		"no installation":      {apps: nil},
+		"another App's token in the header": {
+			apps: []string{"other-app"}, ok: true,
+			headers: map[string]string{mcpserver.GrantHeaderPrefix + app: "ghu_person"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, u := &sources{pr: greenHead()}, &users{caller: alice}
+			headers := tt.headers
+			if headers == nil {
+				headers = map[string]string{"Authorization": "Bearer ghu_person"}
+			}
+			c, err := connectAs(t, mcpserver.Config{
+				Credentials: mcpserver.MusterGrant{App: app, GitHubApp: slug, Users: u, Installations: &installed{owners: []string{"giantswarm"}, apps: tt.apps}},
+				Sources:     s,
+				Clock:       virtual(),
+			}, headers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, doc := call(t, c, mcpserver.ToolPRWait, prWaitArgs("giantswarm/devctl"), "w")
+			if tt.ok {
+				assertVerdict(t, doc, agentcli.VerdictGreen, agentcli.ExitOK)
+				return
+			}
+			// A call that names no repository is confirmed too.
+			_, status := call(t, c, mcpserver.ToolPRMergeStatus, map[string]any{}, nil)
+			for _, doc := range []map[string]any{doc, status} {
+				assertVerdict(t, doc, agentcli.VerdictAuthRequired, agentcli.ExitAuthRequired)
+				if doc["status"] == mcpserver.StatusGrantRequired {
+					t.Error("a token of another App asks for a grant the person has")
+				}
+				if reason := stringOf(doc["reason"]); !strings.Contains(reason, slug) {
+					t.Errorf("reason %q does not name the App %s", reason, slug)
+				}
+			}
+			if len(s.tokens) != 0 || len(u.tokens) != 0 {
+				t.Errorf("clients built with %v, caller read with %v, want neither", s.tokens, u.tokens)
+			}
+		})
+	}
+}
+
 // TestGitHubTokenReachesNoDex: a person's rollout_wait exchanges their
 // forwarded Dex token only: a grant that came as the bearer leaves the call
 // without one (auth_required, naming why), and no GitHub token is ever sent
@@ -79,7 +139,7 @@ func TestGitHubTokenReachesNoDex(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d, a := &dex{}, &apiServer{}
 			c, err := connectAs(t, mcpserver.Config{
-				Credentials: mcpserver.MusterGrant{App: app, Users: &users{caller: alice}},
+				Credentials: mcpserver.MusterGrant{App: app, Users: &users{caller: alice}, Installations: &installed{owners: []string{"giantswarm"}, apps: []string{app}}},
 				Sources:     &sources{release: release},
 				Clusters:    graveler(t, d, a),
 				Clock:       virtual(),
@@ -108,7 +168,7 @@ func TestGitHubTokenReachesNoDex(t *testing.T) {
 func both(t *testing.T, i *oidcIssuer, lane *fakeLane, s *sources, options ...func(*mcpserver.Config)) string {
 	t.Helper()
 	persons := func(c *mcpserver.Config) {
-		c.Credentials = mcpserver.MusterGrant{App: app, Users: &users{caller: alice}, Installations: &installed{owners: []string{"giantswarm", organization}}}
+		c.Credentials = mcpserver.MusterGrant{App: app, Users: &users{caller: alice}, Installations: &installed{owners: []string{"giantswarm", organization}, apps: []string{app}}}
 		c.Sources = s
 	}
 	return appServer(t, i, lane, false, append([]func(*mcpserver.Config){persons}, options...)...)
