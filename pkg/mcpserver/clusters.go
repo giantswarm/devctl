@@ -236,8 +236,13 @@ func (d *DexExchange) Open(ctx context.Context, name string, wrap func(http.Roun
 	if !ok {
 		return nil, notReached(name, d.names)
 	}
-	subject := callFrom(ctx).bearer
-	if subject == "" {
+	call := callFrom(ctx)
+	subject := call.bearer
+	switch {
+	case subject == "" && call.userToken != "":
+		return nil, agentcli.NewExitError(agentcli.ExitAuthRequired, agentcli.VerdictAuthRequired,
+			"the devctl server reads %s as you with your Dex token, which muster forwards in Authorization next to your grant in %s<app>: this call carried your grant as its bearer and no Dex token", name, GrantHeaderPrefix)
+	case subject == "":
 		return nil, agentcli.NewExitError(agentcli.ExitAuthRequired, agentcli.VerdictAuthRequired,
 			"the devctl server reads %s as you with your Dex token, which muster forwards: none came with this call; sign in to muster again, then call again", name)
 	}

@@ -34,11 +34,11 @@ type Principal struct {
 	Client string
 }
 
-// CallerTokens verify the bearer token of every MCP request in App mode: an
-// ID token of the Dex at Issuer that an organization's principal client got
-// as itself (client credentials) for devctl's audience. The calling
-// organization comes from this token alone, never from an argument, a
-// header or a repository's owner.
+// CallerTokens verify the bearer token of the organization's principal's
+// every MCP request: an ID token of the Dex at Issuer that an organization's
+// principal client got as itself (client credentials) for devctl's
+// audience. The calling organization comes from this token alone, never
+// from an argument, a header or a repository's owner.
 //
 // A token passes when its signature verifies against the issuer's keys
 // (OIDC discovery and its JWKS), iss is Issuer, aud contains Audience, exp
@@ -83,9 +83,31 @@ func (c *CallerTokens) Check() error {
 		missing = append(missing, "the organization")
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("serving App mode needs %s to verify every caller's token", strings.Join(missing, ", "))
+		return fmt.Errorf("serving the organization's principal needs %s to verify every caller's token", strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// claimed says whether raw, unverified, names one of Clients as its azp:
+// the token claims to be the principal's, so it must verify as one. It
+// only picks the proof a request owes: a token that claims and does not
+// verify is refused, and one that does not claim is no principal's.
+func (c *CallerTokens) claimed(raw string) bool {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		AZP string `json:"azp"`
+	}
+	if json.Unmarshal(payload, &claims) != nil || claims.AZP == "" {
+		return false
+	}
+	return slices.Contains(c.Clients, claims.AZP)
 }
 
 // DexClientSubject is the sub Dex gives a client's own token (client

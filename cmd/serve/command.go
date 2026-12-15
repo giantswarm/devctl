@@ -52,40 +52,58 @@ refusals. A pull request merged already answers its merge and its release
 instead of exit 3, so a second call after a lost answer merges nothing.
 pr_merge and release_promote carry no read-only annotation.
 
-The server acts on GitHub as the person who calls it, with their token of
-the GitHub App muster keeps as --grant-app, which muster attaches to every
-call in X-Muster-Grant-<app> (the MCPServer's spec.auth.providerApps). That
-token names the caller: GitHub's user for it (GET /user, kept five minutes),
-whose login and id each call's log line on stderr and its metrics at
---metrics-address name, with the repository. Without the token, or with one
-GitHub refuses, every tool call is auth_required, structured status
-grant_required, which muster answers with the App's sign-in link; a
-repository whose owner the App is not installed on is not_applicable. It holds no CircleCI credential: the waits read CircleCI through the commit statuses it posts to GitHub, and a job the revision's CircleCI configuration runs that has posted none yet, one behind requires:, keeps a wait pending. No rerun and no CircleCI job listing is served. It reads no keychain or credential file, runs no version check
-(the deployment pins the version), writes nothing to disk and ignores
-DEVCTL_TIME_SCALE.
+The server reaches GitHub through its GitHub App only. It holds no CircleCI
+credential: the waits read CircleCI through the commit statuses it posts to
+GitHub, and a job the revision's CircleCI configuration runs that has
+posted none yet, one behind requires:, keeps a wait pending; no rerun and
+no CircleCI job listing is served. It reads no keychain or credential file,
+runs no version check (the deployment pins the version), writes nothing to
+disk and ignores DEVCTL_TIME_SCALE.
 
-rollout_wait reads an installation's management cluster as the person too:
-muster forwards the person's Dex token (forwardToken), which the server
-exchanges at the installation's Dex (RFC 8693, its connector that trusts the
-hub's Dex) for a token the cluster's API accepts, so the cluster answers by
-the person's access. --installations names each installation's API and Dex,
-and the files of the exchange client the hub's muster presents there; the
-server reads no kubeconfig and holds no credential of a cluster. Without a
-forwarded token the call is auth_required; an installation not in the file
-is not_applicable. It never asks Flux to reconcile.
+It serves two kinds of caller at once, each request by the credential it
+proves: an organization's principal with --lane, persons with --grant-app.
+A request with no credential it proves is a person's without a grant when
+the server serves persons, and answered 401 when it serves the principal
+alone.
 
-With --lane the server runs in App mode instead: it acts on GitHub as
-the installation's workspace GitHub App, through pro's lane in the same
-pod, and holds no GitHub credential at all. Every GitHub request goes to the
-lane, which sends it with the App installation's token; no person's token
-is taken. Every MCP request needs a bearer token of --app-caller-issuer for
-the audience --app-caller-audience that one of --app-caller-clients got as
-itself; anything else is answered 401 before any lane request. App mode
-serves pr_get, pr_wait, commit_wait, main_status and release_wait, and lists pr_merge and
-the reservation writes, which refuse while writes are off. --app-installation
-also serves rollout_wait with the local ServiceAccount. The four wait tools
-with timeout 0s answer after one poll. Each observation carries
-_meta[io.giantswarm.devctl/pollAfterMs], the lane's pace for polling it again.`
+An organization's principal sends a bearer token of --app-caller-issuer
+for the audience --app-caller-audience that one of --app-caller-clients got
+as itself. For it the server acts as the App's installation through pro's
+lane in the same pod: every GitHub request goes to the lane, which sends it
+with the installation's token, and the server holds no GitHub credential.
+A request whose bearer names one of those clients (azp), and every request
+when the server serves no person, must carry such a token: anything else
+is answered 401 before any lane request. Its log lines and metrics name it
+client:<id>. It is served pr_get, pr_wait, commit_wait, main_status,
+main_history, release_wait and ci_rerun_status, and with --app-installation
+rollout_wait, which reads that installation with the local ServiceAccount.
+Its writes are off: the write tools are listed and refuse. The four wait
+tools with timeout 0s answer after one poll. Each observation carries
+_meta[io.giantswarm.devctl/pollAfterMs], the lane's pace for polling it
+again.
+
+A person sends their grant: their user access token of the GitHub App
+muster keeps as --grant-app, as the Authorization bearer (ghu_..., the
+MCPServer's spec.auth.grantApp) or in X-Muster-Grant-<app> next to their
+forwarded Dex token (spec.auth.providerApps). The server acts on GitHub as
+the person with it, never through the lane. The token names the caller: GitHub's user for it
+(GET /user, kept five minutes), whose login and id each call's log line on
+stderr and its metrics at --metrics-address name, with the repository.
+Without the token, or with one GitHub refuses, every tool call is
+auth_required, structured status grant_required, which muster answers with
+the App's sign-in link; a repository whose owner the App is not installed
+on is not_applicable.
+
+A person's rollout_wait reads an installation's management cluster as the
+person too: the server exchanges their forwarded Dex token at the
+installation's Dex (RFC 8693, its connector that trusts the hub's Dex) for
+a token the cluster's API accepts, so the cluster answers by the person's
+access. --installations names each installation's API and Dex, and the
+files of the exchange client the hub's muster presents there; the server
+reads no kubeconfig and holds no credential of a cluster. A call without a
+forwarded Dex token, one whose grant came as its bearer included, is
+auth_required; an installation not in the file is not_applicable. It never
+asks Flux to reconcile.`
 
 	// shutdownTimeout bounds the drain of running calls on SIGTERM.
 	shutdownTimeout = 30 * time.Second
@@ -101,10 +119,11 @@ type flag struct {
 	ProgressInterval  time.Duration
 	NoProgressTimeout time.Duration
 	ReleasePromote    bool
-	GrantApp          string
-	GitHubApp         string
-	Installations     string
-	// App mode's.
+	// A person's.
+	GrantApp      string
+	GitHubApp     string
+	Installations string
+	// The organization's principal's.
 	Lane            string
 	AppInstallation string
 	AppOrganization string
@@ -115,6 +134,12 @@ type flag struct {
 }
 
 func New(config Config) (*cobra.Command, error) {
+	c, _ := command(config)
+	return c, nil
+}
+
+// command is the command of config and the flags it parses into.
+func command(config Config) (*cobra.Command, *flag) {
 	if config.Stderr == nil {
 		config.Stderr = os.Stderr
 	}
@@ -136,57 +161,27 @@ func New(config Config) (*cobra.Command, error) {
 	c.Flags().StringVar(&f.Address, "address", ":8080", "Address to listen on")
 	c.Flags().BoolVar(&f.ReleasePromote, "release-promote", false, "Also serve release_promote, which cuts stable releases")
 	c.Flags().StringVar(&f.MetricsAddress, "metrics-address", "", "Address to serve /metrics on; empty serves none")
-	c.Flags().StringVar(&f.GrantApp, "grant-app", "", "The provider App in muster whose grant carries the person's GitHub token (X-Muster-Grant-<app>); empty: every call is auth_required")
+	c.Flags().StringVar(&f.GrantApp, "grant-app", "", "Serve persons: the provider App in muster whose grant, the person's user access token of the GitHub App, comes as the Authorization bearer or in X-Muster-Grant-<app>; empty serves no person (a person's call is auth_required, or 401 with --lane)")
 	c.Flags().StringVar(&f.GitHubApp, "github-app", "", "The GitHub App behind --grant-app, as refusals name it; empty is --grant-app")
-	c.Flags().StringVar(&f.Installations, "installations", "", "A JSON file of the installations rollout_wait reads as the person, through token exchange at each one's Dex; empty: rollout_wait reaches none")
-	c.Flags().StringVar(&f.Lane, "lane", os.Getenv(prolane.EnvAddress), "App mode: pro's lane on loopback (http://127.0.0.1:8081/), which every GitHub request goes to; default $"+prolane.EnvAddress+"; empty: act as the person")
-	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "App mode: the organization the server serves, whose principal (--app-caller-clients) alone may call")
-	c.Flags().StringVar(&f.AppInstallation, "app-installation", os.Getenv("DEVCTL_APP_INSTALLATION"), "App mode: the installation rollout_wait reads with the local ServiceAccount; default $DEVCTL_APP_INSTALLATION; empty disables rollout_wait")
-	c.Flags().StringVar(&f.AppOwner, "app-owner", os.Getenv("PRO_APP_OWNER"), "App mode: the GitHub account of the App's home installation, the one main_status reads when its call names none; default $PRO_APP_OWNER")
-	c.Flags().StringVar(&f.CallerIssuer, "app-caller-issuer", "", "App mode: the Dex issuer of the callers' tokens, whose discovery document and keys verify them")
-	c.Flags().StringVar(&f.CallerAudience, "app-caller-audience", mcpserver.DefaultCallerAudience, "App mode: devctl's own client at the issuer, which a caller's token must name in aud")
-	c.Flags().StringSliceVar(&f.CallerClients, "app-caller-clients", nil, "App mode: the organization's principal clients, comma-separated: a caller's token must be one of them (azp) acting as itself (sub)")
+	c.Flags().StringVar(&f.Installations, "installations", "", "A JSON file of the installations a person's rollout_wait reads as the person, through token exchange at each one's Dex; empty: a person's rollout_wait reaches none")
+	c.Flags().StringVar(&f.Lane, "lane", os.Getenv(prolane.EnvAddress), "Serve the organization's principal: pro's lane on loopback (http://127.0.0.1:8081/), which its every GitHub request goes to; default $"+prolane.EnvAddress+"; empty serves no principal")
+	c.Flags().StringVar(&f.AppOrganization, "app-organization", "", "The organization's principal: the organization the server serves, whose principal (--app-caller-clients) it is")
+	c.Flags().StringVar(&f.AppInstallation, "app-installation", os.Getenv("DEVCTL_APP_INSTALLATION"), "The organization's principal: the installation its rollout_wait reads with the local ServiceAccount; default $DEVCTL_APP_INSTALLATION; empty serves the principal no rollout_wait")
+	c.Flags().StringVar(&f.AppOwner, "app-owner", os.Getenv("PRO_APP_OWNER"), "The organization's principal: the GitHub account of the App's home installation, the one main_status reads when its call names none; default $PRO_APP_OWNER")
+	c.Flags().StringVar(&f.CallerIssuer, "app-caller-issuer", "", "The organization's principal: the Dex issuer of its tokens, whose discovery document and keys verify them")
+	c.Flags().StringVar(&f.CallerAudience, "app-caller-audience", mcpserver.DefaultCallerAudience, "The organization's principal: devctl's own client at the issuer, which its token must name in aud")
+	c.Flags().StringSliceVar(&f.CallerClients, "app-caller-clients", nil, "The organization's principal: its clients, comma-separated: a token must be one of them (azp) acting as itself (sub)")
 	c.Flags().DurationVar(&f.ProgressInterval, "progress-interval", mcpserver.DefaultProgressInterval, "How often a wait sends notifications/progress; below the registered timeout of the gateway in front")
 	c.Flags().DurationVar(&f.NoProgressTimeout, "no-progress-timeout", mcpserver.DefaultNoProgressTimeout, "How long a wait called without a progressToken runs before it answers; below the registered timeout of the gateway in front")
-	return c, nil
+	return c, f
 }
 
 func run(ctx context.Context, stderr io.Writer, f *flag) error {
-	if f.ProgressInterval <= 0 {
-		return fmt.Errorf("--progress-interval must be positive, got %s", f.ProgressInterval)
-	}
-	if f.NoProgressTimeout <= 0 {
-		return fmt.Errorf("--no-progress-timeout must be positive, got %s", f.NoProgressTimeout)
-	}
-	endpoints := agentcli.EndpointsFromEnv()
-	config := mcpserver.Config{
-		Version:           project.Version(),
-		Endpoints:         endpoints,
-		ProgressInterval:  f.ProgressInterval,
-		NoProgressTimeout: f.NoProgressTimeout,
-		ReleasePromote:    f.ReleasePromote,
-		Logger:            slog.New(slog.NewJSONHandler(stderr, nil)),
-	}
-	app, err := appMode(f)
+	config, err := configOf(f)
 	if err != nil {
 		return err
 	}
-	config.App = app
-	if f.GrantApp != "" {
-		config.Credentials = mcpserver.MusterGrant{
-			App:           f.GrantApp,
-			GitHubApp:     f.GitHubApp,
-			Users:         &mcpserver.GitHubUsers{BaseURL: endpoints.GitHubAPIURL},
-			Installations: &mcpserver.GitHubInstallations{BaseURL: endpoints.GitHubAPIURL},
-		}
-	}
-	if f.Installations != "" {
-		clusters, err := mcpserver.ReadInstallations(f.Installations)
-		if err != nil {
-			return err
-		}
-		config.Clusters = clusters
-	}
+	config.Logger = slog.New(slog.NewJSONHandler(stderr, nil))
 	if f.MetricsAddress != "" {
 		registry := prometheus.NewRegistry()
 		metrics, err := mcpserver.NewMetrics(registry)
@@ -211,9 +206,13 @@ func run(ctx context.Context, stderr io.Writer, f *flag) error {
 	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	fmt.Fprintf(stderr, "devctl %s serves MCP at http://%s/mcp\n", project.Version(), listener.Addr())
-	if app != nil {
-		fmt.Fprintf(stderr, "App mode: acting as the GitHub App of %s through pro's lane at %s, for the principal clients %s of %s\n",
-			app.Organization, app.Lane, strings.Join(app.Callers.Clients, ", "), app.Callers.Issuer)
+	if app := config.App; app != nil {
+		fmt.Fprintf(stderr, "serving the principal clients %s of %s for %s, as the GitHub App's installation through pro's lane at %s\n",
+			strings.Join(app.Callers.Clients, ", "), app.Callers.Issuer, app.Organization, app.Lane)
+	}
+	if f.GrantApp != "" {
+		fmt.Fprintf(stderr, "serving persons with their grant of the GitHub App %s, the Authorization bearer or %s%s\n",
+			gitHubApp(f), mcpserver.GrantHeaderPrefix, f.GrantApp)
 	}
 
 	served := make(chan error, 1)
@@ -234,23 +233,64 @@ func run(ctx context.Context, stderr io.Writer, f *flag) error {
 	return nil
 }
 
-// appMode is the App mode the flags name; nil without --lane, which
-// the other App-mode flags then must not be set without.
-func appMode(f *flag) (*mcpserver.AppMode, error) {
+// configOf is the server's configuration the flags name, without its
+// logger and metrics: the organization's principal with --lane, persons with
+// --grant-app, both with both.
+func configOf(f *flag) (mcpserver.Config, error) {
+	if f.ProgressInterval <= 0 {
+		return mcpserver.Config{}, fmt.Errorf("--progress-interval must be positive, got %s", f.ProgressInterval)
+	}
+	if f.NoProgressTimeout <= 0 {
+		return mcpserver.Config{}, fmt.Errorf("--no-progress-timeout must be positive, got %s", f.NoProgressTimeout)
+	}
+	endpoints := agentcli.EndpointsFromEnv()
+	config := mcpserver.Config{
+		Version:           project.Version(),
+		Endpoints:         endpoints,
+		ProgressInterval:  f.ProgressInterval,
+		NoProgressTimeout: f.NoProgressTimeout,
+		ReleasePromote:    f.ReleasePromote,
+	}
+	app, err := principal(f)
+	if err != nil {
+		return mcpserver.Config{}, err
+	}
+	config.App = app
+	if f.GrantApp != "" {
+		config.Credentials = mcpserver.MusterGrant{
+			App:           f.GrantApp,
+			GitHubApp:     f.GitHubApp,
+			Users:         &mcpserver.GitHubUsers{BaseURL: endpoints.GitHubAPIURL},
+			Installations: &mcpserver.GitHubInstallations{BaseURL: endpoints.GitHubAPIURL},
+		}
+	}
+	if f.Installations != "" {
+		clusters, err := mcpserver.ReadInstallations(f.Installations)
+		if err != nil {
+			return mcpserver.Config{}, err
+		}
+		config.Clusters = clusters
+	}
+	return config, nil
+}
+
+// principal is the organization's principal the flags serve; nil without
+// --lane, which its other flags then must not be set without. A person's
+// --installations needs --grant-app when --lane is set: without it the
+// server serves the principal alone, whose rollout_wait is
+// --app-installation's.
+func principal(f *flag) (*mcpserver.AppMode, error) {
 	if f.Lane == "" {
 		if f.AppInstallation != "" {
 			return nil, errors.New("--app-installation requires --lane")
 		}
 		if f.AppOrganization != "" || f.CallerIssuer != "" || len(f.CallerClients) > 0 {
-			return nil, errors.New("--app-organization, --app-caller-issuer and --app-caller-clients are App mode's, which --lane turns on")
+			return nil, errors.New("--app-organization, --app-caller-issuer and --app-caller-clients serve the organization's principal, which --lane turns on")
 		}
 		return nil, nil
 	}
-	switch {
-	case f.GrantApp != "":
-		return nil, errors.New("--lane acts as the workspace GitHub App, and --grant-app as the person: name one")
-	case f.Installations != "":
-		return nil, errors.New("--installations is rollout_wait's, which reads a cluster as the person: use --app-installation in App mode")
+	if f.Installations != "" && f.GrantApp == "" {
+		return nil, errors.New("--installations is a person's rollout_wait, and without --grant-app this server serves the organization's principal alone: set --grant-app, or --app-installation for the principal's rollout_wait")
 	}
 	lane, err := prolane.ParseAddress(f.Lane)
 	if err != nil {
@@ -272,6 +312,14 @@ func appMode(f *flag) (*mcpserver.AppMode, error) {
 		return nil, fmt.Errorf("%w: set --app-organization, --app-caller-issuer and --app-caller-clients", err)
 	}
 	return app, nil
+}
+
+// gitHubApp is the GitHub App a person's grant is of, as the flags name it.
+func gitHubApp(f *flag) string {
+	if f.GitHubApp != "" {
+		return f.GitHubApp
+	}
+	return f.GrantApp
 }
 
 // serveMetrics serves registry's metrics at /metrics on address until the

@@ -20,8 +20,8 @@ import (
 // caller: one without a grant, or one refused as usage.
 const Anonymous = "anonymous"
 
-// principalLogin is the login an App-mode call's logs and metrics name: the
-// organization's principal client, client:<id>.
+// principalLogin is the login the logs and metrics of the organization's
+// principal's call name: its client, client:<id>.
 func principalLogin(client string) string { return "client:" + client }
 
 // Metrics are the server's call metrics, labelled with the tool, the
@@ -59,11 +59,20 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 	return m, nil
 }
 
-// httpContext puts the person's grants and Dex token muster attached, and in
-// App mode the principal the verified token names, into a call's context.
+// httpContext puts what muster attached into a call's context: a person's
+// grants, their grant sent as the bearer or their forwarded Dex token, and
+// the principal a verified token names. A bearer that is one of GitHub's
+// tokens is never taken for a Dex token, so it never reaches a Dex.
 func httpContext(ctx context.Context, r *http.Request) context.Context {
 	principal, _ := principalFrom(r.Context())
-	return context.WithValue(ctx, requestKey{}, callRequest{grants: grantsOf(r), bearer: bearerOf(r), principal: principal})
+	request := callRequest{grants: grantsOf(r), principal: principal}
+	switch bearer := bearerOf(r); {
+	case strings.HasPrefix(bearer, UserTokenPrefix):
+		request.userToken = bearer
+	case !isGitHubToken(bearer):
+		request.bearer = bearer
+	}
+	return context.WithValue(ctx, requestKey{}, request)
 }
 
 type requestKey struct{}
@@ -71,6 +80,7 @@ type requestKey struct{}
 // callRequest is what a call's HTTP request carries for it.
 type callRequest struct {
 	grants    map[string]string
+	userToken string
 	bearer    string
 	principal Principal
 }
@@ -83,13 +93,12 @@ func (s *Server) observe(next server.ToolHandlerFunc) server.ToolHandlerFunc {
 	return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		repository := request.GetString("repository", "")
 		r, _ := ctx.Value(requestKey{}).(callRequest)
-		c := &call{grants: r.grants, bearer: r.bearer}
+		c := &call{grants: r.grants, userToken: r.userToken, bearer: r.bearer}
 		if owner, _, ok := strings.Cut(repository, "/"); ok {
 			c.owner = owner
 		}
 		if r.principal.Client != "" {
-			// App mode: the organization's principal client, as muster
-			// names it.
+			// The organization's principal client, as muster names it.
 			c.caller = Caller{Login: principalLogin(r.principal.Client)}
 		}
 		started := time.Now()

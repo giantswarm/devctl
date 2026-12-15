@@ -223,8 +223,8 @@ its newest run. Once every run finished, a run with conclusion `failure`, `timed
 `startup_failure` is eligible. By default GitHub reruns the failed jobs and their dependents. Set `fromFailed` to
 `false` to rerun the whole workflow. A workflow whose newest attempt is a rerun still running or started within
 the past hour is not rerun again: its attempt goes into the handle, so a repeated call answers what the first one
-started. In person mode this uses the person's GitHub token, which needs Actions write access. App mode lists the
-write and refuses it while writes are off.
+started. A person's call uses the person's GitHub token, which needs Actions write access. The organization's
+principal is listed the write and refused it while its writes are off.
 
 | Verdict (exit) | Result |
 |---|---|
@@ -232,11 +232,11 @@ write and refuses it while writes are off.
 | `pending` (2) | A run of the commit is still queued or in progress, and none of its workflows was rerun within the past hour. Call again once it finished. |
 | `timeout` (2) | GitHub's rate limit refused the rerun. Call again after the reset. |
 | `not_applicable` (3) | No failed Actions run is eligible. Failed external checks appear in `skipped`. For CircleCI, use `devctl ci rerun` with the CircleCI workflow ID. |
-| `refused` (5) | GitHub refused every rerun, or App-mode writes are off. |
+| `refused` (5) | GitHub refused every rerun, or the principal's writes are off. |
 
-Pass `repository` and the returned `handle` to `ci_rerun_status` in either server mode. Each call reads
+Pass `repository` and the returned `handle` to `ci_rerun_status`, as a person or the principal. Each call reads
 the recorded attempts once. The response carries `repository`, `sha`, and `runs` with `id`, `name`,
 `attempt`, `status`, `conclusion` and `url`. While any attempt is unfinished the verdict is `pending` (2).
 Once all finish, success, neutral and skipped conclusions count as `green` (0). Any other conclusion
 makes the result `red` (1). An invalid handle or one from another repository returns `refused` (7).
-App-mode reads go through the lane and return the next polling interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.
+The principal's reads go through the lane and return the next polling interval in `_meta["io.giantswarm.devctl/pollAfterMs"]`.

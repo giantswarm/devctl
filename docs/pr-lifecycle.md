@@ -1,8 +1,8 @@
 # Pull request lifecycle
 
 The four commands emit a single JSON document with devctl's envelope. Each has an MCP tool with the same outcomes.
-Person mode uses the caller's GitHub token. App mode lists the tools and their arguments, and refuses calls with exit 5
-before contacting GitHub.
+A person's call uses the person's GitHub token. The organization's principal is listed the tools and their arguments,
+and its calls are refused with exit 5 before contacting GitHub.
 
 | Command | MCP tool | Success |
 |---|---|---|

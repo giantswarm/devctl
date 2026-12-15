@@ -21,12 +21,13 @@ const (
 	metaPollAfterMsKey  = "io.giantswarm.devctl/pollAfterMs"
 )
 
-// AppMode is devctl serve acting as the installation's workspace GitHub App
-// for one organization, without any GitHub credential of its own: every
-// GitHub request goes to pro's lane, which sends it with the App
-// installation's token, and every MCP request carries the organization's
-// principal token, which Callers verify. Writes are off: the write tools are listed with their write
-// annotations, so a caller can tell them from the reads, and refuse to run.
+// AppMode is devctl serve serving one organization's principal as the
+// installation's workspace GitHub App, without any GitHub credential of its
+// own: every GitHub request of the principal's goes to pro's lane, which
+// sends it with the App installation's token, and every MCP request of the
+// principal's carries its token, which Callers verify. The principal's
+// writes are off: the write tools are listed with their write annotations,
+// so a caller can tell them from the reads, and refuse to run.
 type AppMode struct {
 	// Lane is the lane's address, from [prolane.ParseAddress]: the
 	// GitHub REST root, and GraphQL at <Lane>graphql.
@@ -48,19 +49,19 @@ type AppMode struct {
 	LaneClient *http.Client
 }
 
-// Check says whether the App mode is complete.
+// Check says whether the principal's configuration is complete.
 func (a *AppMode) Check() error {
 	switch {
 	case a.Installation != "" && !installationName.MatchString(a.Installation):
 		return fmt.Errorf("--app-installation %q is not an installation name", a.Installation)
 	case a.Lane == nil:
-		return errors.New("serving App mode needs pro's lane address")
+		return errors.New("serving the organization's principal needs pro's lane address")
 	case a.Callers == nil:
-		return errors.New("serving App mode needs the callers' token verification")
+		return errors.New("serving the organization's principal needs the callers' token verification")
 	case a.Organization == "":
-		return errors.New("serving App mode needs the App's organization")
+		return errors.New("serving the organization's principal needs the App's organization")
 	case a.Callers.Organization != a.Organization:
-		return fmt.Errorf("the callers of App mode stand for %q, not the App's organization %q", a.Callers.Organization, a.Organization)
+		return fmt.Errorf("the principal clients stand for %q, not the App's organization %q", a.Callers.Organization, a.Organization)
 	}
 	return a.Callers.Check()
 }
@@ -69,7 +70,7 @@ func (a *AppMode) lane() prolane.Lane {
 	return prolane.Lane{URL: a.Lane, Client: a.LaneClient}
 }
 
-// appCredentials are App mode's: no token, the lane authorizes every
+// appCredentials are the principal's: no token, the lane authorizes every
 // request, and the caller was verified before the call.
 type appCredentials struct{}
 
@@ -80,8 +81,9 @@ func (appCredentials) GitHubToken(context.Context) (string, error) { return "", 
 // answer its report: the slowest pace of a blocking wait.
 const FallbackNextPoll = time.Minute
 
-// laneCall is an App-mode call's way to the lane: the transport its GitHub
-// requests go through and the key its observations are reported under.
+// laneCall is the principal's call's way to the lane: the transport its
+// GitHub requests go through and the key its observations are reported
+// under.
 type laneCall struct {
 	transport  *prolane.Transport
 	owner      string
@@ -89,9 +91,10 @@ type laneCall struct {
 	singlePoll bool
 }
 
-// laneCall is the lane of a call on owner's repositories in App mode, at
-// the priority the call's _meta names; nil in person mode. subject identifies the
-// observation it reports. A blocking wait reports only if the lane refuses a read.
+// laneCall is the lane of the principal's call on owner's repositories, at
+// the priority the call's _meta names; nil on the persons' server. subject
+// identifies the observation it reports. A blocking wait reports only if the
+// lane refuses a read.
 func (s *Server) laneCall(request mcp.CallToolRequest, owner, subject string, singlePoll bool) (*laneCall, error) {
 	if s.app == nil {
 		return nil, nil
@@ -117,8 +120,8 @@ func (s *Server) laneCall(request mcp.CallToolRequest, owner, subject string, si
 	}, nil
 }
 
-// base is the transport under a call's retries: the lane in App mode, nil
-// (http.DefaultTransport) in person mode.
+// base is the transport under a call's retries: the lane for the
+// principal, nil (http.DefaultTransport) for a person.
 func (f *laneCall) base() http.RoundTripper {
 	if f == nil {
 		return nil
@@ -131,12 +134,12 @@ func (f *laneCall) retrying(clock agentcli.Clock, progress *agentcli.Progress, w
 	return &agentcli.Retrying{Base: f.base(), Clock: clock, Progress: progress, Warn: warn}
 }
 
-// meta is the _meta of an App-mode call's result: the GitHub request cost
+// meta is the _meta of the principal's call's result: the GitHub request cost
 // and the delay before polling an observation again, under devctl's namespace.
 // An observation reports its poll to the lane, which answers its pace; a
 // lane that refused the poll for a while (429) answers that while; one
 // that does not answer the report leaves FallbackNextPoll and a warning.
-// It is nil in person mode.
+// It is nil for a person's call.
 func (s *Server) meta(ctx context.Context, f *laneCall, outcome error, warn func(string)) map[string]any {
 	if f == nil {
 		return nil
@@ -180,16 +183,17 @@ func withMeta(result *mcp.CallToolResult, meta map[string]any) *mcp.CallToolResu
 	return result
 }
 
-// writesOffReason starts the reason of every write refused in App mode.
+// writesOffReason starts the reason of every write of the principal's
+// refused.
 const writesOffReason = "Writes are off"
 
-// writesOff is the handler of a write tool in App mode: an MCP error with
+// writesOff is the handler of the principal's write tool: an MCP error with
 // devctl's document, refused (exit 5), before any GitHub request.
 func writesOff(command string) server.ToolHandlerFunc {
 	return func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		doc := agentcli.NewEnvelope(command, time.Now())
 		result, err := answer(&doc, agentcli.VerdictGreen, agentcli.NewExitError(agentcli.ExitRefused, agentcli.VerdictRefused,
-			"%s: this devctl server acts as the workspace GitHub App, whose writes are not enabled; devctl %s made no GitHub request", writesOffReason, command))
+			"%s: this devctl server acts for the organization's principal as the workspace GitHub App, whose writes are not enabled; devctl %s made no GitHub request", writesOffReason, command))
 		if result != nil {
 			result.IsError = true
 		}
@@ -197,20 +201,20 @@ func writesOff(command string) server.ToolHandlerFunc {
 	}
 }
 
-// listedWrite is tool, a write, as App mode lists it: refused while writes
-// are off, which its description says.
+// listedWrite is tool, a write, as the principal's server lists it: refused
+// while writes are off, which its description says.
 func listedWrite(tool mcp.Tool) mcp.Tool {
-	tool.Description += " " + writesOffReason + " on this devctl server, which acts as the workspace GitHub App: a call is refused (exit 5) and makes no GitHub request."
+	tool.Description += " " + writesOffReason + " for the organization's principal, for which this devctl server acts as the workspace GitHub App: a call is refused (exit 5) and makes no GitHub request."
 	return tool
 }
 
-// listedRead describes the outcome shared by every App-mode read.
+// listedRead describes the outcome shared by every read of the principal's.
 func listedRead(tool mcp.Tool) mcp.Tool {
 	tool.Description += " If pro's lane refuses a read, the verdict is unavailable (exit 15), or pending (exit 2) for a wait's single poll the busy lane defers (429). The reason carries the lane's refusal code and message. Poll again after _meta[io.giantswarm.devctl/pollAfterMs]."
 	return tool
 }
 
-// addAppTools registers App mode's tools: the reads served through the
+// addAppTools registers the principal's tools: the reads served through the
 // lane, and the writes, listed and refused.
 func (s *Server) addAppTools(releasePromote bool) {
 	s.mcp.AddTool(listedRead(prGetTool()), s.prGet)

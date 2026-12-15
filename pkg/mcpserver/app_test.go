@@ -313,6 +313,8 @@ func TestAppModeRefusesCallers(t *testing.T) {
 		})),
 		"a person through the principal client": sign(t, i.key, with(func(c map[string]any) { c["sub"] = "CgVhbGljZRIGZ2l0aHVi" })),
 		"not a token":                           "not-a-jwt",
+		// A server that serves no person takes no person's grant.
+		"a person's grant as the bearer": "ghu_person",
 	}
 	lane := &fakeLane{routes: pendingHead()}
 	serverURL := appServer(t, i, lane, false)

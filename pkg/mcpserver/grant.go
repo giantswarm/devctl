@@ -17,15 +17,37 @@ import (
 // (spec.auth.providerApps) the person granted.
 const GrantHeaderPrefix = "X-Muster-Grant-" //nolint:gosec // G101: a header name, not a credential
 
+// UserTokenPrefix starts a GitHub App's user access token: the person's
+// grant, which muster may send as the Authorization bearer itself
+// (spec.auth.grantApp) instead of in X-Muster-Grant-<app>.
+const UserTokenPrefix = "ghu_" //nolint:gosec // G101: a token prefix, not a credential
+
+// gitHubTokenPrefixes start GitHub's tokens: a user's of an App, a personal
+// one, an OAuth App's, an installation's and a refresh token.
+var gitHubTokenPrefixes = []string{UserTokenPrefix, "ghp_", "github_pat_", "gho_", "ghs_", "ghr_"}
+
+// isGitHubToken says whether token is one of GitHub's: never a Dex token,
+// so never verified as a principal's or exchanged at an installation's Dex.
+func isGitHubToken(token string) bool {
+	for _, prefix := range gitHubTokenPrefixes {
+		if strings.HasPrefix(token, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // StatusGrantRequired is the structuredContent status of a result that
 // needs the person's grant of the Apps it names in "apps": muster answers it
 // auth_required with each App's sign-in link (authUrl).
 const StatusGrantRequired = "grant_required"
 
 // MusterGrant is the person's token of the GitHub App muster keeps as App:
-// muster attaches it to every call the person granted it for. The token
-// names the caller: a call without one GitHub accepts is refused. The
-// server stores no token and runs no sign-in.
+// muster attaches it to every call the person granted it for, in
+// X-Muster-Grant-<App> next to the person's forwarded Dex token, or as the
+// Authorization bearer itself (a user access token, ghu_…). The token names
+// the caller: a call without one GitHub accepts is refused. The server
+// stores no token and runs no sign-in.
 type MusterGrant struct {
 	// App is the provider App's name in muster, the header's suffix.
 	App string
@@ -46,6 +68,9 @@ type MusterGrant struct {
 func (g MusterGrant) GitHubToken(ctx context.Context) (string, error) {
 	call := callFrom(ctx)
 	token := call.grants[textproto.CanonicalMIMEHeaderKey(GrantHeaderPrefix+g.App)]
+	if token == "" {
+		token = call.userToken
+	}
 	if token == "" {
 		call.grantRequired = g.App
 		return "", agentcli.NewExitError(agentcli.ExitAuthRequired, agentcli.VerdictAuthRequired,
@@ -134,11 +159,13 @@ func (g *GitHubInstallations) read(ctx context.Context, token string) ([]string,
 }
 
 // call is what the server learns about one tool call on its way: the
-// person's grants muster attached, the person's Dex token muster forwarded,
-// the repository's owner, the caller their grant names, and the App whose
-// grant the call lacked.
+// person's grants muster attached, the person's grant muster sent as the
+// bearer instead (userToken), the person's Dex token muster forwarded
+// (bearer), the repository's owner, the caller their grant names, and the
+// App whose grant the call lacked.
 type call struct {
 	grants        map[string]string
+	userToken     string
 	bearer        string
 	owner         string
 	caller        Caller
@@ -155,8 +182,9 @@ func callFrom(ctx context.Context) *call {
 	return &call{}
 }
 
-// bearerOf is the token r carries in Authorization: the person's Dex token
-// muster forwards (forwardToken).
+// bearerOf is the token r carries in Authorization: the organization's
+// principal's, a person's grant (a user access token of the App), or the
+// person's Dex token muster forwards (forwardToken) next to their grant.
 func bearerOf(r *http.Request) string {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
