@@ -537,8 +537,7 @@ func Test_Golden(t *testing.T) {
 // Test_GitIgnoredAuthorsAlwaysPresent verifies every generated config lists
 // the authors of our own that commit onto a Renovate branch: the
 // giantswarm-release App, which pushes what the generated workflows
-// (helm-docs-regen, update-chart, sync-from-upstream) produce, taylorbot, which
-// did so before it in repositories whose workflows are not regenerated yet, and
+// (helm-docs-regen, update-chart, sync-from-upstream) produce, and
 // the marge sweep's App, which writes a bot PR's changelog entry. Renovate keeps rebasing and autoclosing a branch they
 // pushed to only while it is told to ignore them. It is unconditional: a repo
 // that neither touches never sees a commit by those authors, so the entries
@@ -563,7 +562,6 @@ func Test_GitIgnoredAuthorsAlwaysPresent(t *testing.T) {
 		}
 		want := []string{
 			"342014845+giantswarm-release[bot]@users.noreply.github.com",
-			"dev@giantswarm.io",
 			"329428426+giantswarm-marge[bot]@users.noreply.github.com",
 		}
 		if !slices.Equal(parsed.GitIgnoredAuthors, want) {
