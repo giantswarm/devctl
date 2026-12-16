@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -125,6 +126,11 @@ func (w *Waiter) failedJobs(ctx context.Context, owner, repo string, h *head, e 
 	for _, workflow := range e.failedWorkflows {
 		jobs = append(jobs, logs.CircleCIWorkflow(ctx, owner, repo, h.circleci, workflow.id, workflow.name, workflow.url)...)
 	}
+	if w.circleciLogs != nil {
+		for _, status := range e.failedCircleStatuses {
+			jobs = append(jobs, logs.CircleCIStatus(ctx, owner, repo, w.circleciLogs, status.GetContext(), status.GetTargetURL()))
+		}
+	}
 	return jobs
 }
 
@@ -133,11 +139,16 @@ type JobLogs interface {
 	JobLog(ctx context.Context, owner, repo string, jobID int64) (io.ReadCloser, error)
 }
 
+// CircleCIStepOutputs reads the output of a CircleCI job's failed steps.
+type CircleCIStepOutputs interface {
+	FailedStepsOutput(ctx context.Context, org, repo string, number int64) (string, error)
+}
+
 // CircleCIJobs lists the jobs of a CircleCI workflow and reads the output of
 // a job's failed steps.
 type CircleCIJobs interface {
 	ListWorkflowJobs(ctx context.Context, workflowID string) ([]circleciclient.Job, error)
-	FailedStepsOutput(ctx context.Context, org, repo string, number int64) (string, error)
+	CircleCIStepOutputs
 }
 
 // LogReader reads the requested lines of failed jobs' logs for the commands that wait
@@ -187,7 +198,7 @@ func (r LogReader) CircleCIWorkflow(ctx context.Context, owner, repo string, cli
 
 // CircleCIJob is the failed CircleCI job number with the tail of its failed
 // steps' output.
-func (r LogReader) CircleCIJob(ctx context.Context, owner, repo string, client CircleCIJobs, number int64, name, url string) FailedJob {
+func (r LogReader) CircleCIJob(ctx context.Context, owner, repo string, client CircleCIStepOutputs, number int64, name, url string) FailedJob {
 	job := FailedJob{Name: name, Source: SourceCircleCI, URL: url}
 	output, err := client.FailedStepsOutput(ctx, owner, repo, number)
 	if err == nil {
@@ -197,6 +208,58 @@ func (r LogReader) CircleCIJob(ctx context.Context, owner, repo string, client C
 		job.LogError = err.Error()
 	}
 	return job
+}
+
+// CircleCIStatus is the CircleCI job a failed commit status of owner/repo
+// links, named by the status's context (name), with the tail of its failed
+// steps' output.
+func (r LogReader) CircleCIStatus(ctx context.Context, owner, repo string, client CircleCIJobs, name, target string) FailedJob {
+	number, err := statusJobNumber(ctx, owner, repo, client, target)
+	if err != nil {
+		return FailedJob{Name: name, Source: SourceCircleCI, URL: target, LogError: err.Error()}
+	}
+	return r.CircleCIJob(ctx, owner, repo, client, number, name, target)
+}
+
+// statusJobNumber is the number of the job of owner/repo a CircleCI status's
+// target URL links: read off the job page an OAuth status links
+// (https://circleci.com/gh/<owner>/<repo>/<number>), looked up among the
+// workflow's jobs for the one a GitHub App status links
+// (https://app.circleci.com/workflow/<workflow id>/job/<job id>).
+func statusJobNumber(ctx context.Context, owner, repo string, client CircleCIJobs, target string) (int64, error) {
+	if t, ok := circleciclient.ParseStatusTarget(target); ok && t.Job > 0 {
+		if !strings.EqualFold(t.Org, owner) || !strings.EqualFold(t.Repo, repo) {
+			return 0, fmt.Errorf("the status links job %d of %s/%s, not of %s/%s", t.Job, t.Org, t.Repo, owner, repo)
+		}
+		return t.Job, nil
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return 0, fmt.Errorf("the status links no CircleCI job")
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if u.Host != "app.circleci.com" || len(parts) != 4 || parts[0] != "workflow" || parts[2] != "job" {
+		return 0, fmt.Errorf("the status links no CircleCI job")
+	}
+	workflowID, jobID := parts[1], parts[3]
+	jobs, err := client.ListWorkflowJobs(ctx, workflowID)
+	if err != nil {
+		return 0, err
+	}
+	for _, job := range jobs {
+		if job.ID != jobID {
+			continue
+		}
+		slug := strings.Split(job.ProjectSlug, "/")
+		if len(slug) != 3 || slug[0] != "gh" && slug[0] != "github" || !strings.EqualFold(slug[1], owner) || !strings.EqualFold(slug[2], repo) {
+			return 0, fmt.Errorf("the status links a job of the project %q, not of %s/%s", job.ProjectSlug, owner, repo)
+		}
+		if job.JobNumber == 0 {
+			return 0, fmt.Errorf("job %s of workflow %s has not started: it has no number yet", jobID, workflowID)
+		}
+		return job.JobNumber, nil
+	}
+	return 0, fmt.Errorf("workflow %s has no job %s", workflowID, jobID)
 }
 
 // actionsError marks the line GitHub Actions logs a failed step's end with

@@ -290,13 +290,15 @@ func WorkflowFinished(status string) bool { return WorkflowSucceeded(status) || 
 // a job that has not started, and so are StartedAt (zero) and, while the job
 // runs, StoppedAt.
 type Job struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	Type      string    `json:"type"`
-	JobNumber int64     `json:"job_number"`
-	StartedAt time.Time `json:"started_at"`
-	StoppedAt time.Time `json:"stopped_at"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Type      string `json:"type"`
+	JobNumber int64  `json:"job_number"`
+	// ProjectSlug is the job's project, gh/<owner>/<repo>.
+	ProjectSlug string    `json:"project_slug"`
+	StartedAt   time.Time `json:"started_at"`
+	StoppedAt   time.Time `json:"stopped_at"`
 }
 
 // JobFailed says whether a job status is a terminal failure.

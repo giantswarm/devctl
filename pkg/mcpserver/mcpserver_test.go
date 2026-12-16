@@ -21,6 +21,7 @@ import (
 	"github.com/giantswarm/devctl/v8/pkg/mcpserver"
 	"github.com/giantswarm/devctl/v8/pkg/prmerge"
 	"github.com/giantswarm/devctl/v8/pkg/prmerge/prmergetest"
+	"github.com/giantswarm/devctl/v8/pkg/prwait"
 	"github.com/giantswarm/devctl/v8/pkg/prwait/prwaittest"
 	"github.com/giantswarm/devctl/v8/pkg/releasepromote"
 	"github.com/giantswarm/devctl/v8/pkg/releasewait"
@@ -40,6 +41,7 @@ type sources struct {
 	policy  prmerge.Policy
 	release *releasewait.Sources
 	promote *releasepromote.Sources
+	logs    prwait.CircleCIJobs
 
 	mu     sync.Mutex
 	tokens []string
@@ -49,14 +51,14 @@ func (s *sources) PRWait(_ context.Context, token string, _ http.RoundTripper) (
 	s.mu.Lock()
 	s.tokens = append(s.tokens, token)
 	s.mu.Unlock()
-	return mcpserver.PRWaitSources{GitHub: s.pr}, nil
+	return mcpserver.PRWaitSources{GitHub: s.pr, CircleCILogs: s.logs}, nil
 }
 
 func (s *sources) PRMerge(_ context.Context, token string, _ http.RoundTripper) (mcpserver.PRMergeSources, error) {
 	s.mu.Lock()
 	s.tokens = append(s.tokens, token)
 	s.mu.Unlock()
-	return mcpserver.PRMergeSources{GitHub: s.merge, Policy: s.policy}, nil
+	return mcpserver.PRMergeSources{GitHub: s.merge, Policy: s.policy, CircleCILogs: s.logs}, nil
 }
 
 func (s *sources) ReleasePromote(_ context.Context, token string, _ http.RoundTripper) (*releasepromote.Sources, error) {

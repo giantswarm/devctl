@@ -2,12 +2,14 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/sirupsen/logrus"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
+	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
 	"github.com/giantswarm/devctl/v8/pkg/githubclient"
 	"github.com/giantswarm/devctl/v8/pkg/prmerge"
 	"github.com/giantswarm/devctl/v8/pkg/prwait"
@@ -23,6 +25,9 @@ type PRWaitSources struct {
 	// Client is the client behind GitHub, which the principal's pr_get,
 	// commit_wait and main_status read with too; nil from a test double.
 	Client *githubclient.Client
+	// CircleCILogs finds the CircleCI jobs red commit statuses link and
+	// reads their failed steps, for failedLog; nil reads none.
+	CircleCILogs prwait.CircleCIJobs
 }
 
 // PRMergeSources are what a merge reads and writes, its release wait
@@ -34,6 +39,8 @@ type PRMergeSources struct {
 	// Policy is the repository's opt-out; nil reads the team files through
 	// GitHub, a *githubclient.Client.
 	Policy prmerge.Policy
+	// CircleCILogs is PRWaitSources.CircleCILogs.
+	CircleCILogs prwait.CircleCIJobs
 }
 
 // Sources build the clients of one call from the person's token; the
@@ -46,9 +53,10 @@ type Sources interface {
 }
 
 // GitHubSources are the clients of GitHub and the registries at Endpoints.
-// They hold no CircleCI client: the server has no CircleCI credential, so a
-// pull request's CircleCI state is the commit statuses CircleCI posts to
-// GitHub. The private registry is read anonymously.
+// The server has no CircleCI credential, so a pull request's CircleCI state
+// is the commit statuses CircleCI posts to GitHub, and a failed job's log is
+// read anonymously: a public project's alone. The private registry is read
+// anonymously.
 type GitHubSources struct {
 	Endpoints agentcli.Endpoints
 	// NoAuthorization builds the GitHub clients without a token, for the
@@ -62,7 +70,11 @@ func (g GitHubSources) PRWait(_ context.Context, token string, transport http.Ro
 	if err != nil {
 		return PRWaitSources{}, err
 	}
-	return PRWaitSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}, Client: github}, nil
+	logs, err := g.circleCILogs()
+	if err != nil {
+		return PRWaitSources{}, err
+	}
+	return PRWaitSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}, Client: github, CircleCILogs: logs}, nil
 }
 
 // PRMerge implements [Sources].
@@ -71,7 +83,48 @@ func (g GitHubSources) PRMerge(_ context.Context, token string, transport http.R
 	if err != nil {
 		return PRMergeSources{}, err
 	}
-	return PRMergeSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}}, nil
+	logs, err := g.circleCILogs()
+	if err != nil {
+		return PRMergeSources{}, err
+	}
+	return PRMergeSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}, CircleCILogs: logs}, nil
+}
+
+// circleCILogs is an anonymous CircleCI client. It sends through the
+// default transport, never a call's: the principal's lane is GitHub's.
+func (g GitHubSources) circleCILogs() (prwait.CircleCIJobs, error) {
+	client, err := circleciclient.New(circleciclient.Config{
+		Anonymous: true,
+		BaseURL:   circleciclient.BaseURLFromAPIURL(g.Endpoints.CircleCIAPIURL),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return anonymousCircleCI{client}, nil
+}
+
+// anonymousCircleCI says why CircleCI hides a job: it shows a private
+// project's jobs to a token alone.
+type anonymousCircleCI struct {
+	client *circleciclient.Client
+}
+
+// ListWorkflowJobs implements [prwait.CircleCIJobs].
+func (a anonymousCircleCI) ListWorkflowJobs(ctx context.Context, workflowID string) ([]circleciclient.Job, error) {
+	jobs, err := a.client.ListWorkflowJobs(ctx, workflowID)
+	if circleciclient.IsNotFound(err) {
+		return nil, fmt.Errorf("CircleCI shows workflow %s to a token alone, and this server holds none: a private project's logs are unreadable here", workflowID)
+	}
+	return jobs, err
+}
+
+// FailedStepsOutput implements [prwait.CircleCIJobs].
+func (a anonymousCircleCI) FailedStepsOutput(ctx context.Context, org, repo string, number int64) (string, error) {
+	output, err := a.client.FailedStepsOutput(ctx, org, repo, number)
+	if circleciclient.IsNotFound(err) {
+		return "", fmt.Errorf("CircleCI shows job %d of %s/%s to a token alone, and this server holds none: a private project's logs are unreadable here", number, org, repo)
+	}
+	return output, err
 }
 
 // ReleasePromote implements [Sources]: the person's token, never renewed.

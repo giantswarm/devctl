@@ -37,6 +37,8 @@ func prMergeTool(noProgress time.Duration) mcp.Tool {
 		mcp.WithString("method", mcp.Enum(string(githubclient.MergeSquash), string(githubclient.MergeRebase)), mcp.Description("squash or rebase; default squash, rebase on a fork line.")),
 		mcp.WithBoolean("updateBranch", mcp.Description("Update a head behind its base and wait for its checks again, instead of exit 3.")),
 		mcp.WithArray("acceptRed", mcp.WithStringItems(), mcp.Description(prmerge.AcceptRedHelp())),
+		mcp.WithBoolean("failedLog", mcp.Description(failedLogDescription)),
+		mcp.WithInteger("failedLogLines", mcp.Description(failedLogLinesDescription)),
 		writes(true),
 	)
 }
@@ -69,6 +71,7 @@ type mergeCall struct {
 	method         githubclient.MergeMethod
 	updateBranch   bool
 	acceptRed      []string
+	failedLogLines int
 	progressToken  mcp.ProgressToken
 }
 
@@ -100,6 +103,9 @@ func checkMerge(request mcp.CallToolRequest, doc *prmerge.Document) (mergeCall, 
 	}
 	c.updateBranch = request.GetBool("updateBranch", false)
 	c.acceptRed = request.GetStringSlice("acceptRed", nil)
+	if c.failedLogLines, err = failedLogLinesOf(request); err != nil {
+		return c, err
+	}
 	c.progressToken = progressToken(request)
 	return c, nil
 }
@@ -172,6 +178,8 @@ func (s *Server) runPRMerge(ctx context.Context, request mcp.CallToolRequest, do
 				Entries: sources.Entries,
 				// The server holds no CircleCI credential.
 				CircleCIFromStatuses: true,
+				CircleCILogs:         sources.CircleCILogs,
+				FailedLogLines:       c.failedLogLines,
 				Clock:                s.clock,
 				Progress:             progress,
 				Timeout:              c.timeout,
