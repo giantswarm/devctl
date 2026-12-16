@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-github/v93/github"
 
@@ -117,12 +118,19 @@ func TestPRWaitFailedLog(t *testing.T) {
 	}
 }
 
-// TestPRWaitFailedLogLinesNegative is a usage error.
-func TestPRWaitFailedLogLinesNegative(t *testing.T) {
-	s := &sources{pr: &prwaittest.GitHub{Heads: []prwaittest.Head{nancyRed()}}}
-	c, _ := connect(t, mcpserver.Config{Credentials: person("ghu_person"), Sources: s, Clock: virtual()})
-	_, doc := call(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "failedLog": true, "failedLogLines": -1}, "wait-1")
-	assertVerdict(t, doc, agentcli.VerdictUsage, agentcli.ExitUsage)
+// TestFailedLogLinesOutOfRange: failedLogLines outside 1 to
+// MaxFailedLogLines is a usage error; the full log stays the CLI's.
+func TestFailedLogLinesOutOfRange(t *testing.T) {
+	for _, tool := range []string{mcpserver.ToolPRWait, mcpserver.ToolPRMerge} {
+		for _, lines := range []int{-1, 0, mcpserver.MaxFailedLogLines + 1} {
+			t.Run(fmt.Sprintf("%s %d", tool, lines), func(t *testing.T) {
+				s := &sources{pr: &prwaittest.GitHub{Heads: []prwaittest.Head{nancyRed()}}}
+				c, _ := connect(t, mcpserver.Config{Credentials: person("ghu_person"), Sources: s, Clock: virtual()})
+				_, doc := call(t, c, tool, map[string]any{"repository": "giantswarm/devctl", "number": 7, "failedLog": true, "failedLogLines": lines}, "wait-1")
+				assertVerdict(t, doc, agentcli.VerdictUsage, agentcli.ExitUsage)
+			})
+		}
+	}
 }
 
 // TestPRMergeFailedLog: a red head is not merged, and with failedLog its
@@ -198,5 +206,41 @@ func TestGitHubSourcesCircleCILogs(t *testing.T) {
 				t.Errorf("private job: want an error naming a private project, got %v", err)
 			}
 		})
+	}
+}
+
+// blockingLogs answer only once the call's context ends.
+type blockingLogs struct{}
+
+func (blockingLogs) ListWorkflowJobs(ctx context.Context, _ string) ([]circleciclient.Job, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (blockingLogs) FailedStepsOutput(ctx context.Context, _, _ string, _ int64) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// TestPRWaitFailedLogWithinNoProgressTimeout: a log that does not come back
+// leaves a call without a progressToken answering red within the
+// no-progress timeout, the job carrying a logError.
+func TestPRWaitFailedLogWithinNoProgressTimeout(t *testing.T) {
+	s := &sources{pr: &prwaittest.GitHub{Heads: []prwaittest.Head{nancyRed()}}, logs: blockingLogs{}}
+	// At scale 0.01 the poll's own sleeps take milliseconds, and the
+	// no-progress timeout, below agentcli.MinScaledTimeout, is real time.
+	const noProgress = time.Second
+	clock := agentcli.NewClock(0.01, nil)
+	c, _ := connect(t, mcpserver.Config{Credentials: person("ghu_person"), Sources: s, Clock: &clock, NoProgressTimeout: noProgress})
+
+	start := time.Now()
+	_, doc := call(t, c, mcpserver.ToolPRWait, map[string]any{"repository": "giantswarm/devctl", "number": 7, "failedLog": true}, nil)
+	if took := time.Since(start); took > noProgress+time.Second {
+		t.Errorf("the call took %s", took)
+	}
+	assertVerdict(t, doc, agentcli.VerdictRed, agentcli.ExitRed)
+	jobs, _ := doc["failedJobs"].([]any)
+	if len(jobs) != 1 || jobs[0].(map[string]any)["logError"] == nil {
+		t.Errorf("failedJobs: %v, want the job with a logError", doc["failedJobs"])
 	}
 }

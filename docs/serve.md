@@ -50,7 +50,7 @@ A person is served these tools; the principal's are [listed below](#the-principa
 | `pr_ready` | [`devctl pr ready`](pr-lifecycle.md) | `repository`, `number` | no |
 | `pr_close` | [`devctl pr close`](pr-lifecycle.md) | `repository`, `number`, `keepBranch`, `comment` | no |
 | `pr_revert` | [`devctl pr revert`](pr-lifecycle.md) | `repository`, `commit`, `branch` | no |
-| `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout`, `failedLog`, `failedLogLines` (default 50) | yes |
+| `pr_wait` | [`devctl pr wait`](pr-wait.md) | `repository` (owner/repo), `number`, `timeout`, `failedLog`, `failedLogLines` (1 to 500, default 50) | yes |
 | `pr_merge` | [`devctl pr merge`](pr-merge.md) | `repository`, `number`, `timeout`, `releaseTimeout`, `noReleaseWait`, `method` (squash or rebase), `updateBranch`, `acceptRed`, `failedLog`, `failedLogLines` | no |
 | `pr_merge_status` | [`devctl pr merge status`](pr-merge.md) | `handle` (empty lists every merge) | yes |
 | `ci_rerun` | [GitHub Actions retry](ci.md#retrying-github-actions-through-mcp) | `repository`, `sha`, `fromFailed` (default true) | no |
@@ -437,11 +437,16 @@ out naming the missing tag-pipeline verification. Use `devctl release wait` with
 CircleCI login to verify that pipeline and its release assets.
 
 With `failedLog`, a red `pr_wait` or `pr_merge` answers `failedJobs[{name, source, url, logTail, logError}]`, as
-`devctl pr wait --failed-log` does, and `failedLogLines` (default 50; 0 for all) is `--failed-log-lines`. A green or
-pending head reads no log. A GitHub Actions job's log is read with the call's GitHub token. A CircleCI job is the one a
+`devctl pr wait --failed-log` does, and `failedLogLines` is `--failed-log-lines`: 1 to 500, default 50. A green or
+pending head reads no log. The server keeps each line up to 4 KiB and, of a CircleCI job, the last MiB of its failed
+steps' output; a marker names the bytes cut. The full log stays the CLI's (`--failed-log-lines 0`). The logs are read
+within the call's time, so a call without a `progressToken` still answers within `--no-progress-timeout`; a log not read
+by then carries a `logError`. A GitHub Actions job's log is read with the call's GitHub token. A CircleCI job is the one a
 failed `ci/circleci: <job>` status links (`https://circleci.com/gh/<owner>/<repo>/<job>`), named by that context; the
 output of its failed steps is read from CircleCI's API without a token. CircleCI answers that for a public project
-alone, so a private project's job carries a `logError` instead of its tail.
+alone, so a private project's job carries a `logError` instead of its tail. So does a job of a project CircleCI set up
+through its GitHub App, whose slug is `circleci/<org id>/<project id>` rather than `gh/<owner>/<repo>`: the server
+cannot tell it belongs to the repository, and CircleCI's job output API names jobs by `github/<owner>/<repo>`.
 
 The CircleCI operations behind `devctl pr rerun`, `devctl ci jobs`, `devctl release rerun` and the failed-log tails of
 private projects require the CLI's CircleCI login. The MCP tool `ci_rerun` retries GitHub Actions only. For a failed

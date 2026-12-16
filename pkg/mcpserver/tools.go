@@ -120,8 +120,13 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 const (
 	failedLogDescription = "On a red verdict, read the log of each failed GitHub Actions job and of each CircleCI job a failed commit status links, once, into failedJobs[].logTail; a green or pending head reads no log. " +
 		"CircleCI logs are read without a token, a public project's alone: a private project's job carries logError instead. Default false."
-	failedLogLinesDescription = "How many lines of each failed job's log failedLog keeps; 0 keeps the full Actions log or all failed-step output on CircleCI. Default 50."
+	failedLogLinesDescription = "How many lines of each failed job's log failedLog keeps, 1 to 500, each line up to 4 KiB. Default 50."
 )
+
+// MaxFailedLogLines is the most lines of a failed job's log a call keeps:
+// the server holds every tail of a call in memory, and the full log stays
+// the CLI's (devctl pr wait --failed-log --failed-log-lines 0).
+const MaxFailedLogLines = 500
 
 // failedLogLinesOf is the prwait.Config.FailedLogLines of the call's
 // failedLog and failedLogLines, as --failed-log and --failed-log-lines.
@@ -130,11 +135,9 @@ func failedLogLinesOf(request mcp.CallToolRequest) (int, error) {
 		return 0, nil
 	}
 	lines := request.GetInt("failedLogLines", prwait.DefaultFailedLogLines)
-	switch {
-	case lines < 0:
-		return 0, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage, "failedLogLines must not be negative, got %d", lines)
-	case lines == 0:
-		return prwait.FullFailedLogLines, nil
+	if lines < 1 || lines > MaxFailedLogLines {
+		return 0, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage,
+			"failedLogLines must be 1 to %d, got %d; the full log is devctl pr wait --failed-log --failed-log-lines 0's", MaxFailedLogLines, lines)
 	}
 	return lines, nil
 }

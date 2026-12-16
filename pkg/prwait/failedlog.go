@@ -287,8 +287,12 @@ func tailLines(r io.Reader, n int, until string) (string, error) {
 	var tail, untilTail, lead, first []string
 	count, untilEnd, firstStart := 0, 0, -1
 	reader := bufio.NewReader(r)
+	limit := maxLineBytes
+	if n == FullFailedLogLines {
+		limit = 0
+	}
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := readLine(reader, limit)
 		if line != "" {
 			line = stripControls(line)
 			count++
@@ -329,6 +333,34 @@ func tailLines(r io.Reader, n int, until string) (string, error) {
 		tail, end = untilTail, untilEnd
 	}
 	return joinFirstFailure(first, firstStart, tail, end-len(tail)), nil
+}
+
+// maxLineBytes is how much of one line a tail keeps: a tail of n lines
+// stays small whatever a job printed.
+const maxLineBytes = 4096
+
+// readLine reads the next line of r as ReadString('\n') does, keeping at
+// most limit bytes of it (0 keeps all) and naming how many it cut.
+func readLine(r *bufio.Reader, limit int) (string, error) {
+	if limit <= 0 {
+		return r.ReadString('\n')
+	}
+	var line []byte
+	total := 0
+	for {
+		chunk, err := r.ReadSlice('\n')
+		total += len(chunk)
+		if keep := limit - len(line); keep > 0 {
+			line = append(line, chunk[:min(keep, len(chunk))]...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if cut := total - len(line); cut > 0 {
+			return fmt.Sprintf("%s [... %d bytes cut]", strings.ToValidUTF8(string(line), ""), cut), err
+		}
+		return string(line), err
+	}
 }
 
 // joinFirstFailure joins the tail of a log, whose first line is line

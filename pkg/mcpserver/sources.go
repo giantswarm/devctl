@@ -90,12 +90,17 @@ func (g GitHubSources) PRMerge(_ context.Context, token string, transport http.R
 	return PRMergeSources{GitHub: github, Rate: conditional, Entries: releasewait.TeamFileEntries{GitHub: github.GitHub()}, CircleCILogs: logs}, nil
 }
 
+// MaxCircleCIOutputBytes is how much of a CircleCI job's failed-step output
+// the server keeps, its end, before it takes the tail.
+const MaxCircleCIOutputBytes = 1 << 20
+
 // circleCILogs is an anonymous CircleCI client. It sends through the
 // default transport, never a call's: the principal's lane is GitHub's.
 func (g GitHubSources) circleCILogs() (prwait.CircleCIJobs, error) {
 	client, err := circleciclient.New(circleciclient.Config{
-		Anonymous: true,
-		BaseURL:   circleciclient.BaseURLFromAPIURL(g.Endpoints.CircleCIAPIURL),
+		Anonymous:      true,
+		BaseURL:        circleciclient.BaseURLFromAPIURL(g.Endpoints.CircleCIAPIURL),
+		MaxOutputBytes: MaxCircleCIOutputBytes,
 	})
 	if err != nil {
 		return nil, err
