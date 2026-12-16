@@ -40,10 +40,13 @@ func prWaitTool(noProgress time.Duration) mcp.Tool {
 		mcp.WithDescription("Wait until a pull request's head is green, red, or cannot become green as it is, in one call: devctl pr wait. "+
 			progressDescription(noProgress)+
 			"With timeout 0s it answers after one poll instead. "+
+			"With failedLog, a red verdict also reads why: failedJobs[{name, source, url, logTail, logError}] carry the end of each failed job's log. "+
 			"Answers devctl's document: verdict green, red, timeout, pending, not_applicable, required_missing, approval_required, no_checks or auth_required, and its exitCode."),
 		mcp.WithString("repository", mcp.Required(), mcp.Description("The repository, owner/repo.")),
 		mcp.WithInteger("number", mcp.Required(), mcp.Description("The pull request's number.")),
 		mcp.WithString("timeout", mcp.Description(singlePollDescription(noProgress))),
+		mcp.WithBoolean("failedLog", mcp.Description(failedLogDescription)),
+		mcp.WithInteger("failedLogLines", mcp.Description(failedLogLinesDescription)),
 		readOnly(),
 	)
 }
@@ -72,6 +75,10 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 	if err != nil {
 		return nil, err
 	}
+	failedLogLines, err := failedLogLinesOf(request)
+	if err != nil {
+		return nil, err
+	}
 	subject := fmt.Sprintf("%s/%s#%d", owner, repo, number)
 	lane, err := s.laneCall(request, owner, subject, single)
 	if err != nil {
@@ -93,6 +100,8 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 			Entries: sources.Entries,
 			// The server holds no CircleCI credential.
 			CircleCIFromStatuses: true,
+			CircleCILogs:         sources.CircleCILogs,
+			FailedLogLines:       failedLogLines,
 			Clock:                s.clock,
 			Progress:             progress,
 			Timeout:              timeout,
@@ -105,6 +114,32 @@ func (s *Server) runPRWait(ctx context.Context, request mcp.CallToolRequest, doc
 		doc.Take(result)
 		return err
 	})
+}
+
+// What failedLog and failedLogLines do, in pr_wait and pr_merge.
+const (
+	failedLogDescription = "On a red verdict, read the log of each failed GitHub Actions job and of each CircleCI job a failed commit status links, once, into failedJobs[].logTail; a green or pending head reads no log. " +
+		"CircleCI logs are read without a token, a public project's alone: a private project's job carries logError instead. Default false."
+	failedLogLinesDescription = "How many lines of each failed job's log failedLog keeps, 1 to 500, each line up to 4 KiB. Default 50."
+)
+
+// MaxFailedLogLines is the most lines of a failed job's log a call keeps:
+// the server holds every tail of a call in memory, and the full log stays
+// the CLI's (devctl pr wait --failed-log --failed-log-lines 0).
+const MaxFailedLogLines = 500
+
+// failedLogLinesOf is the prwait.Config.FailedLogLines of the call's
+// failedLog and failedLogLines, as --failed-log and --failed-log-lines.
+func failedLogLinesOf(request mcp.CallToolRequest) (int, error) {
+	if !request.GetBool("failedLog", false) {
+		return 0, nil
+	}
+	lines := request.GetInt("failedLogLines", prwait.DefaultFailedLogLines)
+	if lines < 1 || lines > MaxFailedLogLines {
+		return 0, agentcli.NewExitError(agentcli.ExitUsage, agentcli.VerdictUsage,
+			"failedLogLines must be 1 to %d, got %d; the full log is devctl pr wait --failed-log --failed-log-lines 0's", MaxFailedLogLines, lines)
+	}
+	return lines, nil
 }
 
 // waitTimeoutOf is the timeout of a wait tool's call and whether it is a

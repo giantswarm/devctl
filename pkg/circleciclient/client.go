@@ -61,6 +61,9 @@ type Config struct {
 	Transport http.RoundTripper
 	// Logger receives one debug line per request; nil discards.
 	Logger *logrus.Logger
+	// MaxOutputBytes is how much of a job's failed steps' output
+	// FailedStepsOutput keeps, its end; zero keeps all of it.
+	MaxOutputBytes int
 }
 
 // Client calls the CircleCI API.
@@ -70,6 +73,7 @@ type Client struct {
 	baseURL          string
 	http             *http.Client
 	logger           *logrus.Logger
+	maxOutputBytes   int
 }
 
 // New returns a Client for config.
@@ -111,6 +115,7 @@ func New(config Config) (*Client, error) {
 		baseURL:          strings.TrimRight(baseURL, "/"),
 		http:             httpClient,
 		logger:           logger,
+		maxOutputBytes:   config.MaxOutputBytes,
 	}, nil
 }
 
@@ -290,13 +295,15 @@ func WorkflowFinished(status string) bool { return WorkflowSucceeded(status) || 
 // a job that has not started, and so are StartedAt (zero) and, while the job
 // runs, StoppedAt.
 type Job struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Status    string    `json:"status"`
-	Type      string    `json:"type"`
-	JobNumber int64     `json:"job_number"`
-	StartedAt time.Time `json:"started_at"`
-	StoppedAt time.Time `json:"stopped_at"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Type      string `json:"type"`
+	JobNumber int64  `json:"job_number"`
+	// ProjectSlug is the job's project, gh/<owner>/<repo>.
+	ProjectSlug string    `json:"project_slug"`
+	StartedAt   time.Time `json:"started_at"`
+	StoppedAt   time.Time `json:"stopped_at"`
 }
 
 // JobFailed says whether a job status is a terminal failure.
@@ -455,7 +462,7 @@ func (c *Client) FailedStepsOutput(ctx context.Context, org, repo string, number
 	if err := c.readPublicJob(ctx, fmt.Sprintf("%s/%d", c.v1Project(org, repo), number), &job); err != nil {
 		return "", microerror.Mask(err)
 	}
-	var out strings.Builder
+	out := tailBuffer{max: c.maxOutputBytes}
 	for _, step := range job.Steps {
 		for _, action := range step.Actions {
 			if !action.Failed || action.OutputURL == "" {
@@ -467,6 +474,43 @@ func (c *Client) FailedStepsOutput(ctx context.Context, org, repo string, number
 		}
 	}
 	return out.String(), nil
+}
+
+// tailBuffer keeps the last max bytes written to it, all of them for a max
+// of zero.
+type tailBuffer struct {
+	max int
+	buf []byte
+	cut int
+}
+
+func (b *tailBuffer) WriteString(s string) (int, error) {
+	b.buf = append(b.buf, s...)
+	if b.max > 0 && len(b.buf) > 2*b.max {
+		b.trim()
+	}
+	return len(s), nil
+}
+
+func (b *tailBuffer) trim() {
+	if over := len(b.buf) - b.max; b.max > 0 && over > 0 {
+		b.cut += over
+		b.buf = append(b.buf[:0], b.buf[over:]...)
+	}
+}
+
+// String is the kept output; once its start was cut, a marker leads it in
+// place of the cut lines, the partial first line included.
+func (b *tailBuffer) String() string {
+	b.trim()
+	if b.cut == 0 {
+		return string(b.buf)
+	}
+	kept, cut := b.buf, b.cut
+	if i := bytes.IndexByte(kept, '\n'); i >= 0 {
+		kept, cut = kept[i+1:], cut+i+1
+	}
+	return fmt.Sprintf("[... %d bytes cut ...]\n%s", cut, kept)
 }
 
 // readPublicJob retries a job read once without the token when CircleCI
@@ -483,8 +527,9 @@ func (c *Client) readPublicJob(ctx context.Context, path string, out any) error 
 	return microerror.Mask(err)
 }
 
-// stepOutput appends the messages of one step's output to out.
-func (c *Client) stepOutput(ctx context.Context, outputURL string, out *strings.Builder) error {
+// stepOutput appends the messages of one step's output to out, one message
+// at a time.
+func (c *Client) stepOutput(ctx context.Context, outputURL string, out io.StringWriter) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, outputURL, nil)
 	if err != nil {
 		return microerror.Mask(err)
@@ -497,14 +542,18 @@ func (c *Client) stepOutput(ctx context.Context, outputURL string, out *strings.
 	if resp.StatusCode != http.StatusOK {
 		return microerror.Maskf(apiError, "step output: HTTP %d", resp.StatusCode)
 	}
-	var messages []struct {
-		Message string `json:"message"`
+	decoder := json.NewDecoder(resp.Body)
+	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+		return microerror.Maskf(apiError, "step output: invalid JSON answer: want an array, got %v (%v)", token, err)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&messages); err != nil {
-		return microerror.Maskf(apiError, "step output: invalid JSON answer: %v", err)
-	}
-	for _, m := range messages {
-		out.WriteString(m.Message)
+	for decoder.More() {
+		var m struct {
+			Message string `json:"message"`
+		}
+		if err := decoder.Decode(&m); err != nil {
+			return microerror.Maskf(apiError, "step output: invalid JSON answer: %v", err)
+		}
+		_, _ = out.WriteString(m.Message)
 	}
 	return nil
 }

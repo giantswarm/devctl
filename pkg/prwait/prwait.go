@@ -129,6 +129,10 @@ type Config struct {
 	// Result.FailedJobs. A green or pending head reads no log.
 	// FullFailedLogLines keeps the full log; zero reads no log.
 	FailedLogLines int
+	// CircleCILogs reads, for FailedLogLines, the jobs that the red CircleCI
+	// commit statuses of a head link when CircleCI's API is not read for it
+	// (CircleCIFromStatuses). nil reads no such job's log.
+	CircleCILogs CircleCIJobs
 	// AcceptRed are check names whose failure does not make the verdict
 	// red: a failed check run, status or CircleCI workflow of one of these
 	// names is recorded in Result.AcceptedRed with a warning instead. A
@@ -153,6 +157,8 @@ type Waiter struct {
 	singlePoll   bool
 	// failedLogLines is Config.FailedLogLines.
 	failedLogLines int
+	// circleciLogs is Config.CircleCILogs.
+	circleciLogs CircleCIJobs
 	// acceptRed is Config.AcceptRed as a set; nil without it.
 	acceptRed map[string]bool
 }
@@ -194,6 +200,7 @@ func New(config Config) (*Waiter, error) {
 		singlePoll:   config.SinglePoll,
 		// The tail is read only after a red verdict.
 		failedLogLines: config.FailedLogLines,
+		circleciLogs:   config.CircleCILogs,
 		acceptRed:      acceptRed,
 	}, nil
 }

@@ -156,6 +156,9 @@ type evaluation struct {
 	// --failed-log reads.
 	failedActionsJobs []actionsJob
 	failedWorkflows   []failedWorkflow
+	// failedCircleStatuses are, when CircleCI's API is not read for the
+	// head, its red commit statuses, whose target URLs name the jobs.
+	failedCircleStatuses []*github.RepoStatus
 	// unfinished names everything the head still waits for, in the words the
 	// document uses at a timeout.
 	unfinished []string
@@ -346,6 +349,9 @@ func evaluate(s snapshot) *evaluation {
 			check.Conclusion = state
 			e.red = append(e.red, fmt.Sprintf("status %s is %s", name, state))
 			e.requiredRed = e.requiredRed || check.Required
+			if s.circleci == nil && strings.HasPrefix(name, circleStatusPrefix) {
+				e.failedCircleStatuses = append(e.failedCircleStatuses, status)
+			}
 		}
 		e.checks = append(e.checks, check)
 	}

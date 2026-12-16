@@ -18,6 +18,7 @@ import (
 
 	"github.com/giantswarm/devctl/v8/e2e/mock/sequence"
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"
+	"github.com/giantswarm/devctl/v8/pkg/circleciclient"
 )
 
 // blobs serves what a log redirect points at: path to body.
@@ -92,6 +93,62 @@ func Test_Wait_failedLogReadsEachFailedJobOnce(t *testing.T) {
 	PrintFailedJobs(&printed, result.FailedJobs)
 	if !strings.Contains(printed.String(), "failed job lint (https://github.com/o/r/actions/runs/1/job/7):\n2026-10-01T10:00:01Z two\n") {
 		t.Errorf("stderr:\n%s", printed.String())
+	}
+}
+
+func Test_Wait_failedLogReadsTheJobsOfRedCircleCIStatuses(t *testing.T) {
+	// CircleCI's API is not read for the head: its red statuses link the
+	// jobs, whose logs Config.CircleCILogs reads.
+	blob := blobs(t, map[string]string{"/circleci/nancy": `[{"message":"pkg:golang/k8s.io/client-go@v0.37.1 [CVE-2026-126533]\r\nexit status 1\r\n"}]`})
+	gh := gitHubGreen()
+	gh[statPath] = []sequence.Response{body(map[string]any{"state": "failure", "total_count": 7, "statuses": []any{
+		map[string]any{"context": "ci/circleci: go-build", "state": "failure", "target_url": "https://circleci.com/gh/o/r/77?utm_campaign=vcs-integration-link", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "ci/circleci: nancy", "state": "failure", "target_url": "https://app.circleci.com/workflow/wf1/job/j-nancy", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "ci/circleci: moved", "state": "failure", "target_url": "https://app.circleci.com/workflow/wf1/job/j-moved", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "ci/circleci: gone", "state": "failure", "target_url": "https://app.circleci.com/workflow/wf1/job/j-gone", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "ci/circleci: lint", "state": "error", "target_url": "https://example.com/lint", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "ci/circleci: other", "state": "failure", "target_url": "https://circleci.com/gh/elsewhere/r/5", "updated_at": "2026-09-21T10:00:00Z"},
+		map[string]any{"context": "deploy", "state": "failure", "target_url": "https://ci/deploy", "updated_at": "2026-09-21T10:00:00Z"},
+	}})}
+	nancySteps := body(map[string]any{"steps": []any{
+		map[string]any{"name": "nancy", "actions": []any{map[string]any{"failed": true, "output_url": blob.URL + "/circleci/nancy"}}},
+	}})
+	cc := sequence.Routes{
+		"GET /api/v1.1/project/github/o/r/77": {nancySteps},
+		"GET /api/v1.1/project/github/o/r/78": {nancySteps},
+		"GET /api/v2/workflow/wf1/job": {body(map[string]any{"items": []any{
+			map[string]any{"id": "j-nancy", "name": "nancy", "status": "failed", "type": "build", "job_number": 78, "project_slug": "gh/o/r"},
+			map[string]any{"id": "j-moved", "name": "moved", "status": "failed", "type": "build", "job_number": 79, "project_slug": "gh/o/elsewhere"},
+		}})},
+	}
+	h := start(t, gh, cc, false, 2*time.Minute)
+	logs, err := circleciclient.New(circleciclient.Config{Anonymous: true, BaseURL: h.circleci.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waiter.failedLogLines, h.waiter.circleciLogs = 50, logs
+
+	result, err := h.waiter.Wait(context.Background(), "o", "r", 42)
+	if exitCode(err) != agentcli.ExitRed {
+		t.Fatalf("want exit 1, got %d %v", exitCode(err), err)
+	}
+	want := []FailedJob{
+		{Name: "ci/circleci: go-build", Source: SourceCircleCI, URL: "https://circleci.com/gh/o/r/77?utm_campaign=vcs-integration-link", LogTail: "pkg:golang/k8s.io/client-go@v0.37.1 [CVE-2026-126533]\nexit status 1"},
+		{Name: "ci/circleci: gone", Source: SourceCircleCI, URL: "https://app.circleci.com/workflow/wf1/job/j-gone", LogError: "workflow wf1 has no job j-gone"},
+		{Name: "ci/circleci: lint", Source: SourceCircleCI, URL: "https://example.com/lint", LogError: "the status links no CircleCI job"},
+		{Name: "ci/circleci: moved", Source: SourceCircleCI, URL: "https://app.circleci.com/workflow/wf1/job/j-moved", LogError: `the status links a job of the project "gh/o/elsewhere", not of o/r`},
+		{Name: "ci/circleci: nancy", Source: SourceCircleCI, URL: "https://app.circleci.com/workflow/wf1/job/j-nancy", LogTail: "pkg:golang/k8s.io/client-go@v0.37.1 [CVE-2026-126533]\nexit status 1"},
+		{Name: "ci/circleci: other", Source: SourceCircleCI, URL: "https://circleci.com/gh/elsewhere/r/5", LogError: "the status links job 5 of elsewhere/r, not of o/r"},
+	}
+	if diff := cmp.Diff(want, result.FailedJobs); diff != "" {
+		t.Errorf("failedJobs:\n%s", diff)
+	}
+
+	// Without a reader the statuses' jobs are not named.
+	h = start(t, gh, cc, false, 2*time.Minute)
+	h.waiter.failedLogLines = 50
+	if result, _ := h.waiter.Wait(context.Background(), "o", "r", 42); len(result.FailedJobs) != 0 {
+		t.Errorf("want no failedJobs without CircleCILogs, got %+v", result.FailedJobs)
 	}
 }
 
@@ -182,26 +239,29 @@ func Test_tailLines(t *testing.T) {
 		until string
 		want  string
 	}{
-		"fewer lines than n":        {in: "a\nb\n", n: 5, want: "a\nb"},
-		"exactly n":                 {in: "a\nb\nc", n: 3, want: "a\nb\nc"},
-		"more lines than n":         {in: "a\nb\nc\nd\ne\n", n: 2, want: "d\ne"},
-		"empty":                     {in: "", n: 3, want: ""},
-		"escapes and CRs gone":      {in: "\x1b[1;32mok\x1b[0m\r\n", n: 1, want: "ok"},
-		"OSC 52 gone whole":         {in: "a\x1b]52;c;ZWNobyBwd25lZA==\x07b\n", n: 1, want: "ab"},
-		"OSC 8 keeps its text":      {in: "\x1b]8;;https://evil.example\x1b\\docs\x1b]8;;\x1b\\\n", n: 1, want: "docs"},
-		"DCS gone whole":            {in: "a\x1bP1$r0m\x1b\\b\n", n: 1, want: "ab"},
-		"unterminated OSC":          {in: "a\x1b]0;title\nb\n", n: 2, want: "a\nb"},
-		"bare ESC":                  {in: "a\x1bb\x1b\n", n: 1, want: "a"},
-		"charset designation":       {in: "a\x1b(Bb\n", n: 1, want: "ab"},
-		"C0 controls":               {in: "a\x07\x08\x00b\rc\x7f\n", n: 1, want: "abc"},
-		"C1 controls":               {in: "a\u009b31mb\u009d0;t\u009cc\u0090q\u009cd\u0085e\n", n: 1, want: "abcde"},
-		"bidi controls":             {in: "a\u202eb\u2066c\u2069\u200fd\n", n: 1, want: "abcd"},
-		"tab and UTF-8 survive":     {in: "ok\tgrüße ✓ 日本 🐝 👩\u200d💻\n", n: 1, want: "ok\tgrüße ✓ 日本 🐝 👩\u200d💻"},
-		"ends at the last until":    {in: "a\n##[error]x\nb\n##[error]exit 1\ncleanup\n", n: 2, until: "##[error]", want: "##[error]x\nb\n##[error]exit 1"},
-		"until absent":              {in: "a\nb\nc\n", n: 2, until: "##[error]", want: "b\nc"},
-		"full log includes cleanup": {in: "setup\n##[error]failed\ncleanup\n", n: FullFailedLogLines, until: "##[error]", want: "setup\n##[error]failed\ncleanup"},
-		"full log strips controls":  {in: "\x1b[31ma\x1b[0m\r\n\n\tb\u202ec", n: FullFailedLogLines, want: "a\n\n\tbc"},
-		"full empty log":            {in: "", n: FullFailedLogLines, want: ""},
+		"fewer lines than n":          {in: "a\nb\n", n: 5, want: "a\nb"},
+		"exactly n":                   {in: "a\nb\nc", n: 3, want: "a\nb\nc"},
+		"more lines than n":           {in: "a\nb\nc\nd\ne\n", n: 2, want: "d\ne"},
+		"empty":                       {in: "", n: 3, want: ""},
+		"a long line is cut":          {in: "a\n" + strings.Repeat("x", maxLineBytes+10) + "\nb\n", n: 3, want: "a\n" + strings.Repeat("x", maxLineBytes) + " [... 11 bytes cut]\nb"},
+		"a cut keeps whole runes":     {in: strings.Repeat("x", maxLineBytes-1) + "━━\n", n: 1, want: strings.Repeat("x", maxLineBytes-1) + " [... 6 bytes cut]"},
+		"a full log keeps long lines": {in: strings.Repeat("x", maxLineBytes+10) + "\n", n: FullFailedLogLines, want: strings.Repeat("x", maxLineBytes+10)},
+		"escapes and CRs gone":        {in: "\x1b[1;32mok\x1b[0m\r\n", n: 1, want: "ok"},
+		"OSC 52 gone whole":           {in: "a\x1b]52;c;ZWNobyBwd25lZA==\x07b\n", n: 1, want: "ab"},
+		"OSC 8 keeps its text":        {in: "\x1b]8;;https://evil.example\x1b\\docs\x1b]8;;\x1b\\\n", n: 1, want: "docs"},
+		"DCS gone whole":              {in: "a\x1bP1$r0m\x1b\\b\n", n: 1, want: "ab"},
+		"unterminated OSC":            {in: "a\x1b]0;title\nb\n", n: 2, want: "a\nb"},
+		"bare ESC":                    {in: "a\x1bb\x1b\n", n: 1, want: "a"},
+		"charset designation":         {in: "a\x1b(Bb\n", n: 1, want: "ab"},
+		"C0 controls":                 {in: "a\x07\x08\x00b\rc\x7f\n", n: 1, want: "abc"},
+		"C1 controls":                 {in: "a\u009b31mb\u009d0;t\u009cc\u0090q\u009cd\u0085e\n", n: 1, want: "abcde"},
+		"bidi controls":               {in: "a\u202eb\u2066c\u2069\u200fd\n", n: 1, want: "abcd"},
+		"tab and UTF-8 survive":       {in: "ok\tgrüße ✓ 日本 🐝 👩\u200d💻\n", n: 1, want: "ok\tgrüße ✓ 日本 🐝 👩\u200d💻"},
+		"ends at the last until":      {in: "a\n##[error]x\nb\n##[error]exit 1\ncleanup\n", n: 2, until: "##[error]", want: "##[error]x\nb\n##[error]exit 1"},
+		"until absent":                {in: "a\nb\nc\n", n: 2, until: "##[error]", want: "b\nc"},
+		"full log includes cleanup":   {in: "setup\n##[error]failed\ncleanup\n", n: FullFailedLogLines, until: "##[error]", want: "setup\n##[error]failed\ncleanup"},
+		"full log strips controls":    {in: "\x1b[31ma\x1b[0m\r\n\n\tb\u202ec", n: FullFailedLogLines, want: "a\n\n\tbc"},
+		"full empty log":              {in: "", n: FullFailedLogLines, want: ""},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
