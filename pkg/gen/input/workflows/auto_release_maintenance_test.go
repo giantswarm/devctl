@@ -172,7 +172,7 @@ func Test_AutoReleaseMaintenanceBaseline(t *testing.T) {
 		if env["LINE_TAG"] != "v1.3.0" {
 			t.Errorf("LINE_TAG: got %q, want v1.3.0", env["LINE_TAG"])
 		}
-		if env["GIT_CLIFF__GIT__TAG_PATTERN"] != `^v1\.[0-9]+\.[0-9]+$` {
+		if env["GIT_CLIFF__GIT__TAG_PATTERN"] != `^v(1|2)\.[0-9]+\.[0-9]+$` {
 			t.Errorf("GIT_CLIFF__GIT__TAG_PATTERN: got %q", env["GIT_CLIFF__GIT__TAG_PATTERN"])
 		}
 		if _, set := env["LINE_BUMP"]; set {

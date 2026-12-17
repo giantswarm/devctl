@@ -148,8 +148,10 @@ jobs:
       # is pushed from here), onto the commit the branch still shares with
       # it, so the re-pin releases what changed since: at least a minor for
       # upstream's features. git-cliff counts the tags of the line's major
-      # alone, and the steps below read the baseline from LINE_TAG instead
-      # of `git describe`.
+      # and the next one: it refuses a computed version its tag pattern does
+      # not match, and a breaking change moves the line to its next major.
+      # The steps below read the baseline from LINE_TAG instead of
+      # `git describe`.
       - name: Resolve the fork line's baseline
         id: line
         run: |
@@ -184,7 +186,8 @@ jobs:
             echo "LINE_REPINNED=true" >> "$GITHUB_ENV"
           fi
           major=${line%%.*}
-          pattern="^${major}\.[0-9]+\.[0-9]+$"
+          major=${major#v}
+          pattern="^v(${major}|$((major + 1)))\.[0-9]+\.[0-9]+$"
 {{{{- if .MaintenanceBranches }}}}
           if [ -n "$series" ]; then
             pattern=$stable
