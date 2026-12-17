@@ -116,6 +116,7 @@ func (r *runner) run(ctx context.Context, arg string) error {
 		DevctlAppID:      r.flag.DevctlAppID,
 		AlignFilesAppID:  r.flag.AlignFilesAppID,
 		ReleaseAppID:     r.flag.ReleaseAppID,
+		NancyAppID:       r.flag.NancyAppID,
 		GitHubRequests:   githubRequests,
 		CircleCIRequests: circleciRequests,
 		Log:              engine.LogWriter(r.logger),
