@@ -134,7 +134,7 @@ func Test_AutoReleaseForkLineBaseline(t *testing.T) {
 		if env["LINE_TAG"] != "v2.1.1" {
 			t.Errorf("LINE_TAG: got %q, want v2.1.1", env["LINE_TAG"])
 		}
-		if env["GIT_CLIFF__GIT__TAG_PATTERN"] != `^v2\.[0-9]+\.[0-9]+$` {
+		if env["GIT_CLIFF__GIT__TAG_PATTERN"] != `^v(2|3)\.[0-9]+\.[0-9]+$` {
 			t.Errorf("GIT_CLIFF__GIT__TAG_PATTERN: got %q", env["GIT_CLIFF__GIT__TAG_PATTERN"])
 		}
 		if _, err := gitIn(t, dir, "merge-base", "--is-ancestor", "v2.1.1", "HEAD"); err != nil {
@@ -186,5 +186,29 @@ func Test_AutoReleaseForkCliffBumpsFromTheLine(t *testing.T) {
 
 	if !strings.Contains(string(out), `"version":"v2.2.0"`) {
 		t.Errorf("git-cliff did not bump the line to v2.2.0:\n%s", out)
+	}
+}
+
+// Test_AutoReleaseForkCliffBumpsTheLineMajor pins that a breaking change on a
+// re-pinned line moves it to its next major: git-cliff refuses a computed
+// version its tag pattern does not match.
+func Test_AutoReleaseForkCliffBumpsTheLineMajor(t *testing.T) {
+	requireGitCliff(t)
+
+	dir := repinnedFork(t)
+	mustGit(t, dir, "commit", "--allow-empty", "-m", "feat: upstream breaking change", "-m", "BREAKING CHANGE: the API moved")
+	env := runLineStep(t, dir)
+	cliffTomlIn(t, dir)
+
+	cmd := exec.CommandContext(t.Context(), "git-cliff", "--unreleased", "--bump", "--context")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CLIFF__GIT__TAG_PATTERN="+env["GIT_CLIFF__GIT__TAG_PATTERN"])
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git-cliff: %v\n%s", err, out)
+	}
+
+	if !strings.Contains(string(out), `"version":"v3.0.0"`) {
+		t.Errorf("git-cliff did not bump the line to v3.0.0:\n%s", out)
 	}
 }
