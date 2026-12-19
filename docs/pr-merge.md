@@ -8,6 +8,7 @@ warning; the merge's release-failure exit code is preserved.
 ```nohighlight
 devctl pr merge <owner/repo> <number> [--timeout 60m] [--release-timeout 60m] [--no-release-wait]
                 [--rebase | --squash] [--carry-of <number>] [--update-branch] [--accept-red <check>]...
+                [--expected-head <sha> [--expected-base <sha>] [--before-merge <executable>]]
                 [--dispatch <owner>/<repo>/<workflow file>[@<ref>]]
                 [--progress] [--circleci-from-statuses] [--failed-log [--failed-log-lines 50]] [--detach [--on-done <command>]]
 devctl pr merge status [<handle>]
@@ -76,6 +77,39 @@ Every refusal comes before the first poll and before anything is written.
 A mergeable state GitHub has not computed yet (`unknown`) is read again a few times before the
 refusals are applied, so a pull request just pushed is judged on its state and not on GitHub's
 laziness.
+
+## Merging only the commit you reviewed
+
+By default the CI wait follows new pushes. If your approval covers a specific revision, pass
+the full lowercase commit SHA recorded at review time. For example, an automated reviewer can
+also require the base commit to match and check for a hold after CI finishes.
+
+```sh
+devctl pr merge giantswarm/example 42 --expected-head "$reviewed_head" \
+  --expected-base "$reviewed_base" --before-merge /opt/review/check-approval
+```
+
+`--expected-head` checks the PR before waiting, the commit CI judged and the PR after the wait.
+GitHub also checks the head SHA as part of the merge write. A changed base branch is refused.
+The optional `--expected-base` checks the base SHA before and after the wait. Only the head
+comparison is atomic with the merge. The base and policy checks describe the last reads.
+
+`--before-merge` runs a trusted local executable once, after CI and the built-in checks, just
+before the merge request. Give an absolute path outside the PR checkout. The CLI runs it directly
+without a shell, arguments or stdin, discards its output and requires exit 0 within 30 seconds.
+It inherits the caller's environment with the following values set by devctl.
+
+- `DEVCTL_MERGE_REPOSITORY` (`owner/repo`) and `DEVCTL_MERGE_NUMBER`
+- `DEVCTL_MERGE_HEAD_SHA`, `DEVCTL_MERGE_BASE_SHA` and `DEVCTL_MERGE_BASE_REF`
+- `DEVCTL_MERGE_AUTHOR`, `DEVCTL_MERGE_CALLER` and `DEVCTL_MERGE_TEAM` (empty if undeclared)
+
+A mismatch, failed check or required merge queue refuses the merge (exit 5). Queue admission
+cannot enforce the expected head. A pinned merge makes one write attempt, including with
+`--detach`. An ambiguous response still triggers a read to find out whether the PR merged.
+
+`--expected-base` and `--before-merge` require `--expected-head`. Combining the latter with
+`--update-branch`, `--accept-red` or workflow dispatch (including `DEVCTL_MERGE_DISPATCH`)
+is a usage error (exit 7).
 
 ## Carrying a colleague's commits: `--carry-of`
 
@@ -255,12 +289,11 @@ with `devctl repo adopt`): the reconciler then writes the devctl ruleset, whose 
 owning team and the repository admins merge their own green pull requests. devctl never lifts
 `enforce_admins`, and the devctl App's token carries no Administration permission to do so.
 
-A merge call that fails without GitHub's verdict (a reset connection, a timeout, a 5xx) is never sent
-again, and its error is not taken as "nothing merged": GitHub may have merged before the answer was
-lost. The pull request is read again after 3 s. Merged, the command goes on as after any merge (branch,
-release, dispatch) with GitHub's merge commit and `mergedBy`, and a warning naming the failed call. Still
-open, the call's error is the outcome (exit 7). Unreadable, the exit-7 reason says whether it merged is
-unknown; the pull request's state on GitHub decides before anyone merges it again.
+If the merge response is lost (a reset connection, a timeout, a 5xx), GitHub may have merged
+the PR. The command reads it again after 3 s. If merged, the command continues with GitHub's
+merge commit and `mergedBy` and a warning naming the failed call. If still open, a retryable
+error allows up to three attempts in total unless `--expected-head` limits the call to one.
+If the last attempt fails or the PR cannot be read, check the PR on GitHub before trying again.
 
 ### A base with a merge queue
 
@@ -518,7 +551,7 @@ The envelope and the fields from `repository` to `unfinished[]` are [`pr wait`'s
 | 2 | `timeout`, `transient` | The timeout passed before an outcome, in the wait or in the queue; `unfinished` names what was still open. `transient` means a read outside the polling loop exhausted its retry window; `reason` names the request, attempts, elapsed time and last API or network failure. Re-check the PR before re-queueing a merge. |
 | 3 | `not_applicable` | Draft, closed, merged, conflicting, behind a strict base without `--update-branch`, a rebase carrying autosquash commits, an unknown fork-line status without an explicit method, GitHub declined the merge as the pull request stands, or `--accept-red` names a required check, a security scan or no check of the head; `reason` says which. |
 | 4 | `required_missing`, `approval_required`, `no_checks` | A required status context never reported, the head waits only for Actions runs awaiting a member's approval (`approval_required`), or its `pull_request` workflows never started (`no_checks`: close and reopen the pull request), known at the poll that saw it and before any merge; `reason` names the context or the runs. |
-| 5 | `refused` | Another human's pull request, a repository whose entry says `agentMerge: false`, or a standing request for changes or an unanswered review; `reason` names the author, the field or the feedback (`changes requested: …`, `unanswered review: …`, listed in `unansweredReviews`). |
+| 5 | `refused` | Another human's pull request, a repository whose entry says `agentMerge: false`, a standing request for changes, an unanswered review, or a failed [reviewed commit check](#merging-only-the-commit-you-reviewed). See `reason` and `unansweredReviews`. |
 | 6 | `release_failed` | **Merged**, and the release failed: the merge commit's auto-release run failed before it tagged, or the tag pipeline failed; `release.pipeline.failedJobs` names the jobs. |
 | 7 | `usage` | Wrong arguments or flags, a newer devctl released (the reason names `devctl version update`), or a tooling failure (GitHub answered with an error other than a 5xx; the team files could not be read). |
 | 8 | `auth_required` | No usable token; `reason` names the `devctl auth login` to run. |

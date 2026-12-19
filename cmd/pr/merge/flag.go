@@ -22,6 +22,9 @@ const (
 	flagSquash               = "squash"
 	flagCarryOf              = "carry-of"
 	flagUpdateBranch         = "update-branch"
+	flagExpectedHead         = "expected-head"
+	flagExpectedBase         = "expected-base"
+	flagBeforeMerge          = "before-merge"
 	flagDispatch             = "dispatch"
 	flagAcceptRed            = "accept-red"
 	flagDetach               = "detach"
@@ -40,6 +43,9 @@ type flag struct {
 	Squash               bool
 	CarryOf              string
 	UpdateBranch         bool
+	ExpectedHead         string
+	ExpectedBase         string
+	BeforeMerge          string
 	Dispatch             string
 	AcceptRed            []string
 	Detach               bool
@@ -61,6 +67,9 @@ func (f *flag) Init(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.Squash, flagSquash, false, "Squash-merge a fork line's pull request, which rebase-merges by default; elsewhere squash is the default already")
 	cmd.Flags().StringVar(&f.CarryOf, flagCarryOf, "", "Original pull request number in the same repository; rebase the carrier only when every commit is by its author")
 	cmd.Flags().BoolVar(&f.UpdateBranch, flagUpdateBranch, false, "A head behind its base, before the wait or after it, is updated from the base and the new head waited for, instead of exit 3 for a strict base")
+	cmd.Flags().StringVar(&f.ExpectedHead, flagExpectedHead, "", "Only merge the reviewed head (full commit SHA), with a single merge attempt")
+	cmd.Flags().StringVar(&f.ExpectedBase, flagExpectedBase, "", "With --expected-head, check the base commit SHA before and after the CI wait")
+	cmd.Flags().StringVar(&f.BeforeMerge, flagBeforeMerge, "", "With --expected-head, require this local executable (absolute path) to exit 0 within 30 seconds just before merging")
 	cmd.Flags().StringVar(&f.Dispatch, flagDispatch, "", "A workflow to dispatch after the merge, <owner>/<repo>/<workflow file>[@<ref>], with the inputs repository, pull_request and release; a failed dispatch is a warning. Default: $"+prmerge.EnvDispatch)
 	cmd.Flags().StringArrayVar(&f.AcceptRed, flagAcceptRed, nil, prmerge.AcceptRedHelp())
 	cmd.Flags().BoolVar(&f.Detach, flagDetach, false, "Start the merge in a process of its own and return at once with its handle; devctl pr merge status <handle> reads the outcome")
@@ -90,11 +99,14 @@ func (f *flag) childArgs(repository string, number int, handle string) []string 
 			argv = append(argv, "--"+b.name)
 		}
 	}
-	if f.Dispatch != "" {
-		argv = append(argv, "--"+flagDispatch+"="+f.Dispatch)
-	}
-	if f.CarryOf != "" {
-		argv = append(argv, "--"+flagCarryOf+"="+f.CarryOf)
+	for _, s := range []struct{ name, value string }{
+		{flagDispatch, f.Dispatch}, {flagCarryOf, f.CarryOf},
+		{flagExpectedHead, f.ExpectedHead}, {flagExpectedBase, f.ExpectedBase},
+		{flagBeforeMerge, f.BeforeMerge},
+	} {
+		if s.value != "" {
+			argv = append(argv, "--"+s.name+"="+s.value)
+		}
 	}
 	for _, name := range f.AcceptRed {
 		argv = append(argv, "--"+flagAcceptRed+"="+name)
