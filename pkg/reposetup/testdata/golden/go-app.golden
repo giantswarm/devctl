@@ -1687,7 +1687,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HELM_DOCS_VERSION: "1.15.1"
+  HELM_DOCS_VERSION: "1.16.1"
 
 jobs:
   pre-commit:
@@ -2066,7 +2066,7 @@ repos:
   # writes to the repo's own charts, so the vendored subtree stays untouched
   # like it does for the base hooks above.
   - repo: https://github.com/norwoodj/helm-docs
-    rev: "v1.15.1"
+    rev: "v1.16.1"
     hooks:
       - id: helm-docs
         # The upstream script hook uses helm-docs from PATH. Build this rev
