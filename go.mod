@@ -15,14 +15,14 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/fatih/color v1.19.0
-	github.com/giantswarm/gitsemver/v3 v3.1.5
+	github.com/giantswarm/gitsemver/v3 v3.1.6
 	github.com/giantswarm/go-selfupdate v1.7.7
 	github.com/giantswarm/microerror v0.4.1
 	github.com/giantswarm/micrologger v1.1.2
 	github.com/giantswarm/releases/sdk v0.13.0
 	github.com/giantswarm/schemalint/v2 v2.6.3
 	github.com/giantswarm/selfupdate-cosign v0.3.31
-	github.com/go-git/go-git/v5 v5.19.4
+	github.com/go-git/go-git/v5 v5.19.5
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-containerregistry v0.22.1
