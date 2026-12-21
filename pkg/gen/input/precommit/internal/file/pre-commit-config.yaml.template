@@ -73,7 +73,7 @@ repos:
 
   # static type checking with mypy
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v2.4.1
+    rev: v2.5.0
     hooks:
       - id: mypy
 {{- end }}
@@ -291,7 +291,7 @@ A template comment, so the generated config stays byte-identical to the old lite
   # writes to the repo's own charts, so the vendored subtree stays untouched
   # like it does for the base hooks above.
   - repo: https://github.com/norwoodj/helm-docs
-    rev: "v1.15.1"
+    rev: "v1.16.1"
     hooks:
       - id: helm-docs
         # The upstream script hook uses helm-docs from PATH. Build this rev
