@@ -18,6 +18,7 @@ import (
 	"github.com/giantswarm/devctl/v8/cmd/repo/info"
 	"github.com/giantswarm/devctl/v8/cmd/repo/list"
 	"github.com/giantswarm/devctl/v8/cmd/repo/owner"
+	"github.com/giantswarm/devctl/v8/cmd/repo/properties"
 	"github.com/giantswarm/devctl/v8/cmd/repo/reconcile"
 	"github.com/giantswarm/devctl/v8/cmd/repo/renovateplan"
 	"github.com/giantswarm/devctl/v8/cmd/repo/setlifecycle"
@@ -60,6 +61,11 @@ func New(config Config) (*cobra.Command, error) {
 	}
 
 	followCircleCICmd, err := followcircleci.New(followcircleci.Config{Stderr: config.Stderr, Stdout: config.Stdout})
+	if err != nil {
+		return nil, microerror.Mask(err)
+	}
+
+	propertiesCmd, err := properties.New(properties.Config{Logger: config.Logger, Stderr: config.Stderr, Stdout: config.Stdout})
 	if err != nil {
 		return nil, microerror.Mask(err)
 	}
@@ -222,6 +228,7 @@ func New(config Config) (*cobra.Command, error) {
 	c.AddCommand(checksCmd)
 	c.AddCommand(managed...)
 	c.AddCommand(ownerCmd)
+	c.AddCommand(propertiesCmd)
 	c.AddCommand(createCmd)
 	c.AddCommand(followCircleCICmd)
 	c.AddCommand(reconcileCmd)
