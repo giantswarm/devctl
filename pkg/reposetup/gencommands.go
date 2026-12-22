@@ -110,6 +110,9 @@ func genCommands(f Fields, gc genContext) [][]string {
 	if g.InstallUpdateChart {
 		workflows = append(workflows, "--install-update-chart")
 	}
+	if g.NancyRemediation {
+		workflows = append(workflows, "--nancy-remediation")
+	}
 	if g.HelmDocsRegen {
 		workflows = append(workflows, "--helm-docs-regen")
 	}
