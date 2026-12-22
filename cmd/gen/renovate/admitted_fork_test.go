@@ -86,6 +86,7 @@ func Test_Run_NoFlavour(t *testing.T) {
 		{name: "renovate.json outranks renovate.jsonc", existing: map[string]string{"renovate.json": `{"forkProcessing": "enabled"}`, "renovate.jsonc": "{}"}, wantFork: true},
 		{name: "renovate.json that admits no fork", existing: map[string]string{"renovate.json": `{"forkProcessing": "disabled"}`}},
 		{name: "the key in renovate.json5 admits no fork", existing: map[string]string{"renovate.json5": `{forkProcessing: 'enabled'}`}},
+		{name: "an opt-out that admits no fork is replaced", existing: map[string]string{"renovate.json": "{\n  \"enabled\": false\n}\n"}},
 		{name: "no configuration"},
 		{name: "renovate.jsonc still blocks renovate.json5", existing: map[string]string{"renovate.jsonc": "{}"}, wantErr: "renovate.jsonc takes precedence"},
 	}
