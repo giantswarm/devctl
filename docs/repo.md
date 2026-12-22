@@ -131,6 +131,7 @@ and the step checks that Renovate scans it.
 
 For a GitHub fork, the Renovate step first checks that `renovate.json` itself enables fork processing. Otherwise it
 reports `renovate-not-scanned`, names Renovate's fork check and directs the team to `devctl gen renovate --flavour fork`.
+That run is needed once: align-files keeps a `renovate.json` that admits the fork, whatever the entry's flavours.
 A configuration with `enabled: false` stays disabled. The step selects the first configuration in Renovate's order:
 `renovate.json`, `renovate.jsonc`, `renovate.json5`, then the `.github/` equivalents and `.renovaterc` variants.
 

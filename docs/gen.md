@@ -332,6 +332,8 @@ The giantswarm/github align-files workflow runs this generator for repositories 
 
 A GitHub fork takes `--flavour fork`. Renovate skips a fork ("Repository is a fork and not manually configured - skipping") unless its default config file, `renovate.json` and never `renovate.json5`, sets `forkProcessing` to `"enabled"` itself; a preset cannot set it. The fork flavour therefore writes the same config as JSONC (comments kept, otherwise strict JSON, which is how Renovate parses `renovate.json`) into `renovate.json` with that key, and removes `renovate.json5`; it leaves `.github/dependabot.yml`, which on a fork line is upstream's, where the other flavours remove it. The fork line's own rules (`enabledManagers`, `customManagers`, `dependencyDashboard`) go into `renovate-custom.json5` as on any other repository. A fork line whose config turns Renovate off (`enabled: false`) keeps it: the command refuses to replace the opt-out, and Renovate skips the fork anyway. align-files generates nothing for a fork line, so the command runs by hand.
 
+A GitHub fork that is no fork line, such as an app forked from its upstream, keeps its own flavours in its entry. Run the command with `--flavour fork` once, beside the options align-files passes (`--circleci-generated`, `--reviewers`), and commit `renovate.json`. From then on every run without `--flavour fork`, align-files included, sees that `renovate.json` admits the fork and regenerates it in place instead of replacing it with `renovate.json5`.
+
 ```nohighlight
 devctl gen renovate --language go --flavour fork
 ```

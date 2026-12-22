@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/go-github/v93/github"
-	"github.com/titanous/json5"
 
 	"github.com/giantswarm/devctl/v8/pkg/renovate"
 )
@@ -72,7 +71,7 @@ func (r *Runner) stepRenovate(ctx context.Context, s *run, sr *StepResult) error
 		}
 		return nil
 	}
-	if !disabled && s.repo.GetFork() && (config != "renovate.json" || !renovateEnablesFork(content)) {
+	if !disabled && s.repo.GetFork() && (config != "renovate.json" || !renovate.EnablesFork(content)) {
 		s.report(sr, FindingRenovateNotScanned,
 			fmt.Sprintf("%s is a GitHub fork: Renovate's fork check skips it because renovate.json does not enable fork processing; other configuration files and presets cannot admit the fork", s.slug()),
 			fmt.Sprintf("run `devctl gen renovate --flavour fork` and commit renovate.json with `forkProcessing: \"enabled\"` on %s; keep repository-specific rules in renovate-custom.json5", s.branch()))
@@ -134,18 +133,6 @@ func (r *Runner) renovateConfig(ctx context.Context, s *run) (string, []byte, er
 		}
 	}
 	return "", nil, nil
-}
-
-// renovateEnablesFork mirrors Renovate's validateIncludeForks: only keys in
-// the default config file admit a fork, including the legacy includeForks.
-// JSON5 also accepts the JSONC emitted by the fork generator. An unreadable
-// configuration does not admit a fork, as in Renovate's check.
-func renovateEnablesFork(content []byte) bool {
-	var config map[string]any
-	if err := json5.Unmarshal(content, &config); err != nil {
-		return false
-	}
-	return config["forkProcessing"] == "enabled" || config["includeForks"] == true
 }
 
 // renovateTrace is the trace of a Renovate run on the repository, or "": the

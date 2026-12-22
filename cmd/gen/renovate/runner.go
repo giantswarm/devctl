@@ -73,12 +73,24 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 
 	// A GitHub fork is scanned only when renovate.json admits it, so the fork
 	// flavour writes that file and the other flavours renovate.json5; the
-	// one not written is removed.
-	fork := r.flag.Flavours.Contains(gen.FlavourFork)
+	// one not written is removed. A repository of another flavour can be a
+	// GitHub fork too, an app forked from its upstream: once its
+	// renovate.json admits the fork, it is regenerated in place, so an
+	// align-files run, which passes no flavour, does not turn Renovate off.
+	forkLine := r.flag.Flavours.Contains(gen.FlavourFork)
+	fork := forkLine
+	if !forkLine {
+		content, err := os.ReadFile("renovate.json")
+		if err != nil && !os.IsNotExist(err) {
+			return microerror.Mask(err)
+		}
+		fork = pkgrenovate.EnablesFork(content)
+	}
 	staleFile := "renovate.json"
 	if fork {
 		staleFile = "renovate.json5"
-
+	}
+	if forkLine {
 		// A fork line that keeps Renovate off on purpose keeps its opt-out:
 		// the generated config would admit the fork and turn Renovate on.
 		// Inspect every config location devctl recognizes: the new root
@@ -93,7 +105,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 				return microerror.Maskf(invalidFlagError, "%s turns Renovate off for this fork line (`enabled: false`) and stays as it is: Renovate skips a fork without a renovate.json that sets forkProcessing to \"enabled\" anyway; remove the opt-out first to have the fork line scanned", f)
 			}
 		}
-	} else {
+	} else if !fork {
 		// Renovate prefers JSONC to JSON5. Do not report a successful
 		// generation whose configuration Renovate would never read.
 		_, err := os.Stat("renovate.jsonc")
@@ -145,7 +157,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 	// Renovate replaces Dependabot's version updates, except on a fork line:
 	// its .github/dependabot.yml is upstream's, part of the tree it carries.
 	stale := []string{staleFile}
-	if !fork {
+	if !forkLine {
 		stale = append(stale, ".github/dependabot.yml")
 	}
 	for _, f := range stale {
