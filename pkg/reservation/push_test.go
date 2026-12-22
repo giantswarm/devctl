@@ -19,6 +19,9 @@ func newPushFixture(t *testing.T) (dir, origin string) {
 
 	origin = t.TempDir()
 	gittest.RunGit(t, origin, "init", "--bare", "-b", "main")
+	// A push to a local origin must not start a detached `git maintenance`, which
+	// can still hold objects/maintenance.lock when the TempDir cleanup runs.
+	gittest.RunGit(t, origin, "config", "receive.autogc", "false")
 
 	seed := t.TempDir()
 	gittest.RunGit(t, seed, "init", "-b", "main")
@@ -113,6 +116,9 @@ func TestPushWithRetryRerendersAfterAnotherReservationLands(t *testing.T) {
 
 	origin := t.TempDir()
 	gittest.RunGit(t, origin, "init", "--bare", "-b", branch)
+	// A push to a local origin must not start a detached `git maintenance`, which
+	// can still hold objects/maintenance.lock when the TempDir cleanup runs.
+	gittest.RunGit(t, origin, "config", "receive.autogc", "false")
 	gittest.RunGit(t, seed, "remote", "add", "origin", origin)
 	gittest.RunGit(t, seed, "push", "-u", "origin", branch)
 
