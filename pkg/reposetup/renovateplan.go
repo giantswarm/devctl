@@ -10,7 +10,8 @@ import (
 // its entry is generated: the scaffold of `devctl repo create` and every
 // align-files run take it from [PlanRenovate], so the two cannot drift.
 type RenovatePlan struct {
-	// Generate runs `devctl gen renovate`: renovate.json5 is written.
+	// Generate runs `devctl gen renovate`: renovate.json5 is written, or
+	// renovate.json where it admits a GitHub fork.
 	Generate bool `json:"generate"`
 	// PatchReviewers runs `devctl gen renovate reviewers` on the
 	// configuration the repository keeps: the entry's choreReviewers are set

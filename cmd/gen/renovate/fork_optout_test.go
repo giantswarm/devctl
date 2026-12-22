@@ -33,7 +33,7 @@ func Test_Run_ForkPreservesConfigOptOutPaths(t *testing.T) {
 			cmd.SilenceErrors = true
 			cmd.SetArgs([]string{"--language=go", "--repo-name=fixture", "--flavour=fork"})
 			err = cmd.Execute()
-			require.ErrorContains(t, err, path+" turns Renovate off for this fork line")
+			require.ErrorContains(t, err, path+" turns Renovate off for this fork")
 			require.True(t, IsInvalidFlag(err))
 
 			got, err := os.ReadFile(path) // #nosec G304 -- fixed config names in a temporary directory

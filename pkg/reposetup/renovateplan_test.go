@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -121,6 +122,25 @@ func TestRenovateAlignExtendsCustomConfigAddedLater(t *testing.T) {
 	kept, err := os.ReadFile(filepath.Join(dir, "renovate-custom.json5")) // #nosec G304 -- test temp dir
 	require.NoError(t, err)
 	require.Equal(t, custom, string(kept))
+}
+
+// An app forked from its upstream, admitted once by a run with the fork
+// flavour, keeps its renovate.json on every align run after it.
+func TestRenovateAlignKeepsAdmittedFork(t *testing.T) {
+	on := true
+	fields := Fields{Name: "forked-app", ChoreReviewers: []string{"team:team-rocket"}, Gen: &GenFields{Flavours: []string{"app"}, Language: "generic", CI: &CIFields{Generate: &on}}}
+	dir := t.TempDir()
+	align := append([]string{"devctl", "gen", genRenovate}, renovateArgs(fields, true, func(string, string) bool { return true })...)
+	admit := append(slices.Clone(align), flagFlavour, "fork")
+	require.NoError(t, runGen(context.Background(), dir, nil, [][]string{admit}))
+	admitted := renovateFiles(t, dir)
+	require.Contains(t, admitted, "renovate.json")
+
+	ownConfig, err := renovate.OwnConfig(dir)
+	require.NoError(t, err)
+	require.Equal(t, RenovatePlan{Generate: true}, PlanRenovate(fields, ownConfig))
+	require.NoError(t, runGen(context.Background(), dir, nil, [][]string{align}))
+	require.Equal(t, admitted, renovateFiles(t, dir))
 }
 
 // renovateFiles maps every Renovate configuration in dir to its content.

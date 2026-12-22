@@ -130,8 +130,9 @@ it or sets `enabled: false` in it. Without the field, or with `true`, the reposi
 and the step checks that Renovate scans it.
 
 For a GitHub fork, the Renovate step first checks that `renovate.json` itself enables fork processing. Otherwise it
-reports `renovate-not-scanned`, names Renovate's fork check and directs the team to `devctl gen renovate --flavour fork`.
-That run is needed once: align-files keeps a `renovate.json` that admits the fork, whatever the entry's flavours.
+reports `renovate-not-scanned`, names Renovate's fork check and directs the team to `devctl gen renovate --flavour fork`
+([options](gen.md#generating-renovate-configuration)). That run is needed once: align-files keeps a `renovate.json`
+that admits the fork, whatever the entry's flavours.
 A configuration with `enabled: false` stays disabled. The step selects the first configuration in Renovate's order:
 `renovate.json`, `renovate.jsonc`, `renovate.json5`, then the `.github/` equivalents and `.renovaterc` variants.
 
@@ -332,7 +333,7 @@ devctl repo renovate-plan --team-file repositories/team-rocket.yaml --name my-ap
 
 `generate` runs `devctl gen renovate`, `patchReviewers` runs `devctl gen renovate reviewers` on the configuration
 the repository keeps. An entry that declares `renovate: false` gets neither. An entry with `gen.flavours` that is no
-fork line gets `renovate.json5` generated on generated CI, for the `customer` flavour, and when the checkout at
+fork line gets `renovate.json5` (`renovate.json` where it admits a GitHub fork) generated on generated CI, for the `customer` flavour, and when the checkout at
 `--dir` has no Renovate configuration of its own: none, or only one `devctl gen renovate` wrote (its `DO NOT EDIT`
 header), which stays generated, so a `renovate-custom.json5` added later is extended on the next run. Every other
 repository keeps its own, with the chore reviewers patched in.

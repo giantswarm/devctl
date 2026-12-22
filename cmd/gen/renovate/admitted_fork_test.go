@@ -1,6 +1,7 @@
 package renovate
 
 import (
+	"bytes"
 	"os"
 	"testing"
 
@@ -31,13 +32,45 @@ func Test_Run_AlignKeepsAdmittedFork(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(admitted), `"forkProcessing": "enabled",`)
 
-	run(nil)
-	kept, err := os.ReadFile("renovate.json")
-	require.NoError(t, err)
-	require.Equal(t, string(admitted), string(kept))
-	require.NoFileExists(t, "renovate.json5")
+	for _, flavours := range []gen.FlavourSlice{nil, {gen.FlavourApp}} {
+		run(flavours)
+		kept, err := os.ReadFile("renovate.json")
+		require.NoError(t, err)
+		require.Equal(t, string(admitted), string(kept))
+		require.NoFileExists(t, "renovate.json5")
+	}
 	// Its dependabot.yml is not an upstream's to keep, unlike a fork line's.
 	require.NoFileExists(t, ".github/dependabot.yml")
+}
+
+// A fork that is admitted and turned off stays off: an align-files run
+// neither turns Renovate on nor fails.
+func Test_Run_AdmittedForkKeepsOptOut(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const optOut = "{\n  \"forkProcessing\": \"enabled\",\n  \"enabled\": false\n}\n"
+	require.NoError(t, os.WriteFile("renovate.json", []byte(optOut), 0o600))
+
+	var stderr bytes.Buffer
+	r := &runner{flag: &flag{Language: "go", RepoName: "some-app"}, stderr: &stderr}
+	require.NoError(t, r.Run(&cobra.Command{}, nil))
+
+	got, err := os.ReadFile("renovate.json")
+	require.NoError(t, err)
+	require.Equal(t, optOut, string(got))
+	require.NoFileExists(t, "renovate.json5")
+	require.NoFileExists(t, "renovate-custom.json5")
+	require.Contains(t, stderr.String(), "renovate.json turns Renovate off")
+}
+
+// A renovate.json that cannot be read decides nothing: the run fails before
+// it writes a file.
+func Test_Run_UnreadableConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("renovate.json", 0o750))
+	r := &runner{flag: &flag{Language: "go", RepoName: "some-app"}}
+	require.Error(t, r.Run(&cobra.Command{}, nil))
+	require.NoFileExists(t, "renovate.json5")
+	require.NoFileExists(t, "renovate-custom.json5")
 }
 
 // Without a flavour, renovate.json alone decides which file is written.

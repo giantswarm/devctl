@@ -2,6 +2,7 @@ package renovate
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 
@@ -85,6 +86,16 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 			return microerror.Mask(err)
 		}
 		fork = pkgrenovate.EnablesFork(content)
+		if fork && pkgrenovate.Disables(content) {
+			// Regenerating it would turn Renovate on for this fork, and
+			// renovate.json5 beside it would never be read. No error: it
+			// would fail the whole align-files run of the repository.
+			_, err := fmt.Fprintln(r.stderr, "renovate.json turns Renovate off (`enabled: false`) and stays as it is, nothing is generated; declare renovate: false in the repository's entry to keep Renovate off")
+			if err != nil {
+				return microerror.Mask(err)
+			}
+			return nil
+		}
 	}
 	staleFile := "renovate.json"
 	if fork {
@@ -102,7 +113,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, args []string) err
 				return microerror.Mask(err)
 			}
 			if pkgrenovate.Disables(content) {
-				return microerror.Maskf(invalidFlagError, "%s turns Renovate off for this fork line (`enabled: false`) and stays as it is: Renovate skips a fork without a renovate.json that sets forkProcessing to \"enabled\" anyway; remove the opt-out first to have the fork line scanned", f)
+				return microerror.Maskf(invalidFlagError, "%s turns Renovate off for this fork (`enabled: false`) and stays as it is: Renovate skips a fork without a renovate.json that sets forkProcessing to \"enabled\" anyway; remove the opt-out first to have the fork scanned", f)
 			}
 		}
 	} else if !fork {

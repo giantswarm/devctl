@@ -74,7 +74,7 @@ func (r *Runner) stepRenovate(ctx context.Context, s *run, sr *StepResult) error
 	if !disabled && s.repo.GetFork() && (config != "renovate.json" || !renovate.EnablesFork(content)) {
 		s.report(sr, FindingRenovateNotScanned,
 			fmt.Sprintf("%s is a GitHub fork: Renovate's fork check skips it because renovate.json does not enable fork processing; other configuration files and presets cannot admit the fork", s.slug()),
-			fmt.Sprintf("run `devctl gen renovate --flavour fork` and commit renovate.json with `forkProcessing: \"enabled\"` on %s; keep repository-specific rules in renovate-custom.json5", s.branch()))
+			fmt.Sprintf("run `devctl gen renovate --flavour fork --language <language>`, with --circleci-generated on generated CI, and commit renovate.json with `forkProcessing: \"enabled\"` on %s; keep repository-specific rules in renovate-custom.json5", s.branch()))
 		return nil
 	}
 	var trace string
