@@ -10,7 +10,8 @@ import (
 // its entry is generated: the scaffold of `devctl repo create` and every
 // align-files run take it from [PlanRenovate], so the two cannot drift.
 type RenovatePlan struct {
-	// Generate runs `devctl gen renovate`: renovate.json5 is written.
+	// Generate runs `devctl gen renovate`: renovate.json5 is written, or
+	// renovate.json where it admits a GitHub fork.
 	Generate bool `json:"generate"`
 	// PatchReviewers runs `devctl gen renovate reviewers` on the
 	// configuration the repository keeps: the entry's choreReviewers are set
@@ -24,14 +25,14 @@ type RenovatePlan struct {
 // own, and one devctl generated is devctl's.
 //
 // An entry that declares renovate: false gets neither. An entry with
-// gen.flavours that is no fork line gets renovate.json5 generated on
-// generated CI (gen.ci.generate), whose architect orb the generated
-// configuration leaves to devctl, for the customer flavour, whose generated
-// set-up is GitHub workflows and Renovate, and when its repository has no
-// configuration of its own, so none starts without one and a generated one
-// stays generated: a renovate-custom.json5 added later is extended. Every
-// other repository keeps the configuration it has, with the chore reviewers
-// patched into it.
+// gen.flavours that is no fork line gets renovate.json5 (renovate.json where
+// it admits a GitHub fork) generated on generated CI (gen.ci.generate), whose
+// architect orb the generated configuration leaves to devctl, for the customer
+// flavour, whose generated set-up is GitHub workflows and Renovate, and when
+// its repository has no configuration of its own, so none starts without one
+// and a generated one stays generated: a renovate-custom.json5 added later is
+// extended. Every other repository keeps the configuration it has, with the
+// chore reviewers patched into it.
 func PlanRenovate(f Fields, ownConfig bool) RenovatePlan {
 	if !f.RenovateOn() {
 		return RenovatePlan{}

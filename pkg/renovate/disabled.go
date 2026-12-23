@@ -1,13 +1,21 @@
 package renovate
 
-import "regexp"
+import (
+	"regexp"
 
-// topLevelDisabled matches a top-level `enabled: false` of a configuration,
-// JSON or JSON5; one nested in packageRules is indented further.
+	"github.com/titanous/json5"
+)
+
+// topLevelDisabled matches a top-level `enabled: false` of a configuration
+// that does not parse; one nested in packageRules is indented further.
 var topLevelDisabled = regexp.MustCompile(`(?m)^\s{0,2}["']?enabled["']?\s*:\s*false`)
 
-// Disables says whether a Renovate configuration turns Renovate off for the
-// whole repository.
+// Disables says whether a Renovate configuration, JSON, JSONC or JSON5, turns
+// Renovate off for the whole repository.
 func Disables(config []byte) bool {
-	return topLevelDisabled.Match(config)
+	var parsed map[string]any
+	if err := json5.Unmarshal(config, &parsed); err != nil {
+		return topLevelDisabled.Match(config)
+	}
+	return parsed["enabled"] == false
 }

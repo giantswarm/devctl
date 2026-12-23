@@ -336,6 +336,14 @@ A GitHub fork takes `--flavour fork`. Renovate skips a fork ("Repository is a fo
 devctl gen renovate --language go --flavour fork
 ```
 
+A GitHub fork that is no fork line, such as an app forked from its upstream, keeps its own flavours in its entry. Run the command once with `--flavour fork` beside the options align-files derives from the entry: `--language`, and where they apply `--circleci-generated`, `--reviewers`, `--deprecated` and `--extends`. Commit everything it changes: the new `renovate.json`, the removed `renovate.json5` and `renovate-custom.json5` when the run created it.
+
+```nohighlight
+devctl gen renovate --language generic --circleci-generated --reviewers team:team-rocket --flavour fork
+```
+
+From then on every run without `--flavour fork`, align-files included, sees that `renovate.json` admits the fork and regenerates it in place instead of replacing it with `renovate.json5`. One that also sets `enabled: false` is left as it is; `renovate: false` in the entry is the declared way to keep Renovate off.
+
 ## Generating app test targets
 
 `devctl gen makefile --flavour app --language go` emits `Makefile.gen.app.mk` with `helm-test`
