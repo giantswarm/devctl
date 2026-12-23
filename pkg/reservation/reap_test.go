@@ -23,6 +23,9 @@ func newReapFixture(t *testing.T, opts fixtureOptions) (dir, origin string) {
 
 	origin = t.TempDir()
 	gittest.RunGit(t, origin, "init", "--bare", "-b", branch)
+	// A push to a local origin must not start a detached `git maintenance`, which
+	// can still hold objects/maintenance.lock when the TempDir cleanup runs.
+	gittest.RunGit(t, origin, "config", "receive.autogc", "false")
 	gittest.RunGit(t, seed, "remote", "add", "origin", origin)
 	gittest.RunGit(t, seed, "push", "-u", "origin", branch)
 
