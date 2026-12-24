@@ -8,7 +8,7 @@ import (
 
 	"github.com/giantswarm/microerror"
 	schemalintnormalize "github.com/giantswarm/schemalint/v2/pkg/normalize"
-	schemagen "github.com/losisin/helm-values-schema-json/v2/pkg"
+	schemagen "github.com/losisin/helm-values-schema-json/v3/pkg"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input/precommit/internal/params"
