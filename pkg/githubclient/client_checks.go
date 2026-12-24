@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/giantswarm/microerror"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 // maxPages bounds every paged listing here: a head with more than 1000 check

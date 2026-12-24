@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 	"gopkg.in/yaml.v3"
 
 	"github.com/giantswarm/devctl/v8/pkg/reposetup"
