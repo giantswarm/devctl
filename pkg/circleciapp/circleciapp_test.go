@@ -346,9 +346,31 @@ func TestSetupSwitchesAutoCancelOnLast(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, tc.writes, ci.writes)
+			require.Equal(t, 1, ci.settingsReads)
 			require.Contains(t, out.String(), tc.line)
 		})
 	}
+}
+
+// loggedWait is a fakeCircleCI whose waits are among its writes.
+type loggedWait struct{ *fakeCircleCI }
+
+func (f loggedWait) GetPipeline(ctx context.Context, id string) (*circleciclient.PipelineDetail, error) {
+	f.writes = append(f.writes, "wait for "+id)
+	return f.fakeCircleCI.GetPipeline(ctx, id)
+}
+
+// TestSetupSwitchesAutoCancelOnBeforeTheWait: a wait that ends the command,
+// by a red run or its timeout, leaves the setting on already.
+func TestSetupSwitchesAutoCancelOnBeforeTheWait(t *testing.T) {
+	ci := loggedWait{newFake(appDef())}
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+	ci.autoCancel = false
+
+	_, err := Setup(context.Background(), ci, &fakeGitHub{}, "giantswarm", "sample", Options{Wait: true, Waiter: Waiter{CircleCI: ci, Sleep: noSleep}})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"run app on branch main", "auto-cancel true", "wait for pl1"}, ci.writes)
 }
 
 // TestSetupOutlivesAStalledAutoCancel: CircleCI not answering the write ends

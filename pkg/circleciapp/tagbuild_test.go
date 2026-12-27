@@ -110,9 +110,10 @@ func TestSetupLeavesBothBuiltImageTagsAlone(t *testing.T) {
 func TestSetupRetriesOnlyTheUndispatchedImageTag(t *testing.T) {
 	ci, gh, opts := imageTagFixture()
 	ci.failTag = "b/v1.0.0"
+	ci.autoCancel = false
 	_, err := Setup(context.Background(), ci, gh, "giantswarm", "sample", opts)
 	require.ErrorContains(t, err, "pipeline dispatch refused")
-	require.Equal(t, []string{"run app on tag a/v1.0.0"}, ci.writes)
+	require.Equal(t, []string{"run app on tag a/v1.0.0"}, ci.writes, "a failed dispatch leaves the auto-cancel off")
 
 	ci.addBuild(gh, "a/v1.0.0", "a", "success")
 	ci.failTag = ""
@@ -121,7 +122,7 @@ func TestSetupRetriesOnlyTheUndispatchedImageTag(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, report.Runs, 1)
 	require.Equal(t, circleciclient.Ref{Tag: "b/v1.0.0"}, report.Runs[0].Ref)
-	require.Equal(t, []string{"run app on tag b/v1.0.0"}, ci.writes)
+	require.Equal(t, []string{"run app on tag b/v1.0.0", "auto-cancel true"}, ci.writes)
 }
 
 func TestSetupDoesNotReuseABranchBuildForImageTags(t *testing.T) {

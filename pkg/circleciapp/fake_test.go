@@ -35,6 +35,8 @@ type fakeCircleCI struct {
 	// read with 403.
 	setupWorkflows  bool
 	settingsRefused bool
+	// settingsReads counts the reads of the settings.
+	settingsReads int
 	// autoCancel is the project's auto-cancel setting; its write fails with
 	// failAutoCancel, or hangs until the context ends.
 	autoCancel      bool
@@ -395,6 +397,7 @@ func status(context, state, workflow string, at time.Time) *github.RepoStatus {
 func noSleep(context.Context, time.Duration) error { return nil }
 
 func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*circleciclient.ProjectSettings, error) {
+	f.settingsReads++
 	if f.settingsRefused {
 		return nil, forbidden()
 	}

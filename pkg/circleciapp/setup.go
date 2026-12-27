@@ -482,27 +482,29 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 	return report, nil
 }
 
-// autoCancelTimeout bounds enableAutoCancel: CircleCI's client has no timeout
-// of its own, and the --pending pass has other repositories to set up.
-const autoCancelTimeout = 10 * time.Second
+// autoCancelTimeout bounds the write of enableAutoCancel: it uses the time of
+// what follows, the wait for the runs or the pass's next repository.
+const autoCancelTimeout = 3 * time.Second
 
 // enableAutoCancel switches the project's auto-cancel of redundant workflows
-// on when it is off, and changes no other setting. No build needs it, so
-// Setup calls it after everything it must do, and a refusal or a failure is
-// report.AutoCancelWarning, not an error.
+// on when Ensure read it off, and changes no other setting. No build needs
+// it, so Setup calls it after everything it must do, and a refusal or a
+// failure is report.AutoCancelWarning, not an error.
 func enableAutoCancel(ctx context.Context, ci CircleCI, repo Repository, report *Report) {
+	const warning = "%s: could not switch the project's auto-cancel of redundant workflows on: %s"
+	settings := report.Result.settings
+	if settings == nil {
+		report.AutoCancelWarning = fmt.Sprintf(warning, repo.Slug(), report.Result.SetupWorkflowsUnread)
+		return
+	}
+	if ac := settings.Advanced.AutocancelBuilds; ac != nil && *ac {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, autoCancelTimeout)
 	defer cancel()
-	settings, err := ci.GetProjectSettings(ctx, repo.Owner, repo.Name)
-	if err == nil {
-		if ac := settings.Advanced.AutocancelBuilds; ac != nil && *ac {
-			return
-		}
-		on := true
-		_, err = ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{AutocancelBuilds: &on}})
-	}
-	if err != nil {
-		report.AutoCancelWarning = fmt.Sprintf("%s: could not switch the project's auto-cancel of redundant workflows on: %v", repo.Slug(), err)
+	on := true
+	if _, err := ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{AutocancelBuilds: &on}}); err != nil {
+		report.AutoCancelWarning = fmt.Sprintf(warning, repo.Slug(), err)
 		return
 	}
 	report.EnabledAutoCancel = true
