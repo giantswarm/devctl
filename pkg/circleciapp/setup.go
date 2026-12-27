@@ -51,10 +51,6 @@ type GitHub interface {
 	// .circleci/config.yml template content (gen.ci.templateContent); false
 	// for a repository no team file declares.
 	TemplateContent(ctx context.Context, owner, repo string) (bool, error)
-	// AutoCancel says the repository wants CircleCI's auto-cancel of redundant
-	// workflows: true unless its team-file entry declares
-	// gen.ci.autoCancel: false, also for a repository no team file declares.
-	AutoCancel(ctx context.Context, owner, repo string) (bool, error)
 }
 
 // NewGitHub is the GitHub of a go-github client.
@@ -123,15 +119,6 @@ func (g gitHub) TemplateContent(ctx context.Context, owner, repo string) (bool, 
 		return false, err
 	}
 	return found && fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.TemplateContent, nil
-}
-
-// AutoCancel reads the entry as TemplateContent does.
-func (g gitHub) AutoCancel(ctx context.Context, owner, repo string) (bool, error) {
-	fields, found, err := releasewait.TeamFileEntries{GitHub: g.c}.FindEntry(ctx, owner, repo)
-	if err != nil {
-		return false, err
-	}
-	return !found || fields.AutoCancelOn(), nil
 }
 
 func (g gitHub) CircleCIHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error) {
@@ -213,6 +200,18 @@ type Run struct {
 type Report struct {
 	Result *Result
 	Runs   []Run
+	// EnabledAutoCancel says Setup switched the project's auto-cancel of
+	// redundant workflows on.
+	EnabledAutoCancel bool
+	// AutoCancelWarning is the line that says why it could not, empty when it
+	// did or when the setting was on.
+	AutoCancelWarning string
+}
+
+// Changed says Setup wrote a setting or a part of the pipeline; the runs it
+// started are in Runs.
+func (r *Report) Changed() bool {
+	return r.Result.Changed() || r.EnabledAutoCancel
 }
 
 // Green says every run waited for succeeded.
@@ -281,10 +280,12 @@ func releasesToBuild(ctx context.Context, gh GitHub, owner, repo string, progres
 // single-image release counts as built; ambiguous OAuth evidence for an
 // image tag stops dispatch. A tag cut before the trigger existed reached no
 // pipeline, as the scaffold's v0.1.0 of a new repository does. Then the default branch, when
-// Ensure changed the pipeline (Result.ChangedPipeline) or its head carries no App status, unless a tag run
+// Ensure wrote anything or its head carries no App status, unless a tag run
 // builds the branch's head already. A repository without
 // .circleci/config.yml on its default branch is IsNoConfig, before any
-// write. With Wait set the runs are followed until they settle.
+// write. Last, the project's auto-cancel of redundant workflows is switched on
+// when it is off (enableAutoCancel). With Wait set the runs are followed until
+// they settle.
 func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts Options) (*Report, error) {
 	progress := opts.Progress
 	if progress == nil {
@@ -330,12 +331,6 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		progress("%s: switched the project's setup workflows on", slug)
 	case result.SetupWorkflowsUnread != "":
 		progress("%s: could not read the project's setup workflows setting (%s); a project created since late 2023 has it on, and a pipeline that fails with \"Use of setup workflows must be enabled\" needs it switched on in the project settings", slug, result.SetupWorkflowsUnread)
-	}
-	if result.EnabledAutoCancel {
-		progress("%s: switched the project's auto-cancel of redundant workflows on", slug)
-	}
-	if w := result.AutoCancelWarning(slug); w != "" {
-		progress("%s", w)
 	}
 	for _, id := range result.DeletedOAuthHooks {
 		progress("%s: removed CircleCI's webhook %d, which the OAuth pipeline builds through", slug, id)
@@ -404,11 +399,11 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		}
 	}
 
-	// The default branch runs when the set-up changed the pipeline, or when its
+	// The default branch runs when the set-up changed anything, or when its
 	// head carries no status of the App pipeline: a pipeline made by hand, or
 	// a run of this command that failed after the set-up, leaves it unbuilt
 	// until the next push.
-	runBranch := result.ChangedPipeline()
+	runBranch := result.Changed()
 	if !runBranch {
 		head, err := gh.CircleCIStatuses(ctx, owner, repo, branch)
 		if err != nil {
@@ -458,6 +453,13 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		progress("%s: ran %s: pipeline %d, %s", slug, ref, p.Number, circleciclient.PipelineURL(owner, repo, p.Number))
 		report.Runs = append(report.Runs, Run{Ref: ref, Pipeline: *p})
 	}
+	enableAutoCancel(ctx, ci, repository, report)
+	switch {
+	case report.EnabledAutoCancel:
+		progress("%s: switched the project's auto-cancel of redundant workflows on", slug)
+	case report.AutoCancelWarning != "":
+		progress("%s", report.AutoCancelWarning)
+	}
 	if !opts.Wait {
 		return report, nil
 	}
@@ -478,4 +480,30 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		}
 	}
 	return report, nil
+}
+
+// autoCancelTimeout bounds enableAutoCancel: CircleCI's client has no timeout
+// of its own, and the --pending pass has other repositories to set up.
+const autoCancelTimeout = 10 * time.Second
+
+// enableAutoCancel switches the project's auto-cancel of redundant workflows
+// on when it is off, and changes no other setting. No build needs it, so
+// Setup calls it after everything it must do, and a refusal or a failure is
+// report.AutoCancelWarning, not an error.
+func enableAutoCancel(ctx context.Context, ci CircleCI, repo Repository, report *Report) {
+	ctx, cancel := context.WithTimeout(ctx, autoCancelTimeout)
+	defer cancel()
+	settings, err := ci.GetProjectSettings(ctx, repo.Owner, repo.Name)
+	if err == nil {
+		if ac := settings.Advanced.AutocancelBuilds; ac != nil && *ac {
+			return
+		}
+		on := true
+		_, err = ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{AutocancelBuilds: &on}})
+	}
+	if err != nil {
+		report.AutoCancelWarning = fmt.Sprintf("%s: could not switch the project's auto-cancel of redundant workflows on: %v", repo.Slug(), err)
+		return
+	}
+	report.EnabledAutoCancel = true
 }

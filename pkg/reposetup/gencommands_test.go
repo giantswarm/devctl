@@ -217,7 +217,6 @@ func TestGenCommandsPassEveryGenCIKey(t *testing.T) {
 		"requireCircleCIChecks": true, // the protection step's
 		"atsBranchOnly":         true, // deprecated, the generator ignores it
 		"templateContent":       true, // the reconciler's: no pipeline to generate
-		"autoCancel":            true, // a project setting, follow-circleci's
 	}
 	flagName := regexp.MustCompile(`(?:^|[^a-z0-9-])(--[a-z0-9]+(?:-[a-z0-9]+)*)`)
 

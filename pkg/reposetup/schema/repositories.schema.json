@@ -223,11 +223,6 @@
                 "type": "boolean",
                 "description": "The .circleci/config.yml this template repository carries is content for the repositories created from it, not its own pipeline: CircleCI has nothing to build here. The reconciler's circleci and release steps skip the repository (no follow, no deploy key, no tag build to verify) and its pull requests are judged from GitHub alone, as for any repository CircleCI does not build. Set it beside generate: false on a template whose configuration carries placeholders for the repositories created from it; generate: true contradicts it, and a template that builds itself leaves it out."
               },
-              "autoCancel": {
-                "type": "boolean",
-                "default": true,
-                "description": "Whether 'devctl repo follow-circleci' switches the CircleCI project setting 'Auto-cancel redundant workflows' on when it is off: a newer pipeline of a branch then cancels the unfinished workflows of the older ones; CircleCI never cancels on the default branch. The setting is the whole project's, CircleCI has none per branch, workflow or job. Set false for a repository whose superseded branch builds have to finish: devctl then leaves the setting as it is, on or off, and never switches it off."
-              },
               "releaseWorkflow": {
                 "type": "string",
                 "enum": [

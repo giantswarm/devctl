@@ -55,9 +55,8 @@ type Entry struct {
 	Outcome    Outcome  `json:"outcome"`
 	Reason     string   `json:"reason,omitempty"`
 	Runs       []RunRef `json:"runs,omitempty"`
-	// warning is what the set-up left undone (Result.AutoCancelWarning),
-	// empty mostly. The caller prints it: no later pass visits a repository
-	// whose pipeline is set up.
+	// warning is Report.AutoCancelWarning. The caller prints it: no later pass
+	// visits a repository whose pipeline is set up.
 	warning string
 }
 
@@ -117,7 +116,6 @@ func (p *pendingPass) run(ctx context.Context) (*Summary, error) {
 			continue
 		}
 		e := entry(slug, report)
-		e.warning = report.Result.AutoCancelWarning(slug)
 		// A run started is a write too: it proves the login writes.
 		if e.Outcome == OutcomeCreated || len(e.Runs) > 0 {
 			wrote = true
@@ -233,18 +231,18 @@ func (p *pendingPass) warnf(w string) {
 const switchedAutoCancel = "switched the project's auto-cancel of redundant workflows on"
 
 func entry(slug string, report *circleciapp.Report) Entry {
-	e := Entry{Repository: slug, Outcome: OutcomeAlreadySetUp}
-	if r := report.Result; r != nil && r.Changed() {
+	e := Entry{Repository: slug, Outcome: OutcomeAlreadySetUp, warning: report.AutoCancelWarning}
+	if r := report.Result; report.Changed() {
 		// Any write is the pass's: a definition, a trigger or a setting.
 		e.Outcome = OutcomeCreated
 		switch {
 		case r.FollowedProject:
 			e.Reason = "CircleCI knew no project, followed it as you to create it; the follow's own build of the default branch can leave a red OAuth setup status on it until its next push"
-			if r.EnabledAutoCancel {
+			if report.EnabledAutoCancel {
 				e.Reason += "; " + switchedAutoCancel
 			}
 		case r.CreatedDefinition:
-			if r.EnabledAutoCancel {
+			if report.EnabledAutoCancel {
 				// The text output prints the reason in place of its own line.
 				e.Reason = "created the GitHub App pipeline; " + switchedAutoCancel
 			}
@@ -256,7 +254,7 @@ func entry(slug string, report *circleciapp.Report) Entry {
 			if r.EnabledSetupWorkflows {
 				did = append(did, "switched the project's setup workflows on")
 			}
-			if r.EnabledAutoCancel {
+			if report.EnabledAutoCancel {
 				did = append(did, switchedAutoCancel)
 			}
 			e.Reason = "the pipeline existed; " + strings.Join(did, ", ")

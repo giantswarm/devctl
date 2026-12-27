@@ -154,7 +154,7 @@ func TestRunPending_WarningsGoInTheDocument(t *testing.T) {
 	r.stderr = &stderr
 	r.open = func(_ context.Context, _ string, warn func(string)) (circleciapp.GitHub, circleciapp.CircleCI, error) {
 		warn("your CircleCI login expires in 3 days")
-		return fakeGitHub{teamFileErr: errors.New("GitHub 502")}, &fakeCircleCI{autoCancelOff: true}, nil
+		return fakeGitHub{}, &fakeCircleCI{autoCancelOff: true, refuseSettings: true}, nil
 	}
 
 	require.NoError(t, r.runPending(t.Context()))
@@ -163,7 +163,7 @@ func TestRunPending_WarningsGoInTheDocument(t *testing.T) {
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
 	require.Len(t, doc.Warnings, 2)
 	require.Equal(t, "your CircleCI login expires in 3 days", doc.Warnings[0])
-	require.Contains(t, doc.Warnings[1], "giantswarm/new-service: left the project's auto-cancel of redundant workflows as it is")
+	require.Contains(t, doc.Warnings[1], "giantswarm/new-service: could not switch the project's auto-cancel of redundant workflows on")
 	require.Empty(t, stderr.String())
 }
 

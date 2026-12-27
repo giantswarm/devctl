@@ -37,10 +37,7 @@ The command, idempotent:
   2. gives it an all-pushes trigger (branches and tags) unless it has one,
      and switches the project's setup workflows on when they are off (the
      generated dynamic configuration needs them; a refused read is a
-     warning). It switches the project's "Auto-cancel redundant workflows"
-     on too, unless the team-file entry declares gen.ci.autoCancel: false:
-     devctl then leaves the setting as it is. A team file that cannot be read
-     leaves it too, with a warning;
+     warning);
   3. with --migrate, removes CircleCI's webhook from the repository, so a
      push builds once, on the App (an OAuth project builds through it; its
      trigger in CircleCI's API is synthetic and cannot be deleted); without
@@ -49,9 +46,11 @@ The command, idempotent:
      build -- the latest vX.Y.Z release, or the newest of every line on a
      multi-image repository; a tag cut before the trigger existed reached no
      pipeline, and one an OAuth follow built is never run again -- then the
-     default branch, when anything but the auto-cancel changed or it carries
-     no status of the GitHub App pipeline;
-  5. waits for those runs to settle (--wait=false returns at once).
+     default branch, when anything changed or it carries no status of the
+     GitHub App pipeline;
+  5. switches the project's "Auto-cancel redundant workflows" on when it is
+     off; what stops it is a warning;
+  6. waits for those runs to settle (--wait=false returns at once).
 The exit is 0 when every run is green.
 
 The CircleCI login is the keychain's (devctl auth login --circleci-only),

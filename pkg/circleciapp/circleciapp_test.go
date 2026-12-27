@@ -2,10 +2,10 @@ package circleciapp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -308,103 +308,62 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	require.False(t, result.Changed())
 }
 
-// TestSetupSwitchesAutoCancelOn: a set-up in place with the auto-cancel off
-// has it switched on, which starts no pipeline by itself; an opted-out
-// repository keeps it. What stops the switch is a warning, and the rest of
-// the set-up goes on.
-func TestSetupSwitchesAutoCancelOn(t *testing.T) {
-	const warning = "giantswarm/sample: left the project's auto-cancel of redundant workflows as it is"
+// TestSetupSwitchesAutoCancelOnLast: the auto-cancel is switched on after the
+// runs are started, and starts none by itself. What stops it is a warning.
+func TestSetupSwitchesAutoCancelOnLast(t *testing.T) {
+	const (
+		switched = "giantswarm/sample: switched the project's auto-cancel of redundant workflows on"
+		warning  = "giantswarm/sample: could not switch the project's auto-cancel of redundant workflows on: "
+	)
+	published := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	runs := []string{"create trigger all-pushes on app", "run app on tag v1.0.0", "run app on branch main"}
 	for name, tc := range map[string]struct {
-		ci     func(*fakeCircleCI)
-		gh     *fakeGitHub
-		writes []string
-		line   string
+		inPlace bool
+		ci      func(*fakeCircleCI)
+		writes  []string
+		line    string
 	}{
-		"off": {
-			gh:     (&fakeGitHub{}).built(),
-			writes: []string{"auto-cancel true"},
-			line:   "giantswarm/sample: switched the project's auto-cancel of redundant workflows on",
-		},
-		"off, the branch unbuilt": {
-			gh:     &fakeGitHub{},
-			writes: []string{"auto-cancel true", "run app on branch main"},
-			line:   "giantswarm/sample: switched the project's auto-cancel of redundant workflows on",
-		},
-		"opted out": {
-			gh: (&fakeGitHub{autoCancelOff: true}).built(),
-		},
-		"the team files unreadable": {
-			ci:     func(ci *fakeCircleCI) { ci.setupWorkflows = false },
-			gh:     (&fakeGitHub{teamFileErr: errors.New("GitHub 502")}).built(),
-			writes: []string{"setup workflows true", "run app on branch main"},
-			line:   warning + ": the team files could not be read for an opt-out (gen.ci.autoCancel): GitHub 502",
-		},
-		"the settings unreadable": {
-			ci:     func(ci *fakeCircleCI) { ci.settingsRefused = true },
-			gh:     &fakeGitHub{},
-			writes: []string{"run app on branch main"},
-			line:   warning + ": CircleCI refused the project settings",
-		},
-		"the write refused": {
-			ci:     func(ci *fakeCircleCI) { ci.settingsReadOnly = true },
-			gh:     &fakeGitHub{},
-			writes: []string{"run app on branch main"},
-			line:   warning + ": CircleCI refused the project settings",
-		},
+		"a new set-up":        {writes: append(slices.Clone(runs), "auto-cancel true"), line: switched},
+		"a set-up in place":   {inPlace: true, writes: []string{"auto-cancel true"}, line: switched},
+		"unreadable settings": {ci: func(ci *fakeCircleCI) { ci.settingsRefused = true }, writes: runs, line: warning},
+		"a refused write":     {ci: func(ci *fakeCircleCI) { ci.failAutoCancel = forbidden() }, writes: runs, line: warning},
+		"a failed write":      {ci: func(ci *fakeCircleCI) { ci.failAutoCancel = clientError(502) }, writes: runs, line: warning},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ci := newFake(appDef())
-			ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+			ci, gh := newFake(appDef()), &fakeGitHub{release: release("v1.0.0", published)}
 			ci.autoCancel = false
+			if tc.inPlace {
+				ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+				gh = (&fakeGitHub{}).built()
+			}
 			if tc.ci != nil {
 				tc.ci(ci)
 			}
 			var out strings.Builder
-			_, err := Setup(context.Background(), ci, tc.gh, "giantswarm", "sample", Options{Progress: func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }})
+			_, err := Setup(context.Background(), ci, gh, "giantswarm", "sample", Options{
+				Now:      func() time.Time { return published.Add(time.Hour) },
+				Progress: func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) },
+			})
 			require.NoError(t, err)
 			require.Equal(t, tc.writes, ci.writes)
-			if tc.line == "" {
-				require.NotContains(t, out.String(), "auto-cancel")
-				return
-			}
 			require.Contains(t, out.String(), tc.line)
 		})
 	}
 }
 
-// TestEnsureRemovesTheFollowsWebhookWithoutTheAutoCancel: only the run that
-// followed the repository removes the webhook of its follow, so a failed write
-// of the auto-cancel must not end it.
-func TestEnsureRemovesTheFollowsWebhookWithoutTheAutoCancel(t *testing.T) {
-	gh := &fakeGitHub{}
-	ci := newFake()
-	ci.noProject, ci.followCreates, ci.github = true, true, gh
-	ci.autoCancel, ci.failAutoCancel = false, true
-
-	result, err := Ensure(context.Background(), ci, gh, repo, false)
-
-	require.NoError(t, err)
-	require.Equal(t, []string{"hook 720499358"}, gh.deleted)
-	require.False(t, result.EnabledAutoCancel)
-	require.NotEmpty(t, result.AutoCancelUnset)
-}
-
-// TestSetupOutlivesASlowTeamFile: team files that do not answer cost the
-// auto-cancel, not the rest of a set-up running against a deadline, as the
-// automatic pass does.
-func TestSetupOutlivesASlowTeamFile(t *testing.T) {
+// TestSetupOutlivesAStalledAutoCancel: CircleCI not answering the write ends
+// neither the command nor the --pending pass, which has no deadline.
+func TestSetupOutlivesAStalledAutoCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
 		ci := newFake(appDef())
-		ci.setupWorkflows, ci.autoCancel = false, false
+		ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+		ci.autoCancel, ci.autoCancelHangs = false, true
 
-		report, err := Setup(ctx, ci, &fakeGitHub{teamFileHangs: true}, "giantswarm", "sample", Options{})
+		report, err := Setup(t.Context(), ci, (&fakeGitHub{}).built(), "giantswarm", "sample", Options{})
 
 		require.NoError(t, err)
-		require.NoError(t, ctx.Err(), "the lookup left time for the rest")
-		require.Equal(t, []string{"create trigger all-pushes on app", "setup workflows true", "run app on branch main"}, ci.writes)
-		require.NotEmpty(t, report.Result.AutoCancelUnset)
+		require.False(t, report.Changed())
+		require.NotEmpty(t, report.AutoCancelWarning)
 	})
 }
 

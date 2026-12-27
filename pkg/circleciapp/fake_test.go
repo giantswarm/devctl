@@ -35,12 +35,11 @@ type fakeCircleCI struct {
 	// read with 403.
 	setupWorkflows  bool
 	settingsRefused bool
-	// autoCancel is the project's auto-cancel setting; settingsReadOnly
-	// answers the write of the settings with 403.
-	autoCancel       bool
-	settingsReadOnly bool
-	// failAutoCancel answers the write of the auto-cancel with a 502.
-	failAutoCancel bool
+	// autoCancel is the project's auto-cancel setting; its write fails with
+	// failAutoCancel, or hangs until the context ends.
+	autoCancel      bool
+	failAutoCancel  error
+	autoCancelHangs bool
 	// failTriggers answers the trigger read of that definition with a 502.
 	failTriggers string
 	// failReads answers that many pipeline reads with a 502 first.
@@ -235,12 +234,6 @@ type fakeGitHub struct {
 	noConfig bool
 	// templateContent is the entry's gen.ci.templateContent.
 	templateContent bool
-	// autoCancelOff is an entry with gen.ci.autoCancel: false; teamFileErr
-	// fails its read.
-	autoCancelOff bool
-	teamFileErr   error
-	// teamFileHangs never answers its read before the context ends.
-	teamFileHangs bool
 	// hooks and keys are the repository's webhooks and deploy keys, all of
 	// them; hooksRefused and keysRefused answer their lists with 404, as
 	// GitHub does for an identity that is no repository admin, and
@@ -337,14 +330,6 @@ func (g *fakeGitHub) TemplateContent(context.Context, string, string) (bool, err
 	return g.templateContent, nil
 }
 
-func (g *fakeGitHub) AutoCancel(ctx context.Context, _, _ string) (bool, error) {
-	if g.teamFileHangs {
-		<-ctx.Done()
-		return false, ctx.Err()
-	}
-	return !g.autoCancelOff, g.teamFileErr
-}
-
 func (g *fakeGitHub) CommitSHA(_ context.Context, _, _, ref string) (string, error) {
 	if sha, ok := g.shas[ref]; ok {
 		return sha, nil
@@ -417,17 +402,18 @@ func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*cir
 	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &sw, AutocancelBuilds: &ac}}, nil
 }
 
-func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
-	if f.settingsReadOnly {
-		return nil, forbidden()
-	}
+func (f *fakeCircleCI) UpdateProjectSettings(ctx context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
 	if sw := s.Advanced.SetupWorkflows; sw != nil {
 		f.setupWorkflows = *sw
 		f.writes = append(f.writes, fmt.Sprintf("setup workflows %t", *sw))
 	}
 	if ac := s.Advanced.AutocancelBuilds; ac != nil {
-		if f.failAutoCancel {
-			return nil, clientError(502)
+		if f.autoCancelHangs {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if f.failAutoCancel != nil {
+			return nil, f.failAutoCancel
 		}
 		f.autoCancel = *ac
 		f.writes = append(f.writes, fmt.Sprintf("auto-cancel %t", *ac))

@@ -237,13 +237,6 @@ func (f Fields) RenovateOn() bool {
 	return f.Renovate == nil || *f.Renovate
 }
 
-// AutoCancelOn says whether devctl switches CircleCI's auto-cancel of
-// redundant workflows on for the repository: true unless the entry declares
-// gen.ci.autoCancel: false.
-func (f Fields) AutoCancelOn() bool {
-	return f.Gen == nil || f.Gen.CI == nil || f.Gen.CI.AutoCancel == nil || *f.Gen.CI.AutoCancel
-}
-
 // LineGateFields is the lineGate block: the land gate of a fork line.
 type LineGateFields struct {
 	// App is the numeric id of the GitHub App the line's sync pushes as: a
@@ -290,11 +283,7 @@ type CIFields struct {
 	// pipeline: CircleCI has nothing to build here. The reconciler's circleci
 	// and release steps skip the repository. It sits beside Generate false;
 	// Generate true beside it is refused.
-	TemplateContent bool `yaml:"templateContent"`
-	// AutoCancel is the repository's opt-out from CircleCI's "Auto-cancel
-	// redundant workflows": with false `devctl repo follow-circleci` leaves
-	// the project setting as it is. Nil is the default, true.
-	AutoCancel      *bool  `yaml:"autoCancel"`
+	TemplateContent bool   `yaml:"templateContent"`
 	ReleaseWorkflow string `yaml:"releaseWorkflow"`
 	// MaintenanceBranches says a fork line's maintenance branches
 	// (release-X.Y) cut releases too, each the patches of its X.Y series.

@@ -367,7 +367,7 @@ func TestPending_RunningOutOfTimeSkipsTheRest(t *testing.T) {
 // following it says so, and that the branch shows the follow's red OAuth
 // setup status until its next push.
 func TestEntrySaysTheProjectWasFollowed(t *testing.T) {
-	e := entry("giantswarm/new-service", &circleciapp.Report{Result: &circleciapp.Result{FollowedProject: true, CreatedDefinition: true, CreatedTrigger: true, EnabledAutoCancel: true}})
+	e := entry("giantswarm/new-service", &circleciapp.Report{Result: &circleciapp.Result{FollowedProject: true, CreatedDefinition: true, CreatedTrigger: true}, EnabledAutoCancel: true})
 	require.Equal(t, OutcomeCreated, e.Outcome)
 	require.Contains(t, e.Reason, "followed it as you to create it")
 	require.Contains(t, e.Reason, "red OAuth setup status")

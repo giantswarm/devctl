@@ -111,7 +111,7 @@ func (r *runner) run(ctx context.Context, arg string) error {
 	case err != nil:
 		return microerror.Mask(err)
 	}
-	if !report.Result.Changed() && len(report.Runs) == 0 {
+	if !report.Changed() && len(report.Runs) == 0 && report.AutoCancelWarning == "" {
 		fmt.Fprintf(r.stdout, "%s/%s: set up already, nothing to do\n", owner, repo)
 	}
 	if !report.Green() {

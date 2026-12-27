@@ -29,6 +29,7 @@ type fakeCircleCI struct {
 	workflowStatus string
 	writes         []string
 	autoCancelOff  bool // the project's auto-cancel setting is off
+	refuseSettings bool // the settings' write answers 403
 }
 
 func (f *fakeCircleCI) GetProject(context.Context, string, string) (*circleciclient.Project, error) {
@@ -128,8 +129,6 @@ type fakeGitHub struct {
 	noConfig bool
 	// repo is the repository's webhooks and deploy keys; nil carries none.
 	repo *fakeRepoState
-	// teamFileErr fails the read of the repository's team-file entry.
-	teamFileErr error
 }
 
 // fakeRepoState is what a CircleCI follow leaves on a repository: its
@@ -214,10 +213,6 @@ func (fakeGitHub) TemplateContent(context.Context, string, string) (bool, error)
 	return false, nil
 }
 
-func (g fakeGitHub) AutoCancel(context.Context, string, string) (bool, error) {
-	return true, g.teamFileErr
-}
-
 func (fakeGitHub) CommitSHA(_ context.Context, _, _, ref string) (string, error) {
 	return "sha-" + ref, nil
 }
@@ -276,6 +271,13 @@ func TestRun(t *testing.T) {
 		require.Contains(t, out.String(), "switched the project's auto-cancel of redundant workflows on")
 		require.NotContains(t, out.String(), "nothing to do")
 	})
+	t.Run("a refused auto-cancel is a warning, not nothing to do", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true, autoCancelOff: true, refuseSettings: true}
+		require.NoError(t, newRunner(ci, &out).run(context.Background(), "mcp-template"))
+		require.Contains(t, out.String(), "could not switch the project's auto-cancel of redundant workflows on")
+		require.NotContains(t, out.String(), "nothing to do")
+	})
 	t.Run("--migrate removes CircleCI's webhook, not the synthetic OAuth trigger", func(t *testing.T) {
 		var out bytes.Buffer
 		ci := &fakeCircleCI{setUp: true, workflowStatus: "success"}
@@ -320,6 +322,9 @@ func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*cir
 }
 
 func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
+	if f.refuseSettings {
+		return nil, apiError(http.StatusForbidden)
+	}
 	return &s, nil
 }
 
