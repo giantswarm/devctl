@@ -39,6 +39,8 @@ type fakeCircleCI struct {
 	// answers the write of the settings with 403.
 	autoCancel       bool
 	settingsReadOnly bool
+	// failAutoCancel answers the write of the auto-cancel with a 502.
+	failAutoCancel bool
 	// failTriggers answers the trigger read of that definition with a 502.
 	failTriggers string
 	// failReads answers that many pipeline reads with a 502 first.
@@ -237,6 +239,8 @@ type fakeGitHub struct {
 	// fails its read.
 	autoCancelOff bool
 	teamFileErr   error
+	// teamFileHangs never answers its read before the context ends.
+	teamFileHangs bool
 	// hooks and keys are the repository's webhooks and deploy keys, all of
 	// them; hooksRefused and keysRefused answer their lists with 404, as
 	// GitHub does for an identity that is no repository admin, and
@@ -333,7 +337,11 @@ func (g *fakeGitHub) TemplateContent(context.Context, string, string) (bool, err
 	return g.templateContent, nil
 }
 
-func (g *fakeGitHub) AutoCancel(context.Context, string, string) (bool, error) {
+func (g *fakeGitHub) AutoCancel(ctx context.Context, _, _ string) (bool, error) {
+	if g.teamFileHangs {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	return !g.autoCancelOff, g.teamFileErr
 }
 
@@ -418,6 +426,9 @@ func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s c
 		f.writes = append(f.writes, fmt.Sprintf("setup workflows %t", *sw))
 	}
 	if ac := s.Advanced.AutocancelBuilds; ac != nil {
+		if f.failAutoCancel {
+			return nil, clientError(502)
+		}
 		f.autoCancel = *ac
 		f.writes = append(f.writes, fmt.Sprintf("auto-cancel %t", *ac))
 	}

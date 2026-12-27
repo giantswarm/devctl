@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-github/v93/github"
@@ -369,6 +370,42 @@ func TestSetupSwitchesAutoCancelOn(t *testing.T) {
 			require.Contains(t, out.String(), tc.line)
 		})
 	}
+}
+
+// TestEnsureRemovesTheFollowsWebhookWithoutTheAutoCancel: only the run that
+// followed the repository removes the webhook of its follow, so a failed write
+// of the auto-cancel must not end it.
+func TestEnsureRemovesTheFollowsWebhookWithoutTheAutoCancel(t *testing.T) {
+	gh := &fakeGitHub{}
+	ci := newFake()
+	ci.noProject, ci.followCreates, ci.github = true, true, gh
+	ci.autoCancel, ci.failAutoCancel = false, true
+
+	result, err := Ensure(context.Background(), ci, gh, repo, false)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"hook 720499358"}, gh.deleted)
+	require.False(t, result.EnabledAutoCancel)
+	require.NotEmpty(t, result.AutoCancelUnset)
+}
+
+// TestSetupOutlivesASlowTeamFile: team files that do not answer cost the
+// auto-cancel, not the rest of a set-up running against a deadline, as the
+// automatic pass does.
+func TestSetupOutlivesASlowTeamFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		ci := newFake(appDef())
+		ci.setupWorkflows, ci.autoCancel = false, false
+
+		report, err := Setup(ctx, ci, &fakeGitHub{teamFileHangs: true}, "giantswarm", "sample", Options{})
+
+		require.NoError(t, err)
+		require.NoError(t, ctx.Err(), "the lookup left time for the rest")
+		require.Equal(t, []string{"create trigger all-pushes on app", "setup workflows true", "run app on branch main"}, ci.writes)
+		require.NotEmpty(t, report.Result.AutoCancelUnset)
+	})
 }
 
 // TestWaitEndsOnHoldAndOnEmptyPipelines: a workflow waiting for an approval

@@ -285,24 +285,6 @@ func TestPending_NamesTheAutoCancelItSwitchedOn(t *testing.T) {
 	}
 }
 
-func TestPending_WarnsOfAnAutoCancelLeftAlone(t *testing.T) {
-	m := &fakeManager{rows: []manager.Row{{Repository: "giantswarm/mcp-template", Team: "team-honeybadger"}}}
-	ci := &fakeCircleCI{setUp: true, autoCancelOff: true}
-	p := newPending(m, ci)
-	p.openCI = func(context.Context, string, func(string)) (circleciapp.GitHub, circleciapp.CircleCI, error) {
-		return fakeGitHub{teamFileErr: errors.New("GitHub 502")}, ci, nil
-	}
-	var warnings []string
-	p.warn = func(w string) { warnings = append(warnings, w) }
-
-	summary, err := p.run(t.Context())
-
-	require.NoError(t, err)
-	require.Equal(t, []Outcome{OutcomeAlreadySetUp}, outcomes(summary))
-	require.Len(t, warnings, 1)
-	require.Contains(t, warnings[0], "giantswarm/mcp-template: left the project's auto-cancel of redundant workflows as it is")
-}
-
 // staleDefaultBranch is GitHub with a default branch carrying no status of
 // the App pipeline: the set-up runs it again.
 type staleDefaultBranch struct{ fakeGitHub }

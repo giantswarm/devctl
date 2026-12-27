@@ -3,6 +3,7 @@ package followcircleci
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,6 +86,21 @@ func TestAuto_SetsUpAfterACommandAndSaysWhatItCreated(t *testing.T) {
 
 	require.Equal(t, []string{"definition new-service-app", "trigger all-pushes", "run branch main"}, f.ci.writes)
 	require.Equal(t, "devctl: giantswarm/new-service: created the GitHub App pipeline, ran branch main (pipeline 1)\n", f.stderr.String())
+}
+
+// No later pass visits a repository with a pipeline, so this one says what it
+// left undone.
+func TestAuto_WarnsOfAnAutoCancelLeftAlone(t *testing.T) {
+	f := newAuto(t, newService)
+	f.ci.autoCancelOff = true
+	f.auto.pass.openCI = func(context.Context, string, func(string)) (circleciapp.GitHub, circleciapp.CircleCI, error) {
+		return fakeGitHub{teamFileErr: errors.New("GitHub 502")}, f.ci, nil
+	}
+
+	f.auto.run(t.Context(), commands()["pr wait"])
+
+	require.Contains(t, f.stderr.String(), "devctl: giantswarm/new-service: created the GitHub App pipeline, ran branch main")
+	require.Contains(t, f.stderr.String(), "devctl: giantswarm/new-service: left the project's auto-cancel of redundant workflows as it is")
 }
 
 func TestAuto_RunsAtMostOnceEverySixHours(t *testing.T) {

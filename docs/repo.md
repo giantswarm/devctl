@@ -404,7 +404,10 @@ A repository whose superseded branch builds have to finish opts out in its team 
 
 ```yaml
 - name: my-service
+  componentType: service
   gen:
+    flavours: [app]
+    language: go
     ci:
       generate: true
       autoCancel: false
@@ -412,7 +415,8 @@ A repository whose superseded branch builds have to finish opts out in its team 
 
 devctl then leaves the setting as it is, on or off; a person switches it off in CircleCI's project settings. An
 entry without the field, and a repository no team file declares, get the default, on. When the team files cannot
-be read, devctl leaves the setting as it is, prints a warning and goes on with the set-up.
+be read, or CircleCI fails the write, devctl leaves the setting as it is, prints a warning and goes on with the
+set-up.
 
 The live schema in giantswarm/github must admit `gen.ci.autoCancel` before a team file can use it; the schema
 shipped here defines the field.
@@ -494,7 +498,9 @@ exit code or the stdout of the command you ran, and it runs after agent-facing c
 (`2>&1`) sees the pass's lines among it, and once every six hours a command can take up to about 22
 seconds longer. It writes on stderr:
 
-- a line per pipeline it created, setting it changed or run it started;
+- a line per pipeline it created, setting it changed or run it started, and one per
+  [auto-cancel setting](#auto-cancel-of-redundant-workflows) it left as it is because it could not read the team
+  files or CircleCI refused the project settings;
 - at most once a day, when repositories wait, one line naming them and what to do: the CircleCI or
   GitHub login that is missing or expired (`devctl auth login`, for CircleCI granting Write), or the
   repository admin who runs `devctl repo follow-circleci <repository>` for one CircleCI refuses you.

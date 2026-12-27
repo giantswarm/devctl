@@ -55,6 +55,10 @@ type Entry struct {
 	Outcome    Outcome  `json:"outcome"`
 	Reason     string   `json:"reason,omitempty"`
 	Runs       []RunRef `json:"runs,omitempty"`
+	// warning is what the set-up left undone (Result.AutoCancelWarning),
+	// empty mostly. The caller prints it: no later pass visits a repository
+	// whose pipeline is set up.
+	warning string
 }
 
 // Summary is a pass over the pending repositories.
@@ -112,8 +116,8 @@ func (p *pendingPass) run(ctx context.Context) (*Summary, error) {
 			failed = append(failed, slug)
 			continue
 		}
-		p.warnf(report.Result.AutoCancelWarning(slug))
 		e := entry(slug, report)
+		e.warning = report.Result.AutoCancelWarning(slug)
 		// A run started is a write too: it proves the login writes.
 		if e.Outcome == OutcomeCreated || len(e.Runs) > 0 {
 			wrote = true
