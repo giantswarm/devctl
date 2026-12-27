@@ -247,8 +247,8 @@ func TestPending_WarnsWhenTheListIsCut(t *testing.T) {
 type setupWorkflowsOff struct{ *fakeCircleCI }
 
 func (setupWorkflowsOff) GetProjectSettings(context.Context, string, string) (*circleciclient.ProjectSettings, error) {
-	off := false
-	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &off}}, nil
+	off, on := false, true
+	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &off, AutocancelBuilds: &on}}, nil
 }
 
 func TestPending_ASwitchedSettingIsAChange(t *testing.T) {
@@ -264,6 +264,43 @@ func TestPending_ASwitchedSettingIsAChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, OutcomeCreated, summary.Repositories[0].Outcome)
 	require.Equal(t, "the pipeline existed; switched the project's setup workflows on", summary.Repositories[0].Reason)
+}
+
+func TestPending_NamesTheAutoCancelItSwitchedOn(t *testing.T) {
+	m := &fakeManager{rows: []manager.Row{{Repository: "giantswarm/mcp-template", Team: "team-honeybadger"}}}
+	for name, tc := range map[string]struct {
+		setUp  bool
+		reason string
+	}{
+		"beside a created pipeline":       {reason: "created the GitHub App pipeline; switched the project's auto-cancel of redundant workflows on"},
+		"on a pipeline that was in place": {setUp: true, reason: "the pipeline existed; switched the project's auto-cancel of redundant workflows on"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			summary, err := newPending(m, &fakeCircleCI{setUp: tc.setUp, autoCancelOff: true}).run(t.Context())
+
+			require.NoError(t, err)
+			require.Equal(t, OutcomeCreated, summary.Repositories[0].Outcome)
+			require.Equal(t, tc.reason, summary.Repositories[0].Reason)
+		})
+	}
+}
+
+func TestPending_WarnsOfAnAutoCancelLeftAlone(t *testing.T) {
+	m := &fakeManager{rows: []manager.Row{{Repository: "giantswarm/mcp-template", Team: "team-honeybadger"}}}
+	ci := &fakeCircleCI{setUp: true, autoCancelOff: true}
+	p := newPending(m, ci)
+	p.openCI = func(context.Context, string, func(string)) (circleciapp.GitHub, circleciapp.CircleCI, error) {
+		return fakeGitHub{teamFileErr: errors.New("GitHub 502")}, ci, nil
+	}
+	var warnings []string
+	p.warn = func(w string) { warnings = append(warnings, w) }
+
+	summary, err := p.run(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, []Outcome{OutcomeAlreadySetUp}, outcomes(summary))
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "giantswarm/mcp-template: left the project's auto-cancel of redundant workflows as it is")
 }
 
 // staleDefaultBranch is GitHub with a default branch carrying no status of
@@ -348,8 +385,9 @@ func TestPending_RunningOutOfTimeSkipsTheRest(t *testing.T) {
 // following it says so, and that the branch shows the follow's red OAuth
 // setup status until its next push.
 func TestEntrySaysTheProjectWasFollowed(t *testing.T) {
-	e := entry("giantswarm/new-service", &circleciapp.Report{Result: &circleciapp.Result{FollowedProject: true, CreatedDefinition: true, CreatedTrigger: true}})
+	e := entry("giantswarm/new-service", &circleciapp.Report{Result: &circleciapp.Result{FollowedProject: true, CreatedDefinition: true, CreatedTrigger: true, EnabledAutoCancel: true}})
 	require.Equal(t, OutcomeCreated, e.Outcome)
 	require.Contains(t, e.Reason, "followed it as you to create it")
 	require.Contains(t, e.Reason, "red OAuth setup status")
+	require.Contains(t, e.Reason, "switched the project's auto-cancel of redundant workflows on")
 }

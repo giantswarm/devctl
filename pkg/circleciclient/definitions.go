@@ -232,6 +232,10 @@ type AdvancedSettings struct {
 	// generated pipeline needs (`Use of setup workflows must be enabled in
 	// project settings` otherwise).
 	SetupWorkflows *bool `json:"setup_workflows,omitempty"`
+	// AutocancelBuilds is "Auto-cancel redundant workflows": a newer pipeline
+	// of a branch cancels the unfinished workflows of the older ones, never on
+	// the default branch.
+	AutocancelBuilds *bool `json:"autocancel_builds,omitempty"`
 }
 
 // GetProjectSettings returns the v2 project settings.

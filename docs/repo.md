@@ -372,7 +372,9 @@ The command is idempotent:
    through the GitHub App, `.circleci/config.yml`).
 3. It gives the pipeline an `all-pushes` trigger (branches and tags) unless it has an enabled one, and
    switches the project's setup workflows on when they are off: the generated dynamic configuration needs
-   them. CircleCI refusing the setting to you is a warning, not an error.
+   them. It switches the project's
+   [auto-cancel of redundant workflows](#auto-cancel-of-redundant-workflows) on as well. CircleCI refusing
+   the settings to you is a warning, not an error.
 4. With `--migrate` it removes CircleCI's webhook from the repository, so a push builds once: an OAuth
    project builds through it. The trigger CircleCI's API lists for the OAuth pipeline is synthetic and
    cannot be deleted (CircleCI answers 404 "Trigger not found"), so it is left alone, and so is CircleCI's
@@ -382,13 +384,38 @@ The command is idempotent:
    or the newest release of every line on a multi-image repository): a tag cut before the trigger
    existed reached no pipeline. A tag an OAuth pipeline built (its status's job ran in the tag's
    pipeline) is never run again, nor one whose OAuth job CircleCI does not show you. Then it runs the
-   default branch, when anything changed or the branch carries no status of the GitHub App pipeline.
+   default branch, when anything but the auto-cancel setting changed or the branch carries no status of the GitHub App pipeline.
 6. It waits for those runs (`--wait=false` returns at once, `--timeout` bounds the wait). The exit is 0
    when every run is green.
 
 The login is `devctl auth login --circleci-only`, granted **Write** on the consent page; a Read-only
 login is refused on the first write with exit 8. A repository without `.circleci/config.yml` on its
 default branch is refused before any write.
+
+### Auto-cancel of redundant workflows
+
+The command switches CircleCI's project setting "Auto-cancel redundant workflows" on when it is off, on a new
+set-up, on a repository that is set up already and in the `--pending` pass. A newer pipeline of a branch then
+[cancels the unfinished workflows](https://circleci.com/docs/guides/orchestrate/skip-build/) of the older ones;
+CircleCI never cancels on the default branch. The setting is the whole project's: CircleCI has none per branch,
+workflow or job. Switching it on starts no pipeline, and devctl never switches it off.
+
+A repository whose superseded branch builds have to finish opts out in its team file in giantswarm/github:
+
+```yaml
+- name: my-service
+  gen:
+    ci:
+      generate: true
+      autoCancel: false
+```
+
+devctl then leaves the setting as it is, on or off; a person switches it off in CircleCI's project settings. An
+entry without the field, and a repository no team file declares, get the default, on. When the team files cannot
+be read, devctl leaves the setting as it is, prints a warning and goes on with the set-up.
+
+The live schema in giantswarm/github must admit `gen.ci.autoCancel` before a team file can use it; the schema
+shipped here defines the field.
 
 ### `--stop`
 
@@ -448,8 +475,9 @@ CircleCI then refuses is reported `refused`, and counts as nothing written.
 `warnings`) with `pending`, the number of pending repositories, and `repositories[]`: each with
 `repository`, `outcome` (`created`, `already-set-up`, `refused`, `failed`, `skipped`), `reason` and the
 `runs[]` it started (`ref`, `pipeline`). `created` is any write of the set-up: on a pipeline that
-existed, `reason` says which (its trigger, the project's setup workflows). Warnings, such as a CircleCI
-login about to expire, are in `warnings`.
+existed, `reason` says which (its trigger, the project's setup workflows). `reason` names the auto-cancel
+setting whenever the pass switched it on, also beside a created pipeline. Warnings, such as a CircleCI login
+about to expire or an auto-cancel setting left as it is, are in `warnings`.
 
 ### The automatic pass
 

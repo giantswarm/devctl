@@ -94,3 +94,49 @@ func TestSetupDiscoversPublishedReleasePages(t *testing.T) {
 		})
 	}
 }
+
+// TestAutoCancelReadsTheTeamFile: the auto-cancel is on unless the entry says
+// gen.ci.autoCancel: false; an unreadable team file is an error, never a yes.
+func TestAutoCancelReadsTheTeamFile(t *testing.T) {
+	const teamFile = `
+- name: opted-out
+  gen: {flavours: [app], language: go, ci: {generate: true, autoCancel: false}}
+- name: opted-in
+  gen: {flavours: [app], language: go, ci: {generate: true, autoCancel: true}}
+- name: silent
+  gen: {flavours: [app], language: go, ci: {generate: true}}
+- name: no-gen
+`
+	broken := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		file := map[string]any{"type": "file", "name": "team-a.yaml", "path": "repositories/team-a.yaml"}
+		var response any = []any{file}
+		if r.URL.Path == "/repos/giantswarm/github/contents/repositories/team-a.yaml" {
+			if broken {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			file["content"] = teamFile
+			response = file
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Errorf("encoding GitHub fixture: %v", err)
+		}
+	}))
+	defer srv.Close()
+	client, err := github.NewClient(github.WithHTTPClient(srv.Client()), github.WithURLs(new(srv.URL+"/"), nil))
+	require.NoError(t, err)
+	gh := NewGitHub(client)
+
+	for repo, want := range map[string]bool{"opted-out": false, "opted-in": true, "silent": true, "no-gen": true, "undeclared": true} {
+		got, err := gh.AutoCancel(context.Background(), "giantswarm", repo)
+		require.NoError(t, err, repo)
+		require.Equal(t, want, got, repo)
+	}
+
+	broken = true
+	got, err := gh.AutoCancel(context.Background(), "giantswarm", "silent")
+	require.Error(t, err)
+	require.False(t, got)
+}

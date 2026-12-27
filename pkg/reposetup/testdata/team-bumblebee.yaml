@@ -349,3 +349,11 @@
     ci:
       generate: true
       templateContent: true
+- name: auto-cancel-off
+  componentType: service
+  gen:
+    flavours: [app]
+    language: go
+    ci:
+      generate: true
+      autoCancel: false

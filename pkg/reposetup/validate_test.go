@@ -83,6 +83,7 @@ func TestValidateEntries(t *testing.T) {
 		{name: "renovate-not-bool", template: TemplateGo, verdict: VerdictFree, fields: []string{"renovate"}},
 		{name: "ci-without-generate", template: TemplateChart, verdict: VerdictFree},
 		{name: "chart-release-gate", template: TemplateChart, verdict: VerdictFree},
+		{name: "auto-cancel-off", template: TemplateGo, verdict: VerdictFree},
 		{name: "template-content", template: TemplateGo, verdict: VerdictFree},
 		{name: "template-content-generated", template: TemplateGo, verdict: VerdictFree, fields: []string{"gen.ci.templateContent"}},
 		{name: "maintenance-branches", template: TemplateMinimal, verdict: VerdictFree},

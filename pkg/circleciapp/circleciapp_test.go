@@ -2,8 +2,11 @@ package circleciapp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,7 +296,7 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.EnabledSetupWorkflows)
 	require.True(t, result.Changed())
-	require.Equal(t, []string{"enable setup workflows"}, ci.writes)
+	require.Equal(t, []string{"setup workflows true"}, ci.writes)
 
 	ci = newFake(appDef())
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
@@ -302,6 +305,70 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, result.SetupWorkflowsUnread)
 	require.False(t, result.Changed())
+}
+
+// TestSetupSwitchesAutoCancelOn: a set-up in place with the auto-cancel off
+// has it switched on, which starts no pipeline by itself; an opted-out
+// repository keeps it. What stops the switch is a warning, and the rest of
+// the set-up goes on.
+func TestSetupSwitchesAutoCancelOn(t *testing.T) {
+	const warning = "giantswarm/sample: left the project's auto-cancel of redundant workflows as it is"
+	for name, tc := range map[string]struct {
+		ci     func(*fakeCircleCI)
+		gh     *fakeGitHub
+		writes []string
+		line   string
+	}{
+		"off": {
+			gh:     (&fakeGitHub{}).built(),
+			writes: []string{"auto-cancel true"},
+			line:   "giantswarm/sample: switched the project's auto-cancel of redundant workflows on",
+		},
+		"off, the branch unbuilt": {
+			gh:     &fakeGitHub{},
+			writes: []string{"auto-cancel true", "run app on branch main"},
+			line:   "giantswarm/sample: switched the project's auto-cancel of redundant workflows on",
+		},
+		"opted out": {
+			gh: (&fakeGitHub{autoCancelOff: true}).built(),
+		},
+		"the team files unreadable": {
+			ci:     func(ci *fakeCircleCI) { ci.setupWorkflows = false },
+			gh:     (&fakeGitHub{teamFileErr: errors.New("GitHub 502")}).built(),
+			writes: []string{"setup workflows true", "run app on branch main"},
+			line:   warning + ": the team files could not be read for an opt-out (gen.ci.autoCancel): GitHub 502",
+		},
+		"the settings unreadable": {
+			ci:     func(ci *fakeCircleCI) { ci.settingsRefused = true },
+			gh:     &fakeGitHub{},
+			writes: []string{"run app on branch main"},
+			line:   warning + ": CircleCI refused the project settings",
+		},
+		"the write refused": {
+			ci:     func(ci *fakeCircleCI) { ci.settingsReadOnly = true },
+			gh:     &fakeGitHub{},
+			writes: []string{"run app on branch main"},
+			line:   warning + ": CircleCI refused the project settings",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ci := newFake(appDef())
+			ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+			ci.autoCancel = false
+			if tc.ci != nil {
+				tc.ci(ci)
+			}
+			var out strings.Builder
+			_, err := Setup(context.Background(), ci, tc.gh, "giantswarm", "sample", Options{Progress: func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) }})
+			require.NoError(t, err)
+			require.Equal(t, tc.writes, ci.writes)
+			if tc.line == "" {
+				require.NotContains(t, out.String(), "auto-cancel")
+				return
+			}
+			require.Contains(t, out.String(), tc.line)
+		})
+	}
 }
 
 // TestWaitEndsOnHoldAndOnEmptyPipelines: a workflow waiting for an approval

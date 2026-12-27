@@ -87,11 +87,35 @@ type Result struct {
 	// empty when it was: CircleCI may refuse the person its project
 	// settings, and a project created since late 2023 has them on anyway.
 	SetupWorkflowsUnread string
+	// EnabledAutoCancel says Ensure switched the project's auto-cancel of
+	// redundant workflows on.
+	EnabledAutoCancel bool
+	// AutoCancelUnset is why the auto-cancel could not be read or switched
+	// on, empty when it was, or was not to be: CircleCI refused the person the
+	// project settings, or the team file that may opt the repository out could
+	// not be read.
+	AutoCancelUnset string
 }
 
 // Changed says Ensure wrote anything.
 func (r *Result) Changed() bool {
+	return r.ChangedPipeline() || r.EnabledAutoCancel
+}
+
+// ChangedPipeline says Ensure wrote anything that decides whether or how the
+// repository builds, so that the default branch needs a run. The auto-cancel
+// decides neither.
+func (r *Result) ChangedPipeline() bool {
 	return r.FollowedProject || r.CreatedDefinition || r.CreatedTrigger || len(r.DeletedOAuthHooks) > 0 || r.EnabledSetupWorkflows
+}
+
+// AutoCancelWarning is the line that says why the auto-cancel of slug was not
+// switched on, empty when there is nothing to warn of.
+func (r *Result) AutoCancelWarning(slug string) string {
+	if r.AutoCancelUnset == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s: left the project's auto-cancel of redundant workflows as it is: %s", slug, r.AutoCancelUnset)
 }
 
 // Ensure makes repo build on a GitHub App pipeline, idempotently: it finds
@@ -105,7 +129,10 @@ func (r *Result) Changed() bool {
 // definition itself is CircleCI's and stays, and so does CircleCI's deploy
 // key, which builds nothing without the webhook. The project's setup workflows, which the generated dynamic
 // configuration needs, are switched on when they are off; CircleCI refusing
-// the person the settings (403) is noted in the result, not an error. A login
+// the person the settings (403) is noted in the result, not an error. The
+// project's auto-cancel of redundant workflows is switched on with them,
+// unless the repository's team-file entry opts out (gen.ci.autoCancel: false);
+// a team file that cannot be read leaves it alone and is noted too. A login
 // that granted Read access only is refused with circleciclient.IsForbidden on
 // the first write.
 //
@@ -194,7 +221,7 @@ func Ensure(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, migrat
 		result.CreatedTrigger = true
 	}
 
-	if err := ensureSetupWorkflows(ctx, ci, repo, result); err != nil {
+	if err := ensureSettings(ctx, ci, gh, repo, result); err != nil {
 		return nil, microerror.Mask(err)
 	}
 
@@ -257,31 +284,53 @@ func stopOAuth(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, pro
 	return nil
 }
 
-// ensureSetupWorkflows switches the project's setup workflows on when they
-// are off. A refusal (403, or 404 for settings the person may not see) is
-// noted in result.SetupWorkflowsUnread.
-func ensureSetupWorkflows(ctx context.Context, ci CircleCI, repo Repository, result *Result) error {
+// ensureSettings switches the project's setup workflows and its auto-cancel of
+// redundant workflows on when they are off, and changes no other setting. A
+// refusal (403, or 404 for settings the person may not see) is noted in
+// result.SetupWorkflowsUnread and result.AutoCancelUnset. The team files are
+// read only when the auto-cancel is off.
+func ensureSettings(ctx context.Context, ci CircleCI, gh GitHub, repo Repository, result *Result) error {
 	settings, err := ci.GetProjectSettings(ctx, repo.Owner, repo.Name)
 	switch {
 	case circleciclient.IsForbidden(err) || circleciclient.IsNotFound(err):
 		result.SetupWorkflowsUnread = err.Error()
+		result.AutoCancelUnset = "CircleCI refused the project settings: " + err.Error()
 		return nil
 	case err != nil:
 		return microerror.Mask(err)
-	}
-	if sw := settings.Advanced.SetupWorkflows; sw != nil && *sw {
-		return nil
 	}
 	on := true
-	_, err = ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &on}})
+	var change circleciclient.AdvancedSettings
+	if sw := settings.Advanced.SetupWorkflows; sw == nil || !*sw {
+		change.SetupWorkflows = &on
+	}
+	if ac := settings.Advanced.AutocancelBuilds; ac == nil || !*ac {
+		wanted, err := gh.AutoCancel(ctx, repo.Owner, repo.Name)
+		switch {
+		case err != nil:
+			result.AutoCancelUnset = "the team files could not be read for an opt-out (gen.ci.autoCancel): " + err.Error()
+		case wanted:
+			change.AutocancelBuilds = &on
+		}
+	}
+	if change == (circleciclient.AdvancedSettings{}) {
+		return nil
+	}
+	_, err = ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: change})
 	switch {
 	case circleciclient.IsForbidden(err) || circleciclient.IsNotFound(err):
-		result.SetupWorkflowsUnread = err.Error()
+		if change.SetupWorkflows != nil {
+			result.SetupWorkflowsUnread = err.Error()
+		}
+		if change.AutocancelBuilds != nil {
+			result.AutoCancelUnset = "CircleCI refused the project settings: " + err.Error()
+		}
 		return nil
 	case err != nil:
 		return microerror.Mask(err)
 	}
-	result.EnabledSetupWorkflows = true
+	result.EnabledSetupWorkflows = change.SetupWorkflows != nil
+	result.EnabledAutoCancel = change.AutocancelBuilds != nil
 	return nil
 }
 

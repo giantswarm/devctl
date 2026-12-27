@@ -23,8 +23,8 @@ type Outcome string
 
 const (
 	// OutcomeCreated: the pass wrote the set-up: the GitHub App pipeline, or
-	// on one that existed its trigger or the project's setup workflows (the
-	// reason says which).
+	// on one that existed its trigger or a setting of the project, its setup
+	// workflows or its auto-cancel (the reason says which).
 	OutcomeCreated Outcome = "created"
 	// OutcomeAlreadySetUp: the pipeline and its trigger were in place.
 	OutcomeAlreadySetUp Outcome = "already-set-up"
@@ -112,6 +112,7 @@ func (p *pendingPass) run(ctx context.Context) (*Summary, error) {
 			failed = append(failed, slug)
 			continue
 		}
+		p.warnf(report.Result.AutoCancelWarning(slug))
 		e := entry(slug, report)
 		// A run started is a write too: it proves the login writes.
 		if e.Outcome == OutcomeCreated || len(e.Runs) > 0 {
@@ -224,6 +225,9 @@ func (p *pendingPass) warnf(w string) {
 	}
 }
 
+// switchedAutoCancel is the reason's part for the auto-cancel setting.
+const switchedAutoCancel = "switched the project's auto-cancel of redundant workflows on"
+
 func entry(slug string, report *circleciapp.Report) Entry {
 	e := Entry{Repository: slug, Outcome: OutcomeAlreadySetUp}
 	if r := report.Result; r != nil && r.Changed() {
@@ -232,13 +236,24 @@ func entry(slug string, report *circleciapp.Report) Entry {
 		switch {
 		case r.FollowedProject:
 			e.Reason = "CircleCI knew no project, followed it as you to create it; the follow's own build of the default branch can leave a red OAuth setup status on it until its next push"
-		case !r.CreatedDefinition:
+			if r.EnabledAutoCancel {
+				e.Reason += "; " + switchedAutoCancel
+			}
+		case r.CreatedDefinition:
+			if r.EnabledAutoCancel {
+				// The text output prints the reason in place of its own line.
+				e.Reason = "created the GitHub App pipeline; " + switchedAutoCancel
+			}
+		default:
 			var did []string
 			if r.CreatedTrigger {
 				did = append(did, "added its all-pushes trigger")
 			}
 			if r.EnabledSetupWorkflows {
 				did = append(did, "switched the project's setup workflows on")
+			}
+			if r.EnabledAutoCancel {
+				did = append(did, switchedAutoCancel)
 			}
 			e.Reason = "the pipeline existed; " + strings.Join(did, ", ")
 		}

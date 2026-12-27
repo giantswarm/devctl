@@ -51,6 +51,10 @@ type GitHub interface {
 	// .circleci/config.yml template content (gen.ci.templateContent); false
 	// for a repository no team file declares.
 	TemplateContent(ctx context.Context, owner, repo string) (bool, error)
+	// AutoCancel says the repository wants CircleCI's auto-cancel of redundant
+	// workflows: true unless its team-file entry declares
+	// gen.ci.autoCancel: false, also for a repository no team file declares.
+	AutoCancel(ctx context.Context, owner, repo string) (bool, error)
 }
 
 // NewGitHub is the GitHub of a go-github client.
@@ -119,6 +123,15 @@ func (g gitHub) TemplateContent(ctx context.Context, owner, repo string) (bool, 
 		return false, err
 	}
 	return found && fields.Gen != nil && fields.Gen.CI != nil && fields.Gen.CI.TemplateContent, nil
+}
+
+// AutoCancel reads the entry as TemplateContent does.
+func (g gitHub) AutoCancel(ctx context.Context, owner, repo string) (bool, error) {
+	fields, found, err := releasewait.TeamFileEntries{GitHub: g.c}.FindEntry(ctx, owner, repo)
+	if err != nil {
+		return false, err
+	}
+	return !found || fields.AutoCancelOn(), nil
 }
 
 func (g gitHub) CircleCIHooks(ctx context.Context, owner, repo string) ([]*github.Hook, error) {
@@ -268,7 +281,7 @@ func releasesToBuild(ctx context.Context, gh GitHub, owner, repo string, progres
 // single-image release counts as built; ambiguous OAuth evidence for an
 // image tag stops dispatch. A tag cut before the trigger existed reached no
 // pipeline, as the scaffold's v0.1.0 of a new repository does. Then the default branch, when
-// Ensure wrote anything or its head carries no App status, unless a tag run
+// Ensure changed the pipeline (Result.ChangedPipeline) or its head carries no App status, unless a tag run
 // builds the branch's head already. A repository without
 // .circleci/config.yml on its default branch is IsNoConfig, before any
 // write. With Wait set the runs are followed until they settle.
@@ -317,6 +330,12 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		progress("%s: switched the project's setup workflows on", slug)
 	case result.SetupWorkflowsUnread != "":
 		progress("%s: could not read the project's setup workflows setting (%s); a project created since late 2023 has it on, and a pipeline that fails with \"Use of setup workflows must be enabled\" needs it switched on in the project settings", slug, result.SetupWorkflowsUnread)
+	}
+	if result.EnabledAutoCancel {
+		progress("%s: switched the project's auto-cancel of redundant workflows on", slug)
+	}
+	if w := result.AutoCancelWarning(slug); w != "" {
+		progress("%s", w)
 	}
 	for _, id := range result.DeletedOAuthHooks {
 		progress("%s: removed CircleCI's webhook %d, which the OAuth pipeline builds through", slug, id)
@@ -385,11 +404,11 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		}
 	}
 
-	// The default branch runs when the set-up changed anything, or when its
+	// The default branch runs when the set-up changed the pipeline, or when its
 	// head carries no status of the App pipeline: a pipeline made by hand, or
 	// a run of this command that failed after the set-up, leaves it unbuilt
 	// until the next push.
-	runBranch := result.Changed()
+	runBranch := result.ChangedPipeline()
 	if !runBranch {
 		head, err := gh.CircleCIStatuses(ctx, owner, repo, branch)
 		if err != nil {
