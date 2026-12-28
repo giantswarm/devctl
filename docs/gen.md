@@ -556,7 +556,7 @@ Do not use them on a job that builds something another job needs. A job with `pa
 
 The setup job computes the git tree and passes it to the pipeline as the parameter `git-tree`. The record is a CircleCI cache with the key `tested-tree-v1-<job>-<git tree>`: CircleCI keeps it for 15 days, or less when the organization or the job sets a shorter retention, and never overwrites it; a job without a record runs in full.
 
-The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason only `main` and tags read the records: a false one removes the repeated test after a merge, and cannot make the checks of a pull request green. The one exception is a pull request whose head branch is `main`, for example into a release branch: its jobs can skip too. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
+The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason only the pipelines of `main` and of tags use a record to skip: a false one removes the repeated test after a merge, and the pipeline of a pull request's branch always tests. Two rare pull requests can still show the status of a skipped job: one whose head branch is `main`, and one whose head commit has a release tag, because CircleCI posts the statuses of both pipelines on the same commit. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
 
 ### Template repositories
 

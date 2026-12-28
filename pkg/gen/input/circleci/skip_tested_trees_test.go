@@ -208,12 +208,13 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 		"unknown tree, a record by prefix":    {record: own, tree: "", onTag: "stop", env: branch("main"), want: runs},
 		"unknown tree, a record without tree": {record: "node-build ", tree: "", onTag: "stop", env: branch("main"), want: runs},
 
-		"branch, a marker before the guard":     {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerBefore: ownMarker},
-		"branch, a marker after the guard":      {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerAfter: ownMarker},
-		"tag, another job's marker before":      {tree: tree, onTag: "build", env: tag("0"), want: runs, markerBefore: otherMarker},
-		"tag, another job's marker after":       {tree: tree, onTag: "build", env: tag("0"), want: runs, markerAfter: otherMarker},
-		"tag, container 1 with a marker":        {tree: tree, onTag: "build", env: tag("1"), want: runs, markerAfter: ownMarker},
-		"tag, unknown tree and a treeless mark": {onTag: "build", env: tag("0"), want: runs, markerAfter: jobID + " "},
+		"branch, a marker before the guard":      {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerBefore: ownMarker},
+		"branch, a marker after the guard":       {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerAfter: ownMarker},
+		"tag, another job's marker before":       {tree: tree, onTag: "build", env: tag("0"), want: runs, markerBefore: otherMarker},
+		"tag, another job's marker after":        {tree: tree, onTag: "build", env: tag("0"), want: runs, markerAfter: otherMarker},
+		"tag, this job's marker of another tree": {tree: tree, onTag: "build", env: tag("0"), want: runs, markerAfter: jobID + " " + otherTree},
+		"tag, container 1 with a marker":         {tree: tree, onTag: "build", env: tag("1"), want: runs, markerAfter: ownMarker},
+		"tag, unknown tree and a treeless mark":  {onTag: "build", env: tag("0"), want: runs, markerAfter: jobID + " "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
