@@ -25,6 +25,9 @@ func Test_Run_SkipTestedTrees(t *testing.T) {
 		t.Chdir(t.TempDir())
 		err := runCommand(t, "--repo-name=example", "--language=generic", "--flavour=app", "--skip-tested-trees")
 		require.True(t, circleci.IsInvalidConfig(err), "err = %v", err)
-		require.NoFileExists(t, ".circleci/workflows.yml")
+		require.ErrorContains(t, err, "go-build")
+		written, err := os.ReadDir(".")
+		require.NoError(t, err)
+		require.Empty(t, written)
 	})
 }

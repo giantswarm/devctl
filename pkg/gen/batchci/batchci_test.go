@@ -129,6 +129,10 @@ func TestCircleSetupTransition(t *testing.T) {
 			if !bytes.Contains(got, []byte("continuation/continue")) || !bytes.Contains(got, []byte(".circleci/custom.yml")) {
 				t.Fatal("lost custom continuation")
 			}
+			const parameters = "/tmp/pipeline-parameters.json"
+			if bytes.Contains(got, []byte("> "+parameters)) != setup.skipTestedTrees || bytes.Contains(got, []byte("parameters: "+parameters)) != setup.skipTestedTrees {
+				t.Fatalf("git tree parameter, want %v: %s", setup.skipTestedTrees, got)
+			}
 		}
 	}
 }

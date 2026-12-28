@@ -139,8 +139,8 @@ commands:
           fi
           if [ "$action" = build ]; then
             if [ "${CIRCLE_NODE_INDEX:-0}" -eq 0 ]; then
-              # The Verify step reads it, prints the line and ends.
-              echo "export TESTED_GIT_TREE=$GIT_TREE" >> "$BASH_ENV"
+              # The Verify step finds this file, prints the line and ends.
+              touch {{ .TestedTreePath }}-skip-verify
               exit 0
             fi
             action=stop
@@ -254,9 +254,8 @@ jobs:
         name: Verify
 {{- if .SkipTestedTrees }}
         command: |
-          tree="<< pipeline.parameters.git-tree >>"
-          if [ -n "$tree" ] && [ "${TESTED_GIT_TREE:-}" = "$tree" ]; then
-            echo "Verify skipped: {{ .NodeJobName }} already passed for git tree $tree."
+          if [ -f {{ .TestedTreePath }}-skip-verify ]; then
+            echo "Verify skipped: {{ .NodeJobName }} already passed for git tree << pipeline.parameters.git-tree >>."
             exit 0
           fi
           {{ .NodeRunPrefix }} {{ .NodeTestTarget }}

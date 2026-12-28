@@ -147,13 +147,12 @@ func parseConfig(t *testing.T, doc string) renderedConfig {
 	return c
 }
 
-// runScript runs a step's script as CircleCI does (bash -eo pipefail), with
-// BASH_ENV carrying what an earlier step exported.
+// runScript runs a step's script as CircleCI does (bash -eo pipefail).
 func runScript(t *testing.T, dir, script string, env ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", script) // #nosec G204 -- the generated script under test, test-only
 	cmd.Dir = dir
-	cmd.Env = append([]string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "BASH_ENV=" + filepath.Join(dir, "bash_env")}, env...)
+	cmd.Env = append([]string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("script failed: %v\n%s\n--- script ---\n%s", err, out, script)
@@ -196,7 +195,6 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 		"another branch with a record":        {own, tree, "build", branch("my-change"), runs},
 		"a branch named like a release one":   {own, tree, "build", branch("release-v3.7.x-fix"), runs},
 		"a release branch of a major":         {own, tree, "build", branch("release-v3.x"), runs},
-		"a stale skip variable, no record":    {"", tree, "build", append(branch("main"), "TESTED_GIT_TREE=stale"), runs},
 		"node-build on a tag, container 0":    {own, tree, "build", tag("0"), builds},
 		"node-build on a tag, container 1":    {own, tree, "build", tag("1"), ends},
 		"node-build on a tag, no record":      {"", tree, "build", tag("1"), runs},
@@ -213,7 +211,6 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 				script = strings.ReplaceAll(script, "<< pipeline.parameters.git-tree >>", tc.tree)
 				return strings.ReplaceAll(script, testedTreeRecord, filepath.Join(dir, "tested-tree"))
 			}
-			writeFile(t, filepath.Join(dir, "bash_env"), "")
 			for name, body := range map[string]string{"circleci-agent": "touch '" + dir + "/halted'", "yarn": "touch '" + dir + "/verified'"} {
 				writeFile(t, filepath.Join(dir, name), "#!/bin/sh\n"+body+"\n")
 				if err := os.Chmod(filepath.Join(dir, name), 0o700); err != nil { // #nosec G302 -- a stub the test runs
@@ -232,7 +229,7 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 			out := runScript(t, dir, local(skip), append(tc.env, "JOB=node-build", "GIT_TREE="+tc.tree, "ON_TAG="+tc.onTag)...)
 			got := ends
 			if !exists("halted") {
-				out += runScript(t, dir, local(verify), tc.env...)
+				out += runScript(t, dir, local(verify))
 				got = builds
 				if exists("verified") {
 					got = runs

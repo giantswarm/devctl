@@ -550,9 +550,9 @@ jobs:
 
 Do not use them on a job that builds something another job needs. A job with `parallelism`, a `teardown` or `post-steps` cannot save its own record, because it can still fail after its last step or in another container: put `record-tested-tree`, with the name of the tested job, in a job of its own that `requires` it. The generated `record-node-build` job does this for `node-build`, which `custom.yml` can give more containers and more steps. It runs on every branch, so its status is one of the required checks of the repository.
 
-The setup job computes the git tree and passes it to the pipeline as the parameter `git-tree`. The record is a CircleCI cache with the key `tested-tree-v1-<job>-<git tree>`: CircleCI keeps it for 15 days, or less when the organization sets a shorter retention, and never overwrites it; a job without a record runs in full.
+The setup job computes the git tree and passes it to the pipeline as the parameter `git-tree`. The record is a CircleCI cache with the key `tested-tree-v1-<job>-<git tree>`: CircleCI keeps it for 15 days, or less when the organization or the job sets a shorter retention, and never overwrites it; a job without a record runs in full.
 
-The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason a branch never skips, so the checks of a pull request always come from a real run. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
+The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason a pull request branch never skips, so the checks of a pull request come from a real run. The exception is a pull request whose head is itself a release branch: its jobs can skip like the ones of that branch. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
 
 ### Template repositories
 
