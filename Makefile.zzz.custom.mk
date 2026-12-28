@@ -12,6 +12,10 @@ install: generate-go
 # CircleCI go-build (test_target: test) build devctl from a clean CI checkout.
 test: generate-go
 
+# TestGateOutsideGen in cmd/ skips without a release version. A constant one keeps
+# the test cache across commits, which $(VERSION) would not.
+TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+
 # The cliff.toml cases in pkg/gen/input/workflows run the real git-cliff, so
 # `make test` puts one on PATH. Pinned to the version the generated
 # auto-release workflow installs (pkg/gen/input/workflows/internal/file/

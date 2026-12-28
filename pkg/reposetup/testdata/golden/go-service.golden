@@ -2188,10 +2188,15 @@ nancy: ## Runs nancy (requires v2.1.0 or newer).
 # (laptops, coding agents, GitHub Actions, any cgo-capable runner) keeps -race.
 RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command -v clang; } >/dev/null 2>&1; } && echo -race)
 
+# No version, build time or commit SHA here: they change with each run or commit,
+# and Go then takes no result from its test cache. If a test needs a linked-in
+# value, set TEST_LDFLAGS in Makefile.custom.mk or Makefile.zzz.custom.mk. Use `=`,
+# because MODULE is not set yet in Makefile.custom.mk, and a constant value, for example:
+#   TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).
 	@echo "====> $@"
-	go test -ldflags "$(LDFLAGS)" $(RACE) ./...
+	go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) ./...
 
 .PHONY: build-docker
 build-docker: $(APPLICATION)-linux-$(ARCH) ## Builds docker image to registry for the host architecture.

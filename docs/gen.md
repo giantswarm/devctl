@@ -263,6 +263,19 @@ fails `make lint`. Repositories without custom checks keep the existing lint beh
 extra commands from a custom `lint` recipe into `lint-custom`, then regenerate the Makefiles
 with the repository's usual `devctl gen makefile` options to get the hook.
 
+`make test` links no version, build time or commit SHA into the test binaries: these values change
+with each run or commit, and Go then takes no result from its test cache. If a test needs such a
+value, set `TEST_LDFLAGS` in `Makefile.custom.mk` or `Makefile.zzz.custom.mk`. Its flags come after
+the default link flags of `make test`. Use `=`, not `:=`, because `MODULE` is not set yet when make
+reads `Makefile.custom.mk`:
+
+```makefile
+TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+```
+
+Use a constant. A value that changes with each commit, such as `$(VERSION)`, stops the reuse of test
+results. `make test` does not use `LDFLAGS`, so a custom `LDFLAGS` has an effect on the binaries only.
+
 ## Generating pre-commit configuration
 
 Creates a `.pre-commit-config.yaml` file in the repo root with hooks appropriate for the repository's language and content.
