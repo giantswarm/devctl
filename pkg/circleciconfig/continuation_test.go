@@ -87,3 +87,37 @@ func TestListModifiedStaticContinuation(t *testing.T) {
 		})
 	}
 }
+
+// The setup job of `devctl gen circleci --skip-tested-trees` computes the git
+// tree and continues with the same files: its jobs are known before they post a
+// status, as without the flag. A tree step that does more is an unknown setup.
+func TestListSkipTestedTrees(t *testing.T) {
+	m := map[string]string{}
+	for path, fixture := range map[string]string{ConfigPath: "setup.skip-tested-trees.config.yml", WorkflowsPath: "node-yarn-berry.skip-tested-trees.workflows.yml"} {
+		content, err := os.ReadFile(filepath.Join("..", "gen", "input", "circleci", "testdata", fixture)) // #nosec G304 -- fixed test fixture names
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[path] = string(content)
+	}
+
+	jobs, found, err := List(context.Background(), files(m), Run{Branch: "main"})
+	if err != nil || !found {
+		t.Fatalf("found %v, err %v", found, err)
+	}
+	if diff := cmp.Diff([]string{"node-build", "pin-version", "record-node-build", "setup"}, jobs.Names); diff != "" {
+		t.Errorf("jobs (-want +got):\n%s", diff)
+	}
+	if len(jobs.Warnings) > 0 {
+		t.Errorf("warnings: %v", jobs.Warnings)
+	}
+
+	m[ConfigPath] = strings.Replace(m[ConfigPath], "> /tmp/pipeline-parameters.json", "> /tmp/pipeline-parameters.json; rm .circleci/continue.yml", 1)
+	jobs, _, err = List(context.Background(), files(m), Run{Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.Warnings) != 1 {
+		t.Errorf("want unknown continuation warning, got %v", jobs.Warnings)
+	}
+}

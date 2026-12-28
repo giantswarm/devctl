@@ -139,6 +139,9 @@ func staticContinuation(config map[string]any) bool {
 	}
 	definition, _ := definitions["setup"].(map[string]any)
 	steps, _ := definition["steps"].([]any)
+	if len(steps) == 4 && computesGitTree(steps[2]) {
+		steps = []any{steps[0], steps[1], steps[3]}
+	}
 	if len(steps) != 3 || steps[0] != "checkout" {
 		return false
 	}
@@ -159,6 +162,16 @@ fi`
 	orbs, _ := config["orbs"].(map[string]any)
 	orb, _ := orbs["continuation"].(string)
 	return strings.HasPrefix(orb, "circleci/continuation@") && continued["configuration_path"] == ".circleci/continue.yml"
+}
+
+// computesGitTree recognizes the step the generated setup job has with `devctl
+// gen circleci --skip-tested-trees`: it computes a pipeline parameter and leaves
+// the continued configuration as it is.
+func computesGitTree(step any) bool {
+	s, _ := step.(map[string]any)
+	run, _ := s["run"].(map[string]any)
+	command, _ := run["command"].(string)
+	return strings.TrimSpace(command) == `printf '{"git-tree": "%s"}\n' "$(git rev-parse 'HEAD^{tree}')" > /tmp/pipeline-parameters.json`
 }
 
 func parse(path string, content []byte) (map[string]any, error) {

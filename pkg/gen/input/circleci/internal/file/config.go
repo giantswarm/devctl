@@ -2,6 +2,7 @@ package file
 
 import (
 	_ "embed"
+	"strings"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input/circleci/internal/params"
@@ -27,11 +28,21 @@ var multiImageWorkflowsTemplate string
 // resolves a release version).
 const releaseBranches = `/^release-v?[0-9]+(\.[0-9]+)?\.x$/`
 
+// testedTreeKey is the key of the CircleCI cache that records that a job passed
+// for a git tree. Raise its version to invalidate every record: CircleCI never
+// overwrites a cache. testedTreePath is the one file the cache holds; it is
+// outside the checkout, so that a job can restore it before its checkout.
+const (
+	testedTreeKey  = "tested-tree-v1-<< parameters.job >>-<< parameters.git-tree >>"
+	testedTreePath = "/tmp/tested-tree"
+)
+
 // NewSetupConfigInput emits .circleci/config.yml: a static dynamic-config
 // setup workflow that merges the optional repo-owned .circleci/custom.yml
 // into the generated .circleci/workflows.yml at pipeline runtime and
-// continues with the result. It carries no repo-specific content -- only the
-// continuation orb pin varies, and only with devctl releases.
+// continues with the result. It carries no repo-specific content: the
+// continuation orb pin varies with devctl releases, and SkipTestedTrees adds
+// the git tree of the commit as a pipeline parameter.
 func NewSetupConfigInput(p params.Params) input.Input {
 	if p.MultiImage {
 		return newMultiImageSetupConfigInput(p)
@@ -42,6 +53,7 @@ func NewSetupConfigInput(p params.Params) input.Input {
 		TemplateBody: setupConfigTemplate,
 		TemplateData: map[string]interface{}{
 			"ContinuationOrbVersion": p.ContinuationOrbVersion,
+			"SkipTestedTrees":        p.SkipTestedTrees,
 		},
 	}
 
@@ -100,6 +112,11 @@ func NewWorkflowsInput(p params.Params) input.Input {
 			"GoBuildPath":         p.GoBuildPath,
 			"GoTestArtifacts":     p.GoTestArtifacts,
 			"OrbVersion":          p.OrbVersion,
+
+			"SkipTestedTrees":       p.SkipTestedTrees,
+			"TestedTreeKey":         testedTreeKey,
+			"TestedTreePath":        testedTreePath,
+			"ReleaseBranchesRegexp": strings.Trim(releaseBranches, "/"),
 
 			"BuildJobName":        p.BuildJobName,
 			"NodeJobName":         p.NodeJobName,

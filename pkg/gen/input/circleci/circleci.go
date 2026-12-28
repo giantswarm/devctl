@@ -423,6 +423,16 @@ type Config struct {
 	// run on the same branches in custom.yml's build workflow. Release tests
 	// retain their own dependencies. Requires the branch chart-test job.
 	ChartTestRequires []string
+	// SkipTestedTrees makes the generated test job (go-build or node-build)
+	// record each pass for the git tree of its commit, and skip its tests for a
+	// tree with a record: the whole job on main and the release branches, where
+	// no generated job uses its output, and the Verify step of node-build on a
+	// release tag. Every other branch runs the tests, because each pipeline of
+	// the project can write each record. The generated file also gives the
+	// skip-tested-tree and record-tested-tree commands to the jobs of custom.yml.
+	// Rejected where the pipeline has neither job, and for a Node repo without
+	// NodeBuildTarget, whose build output only the Verify step can write.
+	SkipTestedTrees bool
 	// HasDockerfile selects the image pipeline. The runner derives this from
 	// the presence of a Dockerfile in the repo.
 	HasDockerfile bool
@@ -745,6 +755,9 @@ func newMultiImage(config Config) (*CircleCI, error) {
 	if len(config.ChartTestRequires) > 0 {
 		return nil, microerror.Maskf(invalidConfigError, "chart_tests.requires requires the chart-test job (app flavour without SkipATS, not a template or multi-image repository)")
 	}
+	if config.SkipTestedTrees {
+		return nil, microerror.Maskf(invalidConfigError, "SkipTestedTrees requires the go-build or the node-build job, and the pipeline of the %s flavour has neither", gen.FlavourMultiImage)
+	}
 	if config.Flavours.Contains(gen.FlavourApp) || config.Flavours.Contains(gen.FlavourCLI) {
 		return nil, microerror.Maskf(invalidConfigError, "the %s flavour is a repository of images alone: it does not combine with the %s or %s flavour", gen.FlavourMultiImage, gen.FlavourApp, gen.FlavourCLI)
 	}
@@ -833,6 +846,15 @@ func New(config Config) (*CircleCI, error) {
 	isNode := config.Language == gen.LanguageNode
 	if config.Language != gen.LanguageGo && !isNode && !hasDockerfile && !hasApp {
 		return nil, microerror.Maskf(invalidConfigError, "no jobs would be generated: set --language=go or --language=node, add a Dockerfile, or use the app flavour")
+	}
+
+	if config.SkipTestedTrees {
+		if config.Language != gen.LanguageGo && (!isNode || config.NodeBuildOutput == "") {
+			return nil, microerror.Maskf(invalidConfigError, "SkipTestedTrees requires the go-build or the node-build job, and this pipeline has neither: set Language go, or Language node with NodeBuildOutput (without it the Node job is node-test)")
+		}
+		if isNode && config.NodeBuildTarget == "" {
+			return nil, microerror.Maskf(invalidConfigError, "SkipTestedTrees requires NodeBuildTarget: without a build step the Verify step writes the build output, and a release tag skips that step")
+		}
 	}
 
 	if config.ForcePublic && config.ImagePrivateOnly {
@@ -1084,6 +1106,7 @@ func New(config Config) (*CircleCI, error) {
 			ATSResourceClass:       config.ATSResourceClass,
 			ChartTestRequires:      chartTestRequires,
 			ATSOnRelease:           config.ATSOnRelease,
+			SkipTestedTrees:        config.SkipTestedTrees,
 			ChartName:              chartName,
 			ChartNameMismatch:      chartNameMismatch,
 			KeepChartAppVersion:    keepChartAppVersion,

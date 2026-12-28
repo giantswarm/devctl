@@ -67,6 +67,10 @@ type Params struct {
 	// run-tests-with-ats jobs (medium, large, xlarge, 2xlarge). Empty emits
 	// nothing and the orb default (medium) applies.
 	ATSResourceClass string
+	// SkipTestedTrees records each pass of the go-build or node-build job for
+	// the git tree of its commit, and lets that job skip its tests where the
+	// record exists and nothing needs its output.
+	SkipTestedTrees bool
 	// ChartName is the chart name used for the push-to-app-catalog `chart`
 	// param and the helm/<chart> directory. Defaults to RepoName. Set it for
 	// repos whose chart directory does not match the repo name (e.g.

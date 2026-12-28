@@ -30,8 +30,19 @@ jobs:
           else
             cp .circleci/workflows.yml .circleci/continue.yml
           fi
+{{- if .SkipTestedTrees }}
+    - run:
+        name: Compute the git tree of the commit
+        # The git-tree parameter of workflows.yml: a job that already passed for
+        # this tree skips itself.
+        command: |
+          printf '{"git-tree": "%s"}\n' "$(git rev-parse 'HEAD^{tree}')" > /tmp/pipeline-parameters.json
+{{- end }}
     - continuation/continue:
         configuration_path: .circleci/continue.yml
+{{- if .SkipTestedTrees }}
+        parameters: /tmp/pipeline-parameters.json
+{{- end }}
 
 workflows:
   setup:
