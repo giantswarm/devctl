@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/giantswarm/devctl/v8/internal/gittest"
 	"github.com/giantswarm/devctl/v8/pkg/gen"
 )
 
@@ -40,19 +41,21 @@ func TestGoTestKeepsCacheAcrossCommits(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			run := func(name string, args ...string) string {
+			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS"} {
+				t.Setenv(key, "") // restores the caller's value at cleanup
+				if err := os.Unsetenv(key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			makeTest := func(buildTimestamp string) string {
 				t.Helper()
-				cmd := exec.CommandContext(t.Context(), name, args...) //nolint:gosec // test-owned commands in a temporary repository
+				cmd := exec.CommandContext(t.Context(), "make", "test", "RACE=", "BUILDTIMESTAMP="+buildTimestamp) //nolint:gosec // the arguments are the test's own
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "MAKEFLAGS=", "TEST_LDFLAGS=",
-					"GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off", "GOFLAGS=",
-					"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
-					"GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
-					"GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.com",
-				)
+				cmd.Env = append(os.Environ(), "MAKEFLAGS=", "GODEBUG=", "GOFLAGS=",
+					"GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off")
 				out, err := cmd.CombinedOutput()
 				if err != nil {
-					t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+					t.Fatalf("make test: %v\n%s", err, out)
 				}
 				return string(out)
 			}
@@ -84,14 +87,15 @@ func TestVersion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			run("git", "init", "--initial-branch=main")
-			run("git", "add", ".")
-			run("git", "commit", "-m", "fixture")
-			run("git", "tag", "v1.2.3")
-			run("make", "test", "RACE=", "BUILDTIMESTAMP=2026-01-01T00:00:00Z")
+			// RunGit also takes the caller's git variables out of the environment that make gets.
+			gittest.RunGit(t, dir, "init")
+			gittest.RunGit(t, dir, "add", ".")
+			gittest.RunGit(t, dir, "commit", "-m", "fixture")
+			gittest.RunGit(t, dir, "tag", "v1.2.3")
+			makeTest("2026-01-01T00:00:00Z")
 
-			run("git", "commit", "--allow-empty", "-m", "no change to a test input")
-			out := run("make", "test", "RACE=", "BUILDTIMESTAMP=2026-01-02T00:00:00Z")
+			gittest.RunGit(t, dir, "commit", "--allow-empty", "-m", "no change to a test input")
+			out := makeTest("2026-01-02T00:00:00Z")
 			if !cached.MatchString(out) {
 				t.Errorf("the second make test did not use the test cache:\n%s", out)
 			}

@@ -221,9 +221,10 @@ RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command
 
 # No version, build time or commit SHA here: they change with each run or commit,
 # and Go then takes no result from its test cache. If a test needs a linked-in
-# value, set TEST_LDFLAGS in Makefile.custom.mk or Makefile.zzz.custom.mk. Use `=`,
-# because MODULE is not set yet in Makefile.custom.mk, and a constant value, for example:
+# value, set TEST_LDFLAGS in Makefile.zzz.custom.mk, with a constant, for example:
 #   TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+# Makefile.custom.mk works too (use `=`, MODULE is not set yet there), but the
+# k8sapi flavour deletes that file.
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).
 	@echo "====> $@"

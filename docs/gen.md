@@ -265,9 +265,9 @@ with the repository's usual `devctl gen makefile` options to get the hook.
 
 `make test` links no version, build time or commit SHA into the test binaries: these values change
 with each run or commit, and Go then takes no result from its test cache. If a test needs such a
-value, set `TEST_LDFLAGS` in `Makefile.custom.mk` or `Makefile.zzz.custom.mk`. Its flags come after
-the default link flags of `make test`. Use `=`, not `:=`, because `MODULE` is not set yet when make
-reads `Makefile.custom.mk`:
+value, set `TEST_LDFLAGS` in `Makefile.zzz.custom.mk`. Its flags come after the default link flags of
+`make test`. `Makefile.custom.mk` works too, but the `k8sapi` flavour deletes that file. Use `=`, not
+`:=`, because `MODULE` is not set yet when make reads `Makefile.custom.mk`:
 
 ```makefile
 TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
@@ -275,6 +275,11 @@ TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
 
 Use a constant. A value that changes with each commit, such as `$(VERSION)`, stops the reuse of test
 results. `make test` does not use `LDFLAGS`, so a custom `LDFLAGS` has an effect on the binaries only.
+
+Go records the files and environment variables that a test reads, but not what `TestMain` reads
+before `m.Run`, what a child process reads, or files outside the module, such as tools on `PATH`. If
+a change to such an input must run the tests again, set `TEST_LDFLAGS = $(LDFLAGS)`: each `make test`
+then runs all tests.
 
 ## Generating pre-commit configuration
 
