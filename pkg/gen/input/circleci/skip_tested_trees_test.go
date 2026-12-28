@@ -110,6 +110,34 @@ type renderedConfig struct {
 	Jobs     map[string]stepList `yaml:"jobs"`
 }
 
+// Test_SkipTestedTreesRecordsGoBuildLast verifies that go-build saves its record
+// as its last post-step, with and without post-steps of its own: a record saved
+// any earlier exists for a job that then fails.
+func Test_SkipTestedTreesRecordsGoBuildLast(t *testing.T) {
+	plain := skipTestedTreesGo()
+	plain.GoTestArtifacts = ""
+
+	for name, c := range map[string]Config{"with test artifacts": skipTestedTreesGo(), "without test artifacts": plain} {
+		t.Run(name, func(t *testing.T) {
+			for _, job := range buildWorkflowJobs(t, render(t, c)) {
+				if job.job != jobGoBuild {
+					continue
+				}
+				pre, _ := job.params["pre-steps"].([]any)
+				post, _ := job.params["post-steps"].([]any)
+				if len(pre) != 1 || len(post) == 0 {
+					t.Fatalf("pre-steps %v, post-steps %v", pre, post)
+				}
+				if last, _ := post[len(post)-1].(map[string]any); last["record-tested-tree"] == nil {
+					t.Errorf("the last post-step is %v, want record-tested-tree", last)
+				}
+				return
+			}
+			t.Fatal("no go-build job")
+		})
+	}
+}
+
 func parseConfig(t *testing.T, doc string) renderedConfig {
 	t.Helper()
 	var c renderedConfig
@@ -167,6 +195,8 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 		"release branch with a record":        {own, tree, "build", branch("release-v3.7.x"), ends},
 		"another branch with a record":        {own, tree, "build", branch("my-change"), runs},
 		"a branch named like a release one":   {own, tree, "build", branch("release-v3.7.x-fix"), runs},
+		"a release branch of a major":         {own, tree, "build", branch("release-v3.x"), runs},
+		"a stale skip variable, no record":    {"", tree, "build", append(branch("main"), "TESTED_GIT_TREE=stale"), runs},
 		"node-build on a tag, container 0":    {own, tree, "build", tag("0"), builds},
 		"node-build on a tag, container 1":    {own, tree, "build", tag("1"), ends},
 		"node-build on a tag, no record":      {"", tree, "build", tag("1"), runs},
@@ -180,6 +210,7 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			local := func(script string) string {
+				script = strings.ReplaceAll(script, "<< pipeline.parameters.git-tree >>", tc.tree)
 				return strings.ReplaceAll(script, testedTreeRecord, filepath.Join(dir, "tested-tree"))
 			}
 			writeFile(t, filepath.Join(dir, "bash_env"), "")
@@ -201,7 +232,7 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 			out := runScript(t, dir, local(skip), append(tc.env, "JOB=node-build", "GIT_TREE="+tc.tree, "ON_TAG="+tc.onTag)...)
 			got := ends
 			if !exists("halted") {
-				out += runScript(t, dir, local(verify))
+				out += runScript(t, dir, local(verify), tc.env...)
 				got = builds
 				if exists("verified") {
 					got = runs

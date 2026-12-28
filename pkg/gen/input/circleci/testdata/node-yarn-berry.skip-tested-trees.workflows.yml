@@ -126,7 +126,7 @@ commands:
           action=run
           if [ -n "${CIRCLE_TAG:-}" ]; then
             action=$ON_TAG
-          elif [ "${CIRCLE_BRANCH:-}" = main ] || printf '%s\n' "${CIRCLE_BRANCH:-}" | grep -Eq '^release-v?[0-9]+(\.[0-9]+)?\.x$'; then
+          elif [ "${CIRCLE_BRANCH:-}" = main ] || printf '%s\n' "${CIRCLE_BRANCH:-}" | grep -Eq '^release-v[0-9]+\.[0-9]+\.x$'; then
             action=stop
           fi
           if [ "$action" = build ]; then
@@ -144,8 +144,9 @@ commands:
             echo "This job already passed for this git tree, but it always runs here."
           fi
   # Save the record that skip-tested-tree reads. It has to run after everything
-  # that can fail: as the last step of the job, or, for a job with more than one
-  # container (parallelism), in a job of its own that requires it.
+  # that can fail: as the last step of the job, or in a job of its own that
+  # requires it, for a job with more than one container (parallelism), a teardown
+  # or post-steps.
   record-tested-tree:
     parameters:
       job:
@@ -228,8 +229,9 @@ jobs:
         # ADR for the full single-pass contract.
         name: Verify
         command: |
-          if [ -n "${TESTED_GIT_TREE:-}" ]; then
-            echo "Verify skipped: node-build already passed for git tree $TESTED_GIT_TREE."
+          tree="<< pipeline.parameters.git-tree >>"
+          if [ -n "$tree" ] && [ "${TESTED_GIT_TREE:-}" = "$tree" ]; then
+            echo "Verify skipped: node-build already passed for git tree $tree."
             exit 0
           fi
           yarn run test

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 
 	"gopkg.in/yaml.v3"
 )
@@ -85,13 +86,25 @@ func TestCircleSetupTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, template := range []string{"setup-config.yml.template", "multi-image-setup-config.yml.template"} {
-		source, err := os.ReadFile(filepath.Join("..", "input", "circleci", "internal", "file", template)) // #nosec G304 -- fixed repository fixture names from the literal list above
+	for _, setup := range []struct {
+		template        string
+		skipTestedTrees bool
+	}{
+		{"setup-config.yml.template", false},
+		{"setup-config.yml.template", true},
+		{"multi-image-setup-config.yml.template", false},
+	} {
+		// The setup structure needs no other value than the one that adds a step:
+		// the rest are scalars, which render as "<no value>".
+		tpl, err := template.ParseFiles(filepath.Join("..", "input", "circleci", "internal", "file", setup.template))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// No template execution is needed to check the setup structure. Values
-		// containing Go actions are scalar template arguments in these documents.
+		var rendered bytes.Buffer
+		if err := tpl.Execute(&rendered, map[string]any{"SkipTestedTrees": setup.skipTestedTrees}); err != nil {
+			t.Fatal(err)
+		}
+		source := rendered.Bytes()
 		for _, mode := range []string{"prepare", "batch"} {
 			c.Mode = mode
 			got, err := Apply(".circleci/config.yml", source, c)

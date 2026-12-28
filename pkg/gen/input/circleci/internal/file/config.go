@@ -2,7 +2,6 @@ package file
 
 import (
 	_ "embed"
-	"strings"
 
 	"github.com/giantswarm/devctl/v8/pkg/gen/input"
 	"github.com/giantswarm/devctl/v8/pkg/gen/input/circleci/internal/params"
@@ -36,6 +35,11 @@ const (
 	testedTreeKey  = "tested-tree-v1-<< parameters.job >>-<< parameters.git-tree >>"
 	testedTreePath = "/tmp/tested-tree"
 )
+
+// testedTreeReleaseBranches is the extended regular expression of the release
+// branches on which a tested git tree skips its job (release-v3.7.x). It is
+// stricter than releaseBranches: a branch it leaves out runs its tests.
+const testedTreeReleaseBranches = `^release-v[0-9]+\.[0-9]+\.x$`
 
 // NewSetupConfigInput emits .circleci/config.yml: a static dynamic-config
 // setup workflow that merges the optional repo-owned .circleci/custom.yml
@@ -113,10 +117,10 @@ func NewWorkflowsInput(p params.Params) input.Input {
 			"GoTestArtifacts":     p.GoTestArtifacts,
 			"OrbVersion":          p.OrbVersion,
 
-			"SkipTestedTrees":       p.SkipTestedTrees,
-			"TestedTreeKey":         testedTreeKey,
-			"TestedTreePath":        testedTreePath,
-			"ReleaseBranchesRegexp": strings.Trim(releaseBranches, "/"),
+			"SkipTestedTrees":           p.SkipTestedTrees,
+			"TestedTreeKey":             testedTreeKey,
+			"TestedTreePath":            testedTreePath,
+			"TestedTreeReleaseBranches": testedTreeReleaseBranches,
 
 			"BuildJobName":        p.BuildJobName,
 			"NodeJobName":         p.NodeJobName,
