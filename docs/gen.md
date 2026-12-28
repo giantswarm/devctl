@@ -519,17 +519,21 @@ When the generated test job, `go-build` or `node-build`, passes, the pipeline sa
 
 | Pipeline | `go-build` | `node-build` |
 | --- | --- | --- |
-| `main`, release branches (`release-vX.Y.x`) | ends at its start, green | ends at its start, green |
+| `main` | ends at its start, green | ends at its start, green |
 | release tag | runs as before | installs, builds and persists the build output, without the Verify step; with more than one container only the first one builds |
-| every other branch | runs as before | runs as before |
+| every other branch, release branches included | runs as before | runs as before |
 
 A job that skips prints one line with the hash of the git tree. `go-build` runs in full on a tag because the orb's test step also writes the build flags its build step reads.
 
-Do not turn it on for a repository whose own jobs use the output of `go-build` or `node-build` on `main` or a release branch: a job that ends at its start persists nothing to the workspace. The generated jobs use that output on tags and on the other branches only. On a tag, the build script of a Node repository must not need files that its Verify script writes.
+Do not turn it on for a repository whose own jobs use the output of `go-build` or `node-build` on `main`: a job that ends at its start persists nothing to the workspace. The generated jobs use that output on tags and on the other branches only.
+
+Do not turn it on for a project that has "Pass secrets to builds from forked pull requests" on in its CircleCI settings: the builds of forks then [share the cache](https://circleci.com/docs/guides/integration/pull-request-build-settings/#caching-in-forked-pull-request-builds) of the repository, so anybody can write a record. The setting is off by default. devctl does not read it.
+
+On a tag, the build script of a Node repository must not need files that its Verify script writes.
 
 `devctl gen circleci` refuses the flag where the pipeline has neither job: a chart or an image without a language, a multi-image repository, and a Node repository without `--node-build-output`, whose job is `node-test`. It also refuses a Node repository without `--node-build-target`, because its Verify step is then the only one that can write the build output.
 
-The generated file has two commands that a test-only job of `.circleci/custom.yml` can use. `skip-tested-tree` is the first step, and ends the job when it finds the job's record on `main`, a release branch or a tag. `record-tested-tree` is the last step, and saves the record. Both take the job's own name and the git tree of the pipeline:
+The generated file has two commands that a test-only job of `.circleci/custom.yml` can use. `skip-tested-tree` is the first step, and ends the job when it finds the job's record on `main` or a tag. `record-tested-tree` is the last step, and saves the record. Both take the job's own name and the git tree of the pipeline:
 
 ```yaml
 # .circleci/custom.yml
@@ -552,7 +556,7 @@ Do not use them on a job that builds something another job needs. A job with `pa
 
 The setup job computes the git tree and passes it to the pipeline as the parameter `git-tree`. The record is a CircleCI cache with the key `tested-tree-v1-<job>-<git tree>`: CircleCI keeps it for 15 days, or less when the organization or the job sets a shorter retention, and never overwrites it; a job without a record runs in full.
 
-The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason a pull request branch never skips, so the checks of a pull request come from a real run. The exception is a pull request whose head is itself a release branch: its jobs can skip like the ones of that branch. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
+The record is only as trustworthy as the project's pipelines: a pipeline of any branch of the project can write any key. For that reason only `main` and tags read the records: a false one removes the repeated test after a merge, and cannot make the checks of a pull request green. The one exception is a pull request whose head branch is `main`, for example into a release branch: its jobs can skip too. Raise the version in the key (`testedTreeKey` in `pkg/gen/input/circleci/internal/file/config.go`) to invalidate all records.
 
 ### Template repositories
 

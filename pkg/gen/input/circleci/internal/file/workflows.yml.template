@@ -88,9 +88,9 @@ commands:
 {{- end }}
 {{- if .SkipTestedTrees }}
   # Skip a job that already passed for this git tree (gen.ci.skipTestedTrees).
-  # The record is a CircleCI cache that record-tested-tree saves. main, the
-  # release branches and the tags read it; every other branch runs its tests,
-  # because each pipeline of the project can write each record.
+  # The record is a CircleCI cache that record-tested-tree saves. main
+  # and the tags read it; every other branch runs its tests, because each
+  # pipeline of the project can write each record.
   #
   # A test-only job of .circleci/custom.yml uses the pair: skip-tested-tree as
   # its first step and record-tested-tree as its last one, both with the job's
@@ -134,13 +134,15 @@ commands:
           action=run
           if [ -n "${CIRCLE_TAG:-}" ]; then
             action=$ON_TAG
-          elif [ "${CIRCLE_BRANCH:-}" = main ] || printf '%s\n' "${CIRCLE_BRANCH:-}" | grep -Eq '{{ .TestedTreeReleaseBranches }}'; then
+          elif [ "${CIRCLE_BRANCH:-}" = main ]; then
             action=stop
           fi
           if [ "$action" = build ]; then
             if [ "${CIRCLE_NODE_INDEX:-0}" -eq 0 ]; then
-              # The Verify step finds this file, prints the line and ends.
-              touch {{ .TestedTreePath }}-skip-verify
+              # The Verify step reads this file, prints the line and ends. The
+              # job's id makes a copy from another job, which a cache can
+              # restore, worthless.
+              echo "${CIRCLE_WORKFLOW_JOB_ID:-} $GIT_TREE" > {{ .TestedTreePath }}-skip-verify
               exit 0
             fi
             action=stop
@@ -254,8 +256,10 @@ jobs:
         name: Verify
 {{- if .SkipTestedTrees }}
         command: |
-          if [ -f {{ .TestedTreePath }}-skip-verify ]; then
-            echo "Verify skipped: {{ .NodeJobName }} already passed for git tree << pipeline.parameters.git-tree >>."
+          tree="<< pipeline.parameters.git-tree >>"
+          if [ -n "${CIRCLE_TAG:-}" ] && [ "${CIRCLE_NODE_INDEX:-0}" -eq 0 ] && [ -n "$tree" ] && [ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" ] \
+            && [ "$(cat {{ .TestedTreePath }}-skip-verify 2>/dev/null)" = "$CIRCLE_WORKFLOW_JOB_ID $tree" ]; then
+            echo "Verify skipped: {{ .NodeJobName }} already passed for git tree $tree."
             exit 0
           fi
           {{ .NodeRunPrefix }} {{ .NodeTestTarget }}

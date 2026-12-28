@@ -39,8 +39,8 @@ Define and invoke those jobs in .circleci/custom.yml's build workflow on the
 same branches. Release chart-test dependencies are unchanged.
 
 --skip-tested-trees records the git tree of each pass of go-build or node-build
-and skips the tests of a recorded tree on main, the release branches and, for
-node-build, release tags. docs/gen.md describes it, with the two commands it
+and skips the tests of a recorded tree on main and, for node-build, on release
+tags. docs/gen.md describes it, with the two commands it
 gives to the jobs of .circleci/custom.yml.
 
 The giantswarm/architect orb is pinned to a version baked into devctl (not a

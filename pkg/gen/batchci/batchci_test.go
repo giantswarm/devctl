@@ -129,12 +129,28 @@ func TestCircleSetupTransition(t *testing.T) {
 			if !bytes.Contains(got, []byte("continuation/continue")) || !bytes.Contains(got, []byte(".circleci/custom.yml")) {
 				t.Fatal("lost custom continuation")
 			}
-			const parameters = "/tmp/pipeline-parameters.json"
-			if bytes.Contains(got, []byte("> "+parameters)) != setup.skipTestedTrees || bytes.Contains(got, []byte("parameters: "+parameters)) != setup.skipTestedTrees {
-				t.Fatalf("git tree parameter, want %v: %s", setup.skipTestedTrees, got)
+			// The step before the continuation, which with SkipTestedTrees computes
+			// its parameters, and the continuation itself are the generated ones.
+			if want, got := lastSteps(t, source), lastSteps(t, got); got != want {
+				t.Fatalf("changed the last steps\n--- got ---\n%s\n--- want ---\n%s", got, want)
 			}
 		}
 	}
+}
+
+// lastSteps is the YAML of the last two steps of a setup configuration.
+func lastSteps(t *testing.T, config []byte) string {
+	t.Helper()
+	var doc yaml.Node
+	if err := yaml.Unmarshal(config, &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps := field(field(field(doc.Content[0], "jobs"), "setup"), "steps").Content
+	out, err := yaml.Marshal(steps[len(steps)-2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 func TestQueueGateSemantics(t *testing.T) {

@@ -163,7 +163,8 @@ func runScript(t *testing.T, dir, script string, env ...string) string {
 // Test_SkipTestedTreesSkips runs the generated scripts as one container of a job
 // does: skip-tested-tree, then, when the job goes on, the Verify step. The
 // record is what record-tested-tree writes. The job may skip its tests only on
-// main, the release branches and a tag, and only for its own record.
+// main and a tag, and only for its own record; a marker of a skipped Verify that
+// a cache restored, before or after the guard, never skips it.
 func Test_SkipTestedTreesSkips(t *testing.T) {
 	const tree, otherTree = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
 	const own = "node-build " + tree
@@ -181,6 +182,8 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 	)
 	branch := func(name string) []string { return []string{"CIRCLE_BRANCH=" + name} }
 	tag := func(index string) []string { return []string{"CIRCLE_TAG=v1.2.3", "CIRCLE_NODE_INDEX=" + index} }
+	const jobID = "this-job"
+	const ownMarker, otherMarker = jobID + " " + tree, "other-job " + tree
 
 	for name, tc := range map[string]struct {
 		record string // "<job> <tree>" of the restored record, "" for none
@@ -188,22 +191,29 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 		onTag  string
 		env    []string
 		want   string
+
+		markerBefore, markerAfter string // the skip marker a cache restores around the guard
 	}{
-		"main with a record":                  {own, tree, "build", branch("main"), ends},
-		"main without a record":               {"", tree, "build", branch("main"), runs},
-		"release branch with a record":        {own, tree, "build", branch("release-v3.7.x"), ends},
-		"another branch with a record":        {own, tree, "build", branch("my-change"), runs},
-		"a branch named like a release one":   {own, tree, "build", branch("release-v3.7.x-fix"), runs},
-		"a release branch of a major":         {own, tree, "build", branch("release-v3.x"), runs},
-		"node-build on a tag, container 0":    {own, tree, "build", tag("0"), builds},
-		"node-build on a tag, container 1":    {own, tree, "build", tag("1"), ends},
-		"node-build on a tag, no record":      {"", tree, "build", tag("1"), runs},
-		"go-build on a tag":                   {own, tree, "run", tag("0"), runs},
-		"test-only job on a tag":              {own, tree, "stop", tag("0"), ends},
-		"a record of another tree":            {"node-build " + otherTree, tree, "stop", branch("main"), runs},
-		"a record of another job":             {"node-build-extra " + tree, tree, "stop", branch("main"), runs},
-		"unknown tree, a record by prefix":    {own, "", "stop", branch("main"), runs},
-		"unknown tree, a record without tree": {"node-build ", "", "stop", branch("main"), runs},
+		"main with a record":                  {record: own, tree: tree, onTag: "build", env: branch("main"), want: ends},
+		"main without a record":               {record: "", tree: tree, onTag: "build", env: branch("main"), want: runs},
+		"release branch with a record":        {record: own, tree: tree, onTag: "build", env: branch("release-v3.7.x"), want: runs},
+		"another branch with a record":        {record: own, tree: tree, onTag: "build", env: branch("my-change"), want: runs},
+		"node-build on a tag, container 0":    {record: own, tree: tree, onTag: "build", env: tag("0"), want: builds},
+		"node-build on a tag, container 1":    {record: own, tree: tree, onTag: "build", env: tag("1"), want: ends},
+		"node-build on a tag, no record":      {record: "", tree: tree, onTag: "build", env: tag("0"), want: runs},
+		"go-build on a tag":                   {record: own, tree: tree, onTag: "run", env: tag("0"), want: runs},
+		"test-only job on a tag":              {record: own, tree: tree, onTag: "stop", env: tag("0"), want: ends},
+		"a record of another tree":            {record: "node-build " + otherTree, tree: tree, onTag: "stop", env: branch("main"), want: runs},
+		"a record of another job":             {record: "node-build-extra " + tree, tree: tree, onTag: "stop", env: branch("main"), want: runs},
+		"unknown tree, a record by prefix":    {record: own, tree: "", onTag: "stop", env: branch("main"), want: runs},
+		"unknown tree, a record without tree": {record: "node-build ", tree: "", onTag: "stop", env: branch("main"), want: runs},
+
+		"branch, a marker before the guard":     {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerBefore: ownMarker},
+		"branch, a marker after the guard":      {tree: tree, onTag: "build", env: branch("my-change"), want: runs, markerAfter: ownMarker},
+		"tag, another job's marker before":      {tree: tree, onTag: "build", env: tag("0"), want: runs, markerBefore: otherMarker},
+		"tag, another job's marker after":       {tree: tree, onTag: "build", env: tag("0"), want: runs, markerAfter: otherMarker},
+		"tag, container 1 with a marker":        {tree: tree, onTag: "build", env: tag("1"), want: runs, markerAfter: ownMarker},
+		"tag, unknown tree and a treeless mark": {onTag: "build", env: tag("0"), want: runs, markerAfter: jobID + " "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -217,6 +227,11 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			restoreMarker := func(content string) {
+				if content != "" {
+					writeFile(t, filepath.Join(dir, "tested-tree-skip-verify"), content+"\n")
+				}
+			}
 			exists := func(file string) bool {
 				_, err := os.Stat(filepath.Join(dir, file))
 				return err == nil
@@ -226,10 +241,13 @@ func Test_SkipTestedTreesSkips(t *testing.T) {
 				job, recorded, _ := strings.Cut(tc.record, " ")
 				runScript(t, dir, local(record), "JOB="+job, "GIT_TREE="+recorded)
 			}
-			out := runScript(t, dir, local(skip), append(tc.env, "JOB=node-build", "GIT_TREE="+tc.tree, "ON_TAG="+tc.onTag)...)
+			env := append([]string{"CIRCLE_WORKFLOW_JOB_ID=" + jobID}, tc.env...)
+			restoreMarker(tc.markerBefore)
+			out := runScript(t, dir, local(skip), append(env, "JOB=node-build", "GIT_TREE="+tc.tree, "ON_TAG="+tc.onTag)...)
 			got := ends
 			if !exists("halted") {
-				out += runScript(t, dir, local(verify))
+				restoreMarker(tc.markerAfter)
+				out += runScript(t, dir, local(verify), env...)
 				got = builds
 				if exists("verified") {
 					got = runs

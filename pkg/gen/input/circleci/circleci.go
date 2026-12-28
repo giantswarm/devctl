@@ -425,7 +425,7 @@ type Config struct {
 	ChartTestRequires []string
 	// SkipTestedTrees makes the generated test job (go-build or node-build)
 	// record each pass for the git tree of its commit, and skip its tests for a
-	// tree with a record: the whole job on main and the release branches, where
+	// tree with a record: the whole job on main, where
 	// no generated job uses its output, and the Verify step of node-build on a
 	// release tag. Every other branch runs the tests, because each pipeline of
 	// the project can write each record. The generated file also gives the

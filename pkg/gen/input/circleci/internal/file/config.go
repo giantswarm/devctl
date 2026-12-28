@@ -36,11 +36,6 @@ const (
 	testedTreePath = "/tmp/tested-tree"
 )
 
-// testedTreeReleaseBranches is the extended regular expression of the release
-// branches on which a tested git tree skips its job (release-v3.7.x). It is
-// stricter than releaseBranches: a branch it leaves out runs its tests.
-const testedTreeReleaseBranches = `^release-v[0-9]+\.[0-9]+\.x$`
-
 // NewSetupConfigInput emits .circleci/config.yml: a static dynamic-config
 // setup workflow that merges the optional repo-owned .circleci/custom.yml
 // into the generated .circleci/workflows.yml at pipeline runtime and
@@ -117,10 +112,9 @@ func NewWorkflowsInput(p params.Params) input.Input {
 			"GoTestArtifacts":     p.GoTestArtifacts,
 			"OrbVersion":          p.OrbVersion,
 
-			"SkipTestedTrees":           p.SkipTestedTrees,
-			"TestedTreeKey":             testedTreeKey,
-			"TestedTreePath":            testedTreePath,
-			"TestedTreeReleaseBranches": testedTreeReleaseBranches,
+			"SkipTestedTrees": p.SkipTestedTrees,
+			"TestedTreeKey":   testedTreeKey,
+			"TestedTreePath":  testedTreePath,
 
 			"BuildJobName":        p.BuildJobName,
 			"NodeJobName":         p.NodeJobName,
