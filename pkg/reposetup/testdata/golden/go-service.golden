@@ -2203,14 +2203,14 @@ RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command
 # also one from another branch. A repository without such tests can set `on`, and
 # one with such tests can set `off`, in one of the two custom files:
 #   TEST_CACHE = on
-TEST_CACHE ?= $(if $(CI),$(if $(and $(findstring $(CI),false),$(findstring false,$(CI))),on,off),on)
+TEST_CACHE ?= $(if $(subst false,,$(CI)),off,on)
+# Each value but `on` is off. A -count in GOFLAGS turns the cache off itself: keep it.
+TEST_NO_CACHE = $(if $(subst xonx,,x$(strip $(TEST_CACHE))x),$(if $(filter -count=% --count=%,$(GOFLAGS)),,-count=1))
 
-# Each value but `on` is off: then -count=1 goes in front of the GOFLAGS that Go
-# would use, so that a -count in them wins. That turns the cache off too.
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).
 	@echo "====> $@"
-	$(if $(and $(findstring $(strip $(TEST_CACHE)),on),$(findstring on,$(TEST_CACHE))),,GOFLAGS="-count=1 $$(go env GOFLAGS)" )go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) ./...
+	go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) $(TEST_NO_CACHE) ./...
 
 .PHONY: build-docker
 build-docker: $(APPLICATION)-linux-$(ARCH) ## Builds docker image to registry for the host architecture.

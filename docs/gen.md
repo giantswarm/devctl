@@ -283,7 +283,7 @@ results. `make test` does not use `LDFLAGS`, so a custom `LDFLAGS` has an effect
 | Not set, in CI | Off. |
 | Not set, outside CI | On. |
 | `on` | A package whose recorded inputs did not change comes from the test cache. |
-| `off`, or any other value | Each test runs, because the recipe gives `-count=1` to Go in `GOFLAGS`. |
+| `off`, or any other value | Each test runs, because the recipe adds `-count=1`. |
 
 "In CI" means that the environment variable `CI` has a value other than `false` (CircleCI and GitHub
 Actions set `true`). An empty `CI` and `CI=false` are the same as no `CI`.
@@ -306,8 +306,9 @@ each time on a laptop, set `off`. Put the line in `Makefile.zzz.custom.mk` (or i
 TEST_CACHE = on
 ```
 
-Your own `GOFLAGS` stay, from the environment, from the command line of make or from `go env -w`. If
-they have a `-count`, it wins over the `-count=1` of the recipe, and the cache is off too.
+If `GOFLAGS` in the environment or on the command line of make has a `-count`, the recipe adds no
+`-count=1`. It does not see a `-count` that `go env -w GOFLAGS` saved: with the cache off, each test
+then runs one time.
 
 ## Generating pre-commit configuration
 
