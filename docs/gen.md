@@ -515,7 +515,7 @@ The `go-build` job saves its Go build cache for later jobs. By default it saves 
 devctl gen circleci --repo-name REPOSITORY --language go --go-prune-build-cache
 ```
 
-It renders `prune_build_cache: true` on the generated `architect/go-build` job. It is off by default, and devctl refuses it with a language other than `go`. Two conditions apply:
+It renders `prune_build_cache: true` on the generated `architect/go-build` job. It is off by default. devctl refuses it with a language other than `go`, except on the `fork` and `multi-image` flavours, which have no `go-build` job and ignore it. Two conditions apply:
 
 - The architect-orb version that devctl pins must have the option ([giantswarm/architect-orb#1103](https://github.com/giantswarm/architect-orb/pull/1103), not released at this time). CircleCI refuses a config that passes a parameter that the orb job does not declare.
 - It covers the generated `go-build` job only. A job of `.circleci/custom.yml` that shares the Go build cache key, for example one that uses the orb commands `architect/go-cache-restore` and `architect/go-cache-save`, must set `prune_build_cache: true` itself. The jobs that share the key must also do the same work, or the one whose work includes that of the others must save first.

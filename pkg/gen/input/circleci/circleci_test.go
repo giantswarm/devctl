@@ -2258,9 +2258,9 @@ func Test_GoPruneBuildCache(t *testing.T) {
 		got := map[string]any{}
 		for _, workflow := range doc.Workflows {
 			for _, job := range workflow.Jobs {
-				for name, params := range job {
+				for orbJob, params := range job {
 					if v, ok := params["prune_build_cache"]; ok {
-						got[name] = v
+						got[fmt.Sprintf("%s as %v", orbJob, params["name"])] = v
 					}
 				}
 			}
@@ -2272,8 +2272,8 @@ func Test_GoPruneBuildCache(t *testing.T) {
 		t.Errorf("prune_build_cache without GoPruneBuildCache: %v", got)
 	}
 	config.GoPruneBuildCache = true
-	if got := pruned(); len(got) != 1 || got[jobGoBuild] != true {
-		t.Errorf("want prune_build_cache: true on %s alone, got %v", jobGoBuild, got)
+	if got := pruned(); len(got) != 1 || got[jobGoBuild+" as go-build"] != true {
+		t.Errorf("want prune_build_cache: true on the go-build job alone, got %v", got)
 	}
 }
 
