@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"testing"
 
@@ -15,8 +16,9 @@ import (
 // command: twice on one commit with one build time, then on a new commit with the
 // same Go files and another build time. The fixture's own test writes one byte to
 // a file outside the module each time it runs, so the size of that file tells how
-// often Go ran it: once when the later results come from the test cache. The
-// fixture's test also fails when it is linked with other values than expected.
+// often Go ran it: once when the later results come from the test cache, which the
+// last output must then say. The fixture's test also fails when it is linked with
+// other values than expected.
 func TestGoTestCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the generated Makefile requires a POSIX shell")
@@ -26,6 +28,7 @@ func TestGoTestCache(t *testing.T) {
 			t.Skipf("%s is not installed", tool)
 		}
 	}
+	cached := regexp.MustCompile(`(?m)^ok\s+github\.com/example/fixture/pkg/project\s+\(cached\)`)
 	const (
 		before    = "Makefile.custom.mk"     // make includes it before the generated file
 		after     = "Makefile.zzz.custom.mk" // and this one after it
@@ -51,31 +54,34 @@ func TestGoTestCache(t *testing.T) {
 		{name: "case 5: on in CI, set after", ci: "true", customFile: after, custom: cacheOn, wantVersion: "dev", wantRuns: 1},
 		{name: "case 6: off outside CI, set before", customFile: before, custom: cacheOff, wantVersion: "dev", wantRuns: 3},
 		{name: "case 7: off outside CI, set after", customFile: after, custom: cacheOff, wantVersion: "dev", wantRuns: 3},
-		{name: "case 8: another value is off", customFile: after, custom: "TEST_CACHE = on off\n", wantVersion: "dev", wantRuns: 3},
+		{name: "case 8: another value is off", customFile: after, custom: "TEST_CACHE = onxxon\n", wantVersion: "dev", wantRuns: 3},
 		{name: "case 9: link flags in CI, set before", ci: "true", customFile: before, custom: linkFlags, wantVersion: "4.5.6", wantRuns: 3},
 		{name: "case 10: link flags outside CI, set after", customFile: after, custom: linkFlags, wantVersion: "4.5.6", wantRuns: 1},
-		{name: "case 11: a count in GOFLAGS stays", ci: "true", goflags: "-p=2 -count=5", wantVersion: "dev", wantRuns: 15},
+		{name: "case 11: a count in GOFLAGS wins", ci: "true", goflags: "-run=^TestLinkedValues$ -count=5", wantVersion: "dev", wantRuns: 15},
+		{name: "case 12: GOFLAGS without a count", ci: "true", goflags: "'-skip=TestCLI/with -count=5'", wantVersion: "dev", wantRuns: 3},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			runs := filepath.Join(t.TempDir(), "runs")
-			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS", "TEST_CACHE", "TEST_NO_CACHE", "MAKEFILES", "GNUMAKEFLAGS"} {
+			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS", "TEST_CACHE", "MAKEFILES", "GNUMAKEFLAGS"} {
 				t.Setenv(key, "") // restores the caller's value at cleanup
 				if err := os.Unsetenv(key); err != nil {
 					t.Fatal(err)
 				}
 			}
-			makeTest := func(buildTimestamp string) {
+			makeTest := func(buildTimestamp string) string {
 				t.Helper()
 				cmd := exec.CommandContext(t.Context(), "make", "test", "RACE=", "BUILDTIMESTAMP="+buildTimestamp) //nolint:gosec // the arguments are the test's own
 				cmd.Dir = dir
 				// An empty CI is the same as none for the recipe.
 				cmd.Env = append(os.Environ(), "CI="+tc.ci, "GOFLAGS="+tc.goflags, "MAKEFLAGS=", "GODEBUG=",
 					"GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off")
-				if out, err := cmd.CombinedOutput(); err != nil {
+				out, err := cmd.CombinedOutput()
+				if err != nil {
 					t.Fatalf("make test: %v\n%s", err, out)
 				}
+				return string(out)
 			}
 			files := map[string]string{
 				"Makefile":               "include Makefile.*.mk\n",
@@ -126,7 +132,10 @@ func TestLinkedValues(t *testing.T) {
 			makeTest("2026-01-01T00:00:00Z")
 
 			gittest.RunGit(t, dir, "commit", "--allow-empty", "-m", "no change to a test input")
-			makeTest("2026-01-02T00:00:00Z")
+			out := makeTest("2026-01-02T00:00:00Z")
+			if wantCached := tc.wantRuns == 1; cached.MatchString(out) != wantCached {
+				t.Errorf("last result from the test cache = %t, want %t:\n%s", !wantCached, wantCached, out)
+			}
 
 			info, err := os.Stat(runs)
 			if err != nil {
