@@ -208,6 +208,10 @@ type Params struct {
 	// compiles. Empty omits the param so the orb default "." applies. Set for
 	// Go repos whose main package lives in a subdirectory (e.g. ./cmd/coredns).
 	GoBuildPath string
+	// GoPruneBuildCache renders the architect go-build `prune_build_cache: true`
+	// param: the job saves only the Go build cache entries that it used. False
+	// omits the param so the orb default (false) applies.
+	GoPruneBuildCache bool
 	// GoTestArtifacts is a directory under the checkout that `make test` (the
 	// go-build test_target) writes and that the job keeps as a CircleCI build
 	// artifact when it FAILS. Non-empty renders `post-steps` on the

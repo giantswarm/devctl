@@ -2237,6 +2237,46 @@ func Test_GoBuildPathRequiresGo(t *testing.T) {
 	}
 }
 
+// Test_GoPruneBuildCache verifies that the knob adds the orb parameter to the
+// go-build job and to no other job, and that it renders nothing when off.
+func Test_GoPruneBuildCache(t *testing.T) {
+	config := Config{
+		RepoName:      repoMCPKubernetes,
+		Language:      gen.LanguageGo,
+		Flavours:      gen.FlavourSlice{gen.FlavourApp, gen.FlavourCLI},
+		HasDockerfile: true,
+	}
+	pruned := func() map[string]any {
+		var doc struct {
+			Workflows map[string]struct {
+				Jobs []map[string]map[string]any `yaml:"jobs"`
+			} `yaml:"workflows"`
+		}
+		if err := yaml.Unmarshal([]byte(render(t, config)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, workflow := range doc.Workflows {
+			for _, job := range workflow.Jobs {
+				for name, params := range job {
+					if v, ok := params["prune_build_cache"]; ok {
+						got[name] = v
+					}
+				}
+			}
+		}
+		return got
+	}
+
+	if got := pruned(); len(got) != 0 {
+		t.Errorf("prune_build_cache without GoPruneBuildCache: %v", got)
+	}
+	config.GoPruneBuildCache = true
+	if got := pruned(); len(got) != 1 || got[jobGoBuild] != true {
+		t.Errorf("want prune_build_cache: true on %s alone, got %v", jobGoBuild, got)
+	}
+}
+
 // Test_GoTestArtifacts verifies the go-build job gains post-steps that keep
 // the configured directory as a build artifact on failure, that the path is
 // normalized, and that nothing else changes: the same config without the knob

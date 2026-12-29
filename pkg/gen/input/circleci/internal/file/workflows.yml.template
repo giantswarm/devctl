@@ -261,6 +261,12 @@ workflows:
         # so building "." would yield a Go archive rather than a binary.
         path: {{ .GoBuildPath }}
 {{- end }}
+{{- if .GoPruneBuildCache }}
+        # Save only the Go build cache entries this job used, not all that it
+        # restored. A job of .circleci/custom.yml that shares the cache key must
+        # set prune_build_cache too.
+        prune_build_cache: true
+{{- end }}
 {{- if .GoTestArtifacts }}
         # On failure, keep {{ .GoTestArtifacts }}/ (written by `make test`) as a
         # build artifact: the console output only shows a trimmed tail of what

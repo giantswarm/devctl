@@ -98,6 +98,7 @@ func NewWorkflowsInput(p params.Params) input.Input {
 			"BuildConcurrency":    p.BuildConcurrency,
 			"ResourceClass":       p.ResourceClass,
 			"GoBuildPath":         p.GoBuildPath,
+			"GoPruneBuildCache":   p.GoPruneBuildCache,
 			"GoTestArtifacts":     p.GoTestArtifacts,
 			"OrbVersion":          p.OrbVersion,
 

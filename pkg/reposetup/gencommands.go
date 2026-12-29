@@ -311,6 +311,9 @@ func circleCIArgs(f Fields, flavour string, knows func(generator, flag string) b
 	if ci.Go != nil && ci.Go.TestArtifacts != "" {
 		add("--go-test-artifacts", ci.Go.TestArtifacts)
 	}
+	if ci.Go != nil && ci.Go.PruneBuildCache {
+		add("--go-prune-build-cache")
+	}
 	if n := ci.Node; n != nil {
 		if n.TestTarget != "" {
 			add("--node-test-target", n.TestTarget)

@@ -507,6 +507,19 @@ should set `persist-build-version: false`, leaving `build-chart` to persist its 
 shared workspace. This setting affects branch chart tests only; `execute-chart-tests-release` keeps
 its existing dependencies when `--ats-on-release` is enabled.
 
+### Pruning the Go build cache
+
+The `go-build` job saves its Go build cache for later jobs. By default it saves all that it restored, together with what it compiled, so the archive also holds what earlier jobs used and takes longer to restore and to save. `--go-prune-build-cache` (`gen.ci.go.pruneBuildCache: true` in the team file) makes the generated job save only the entries that it used:
+
+```nohighlight
+devctl gen circleci --repo-name REPOSITORY --language go --go-prune-build-cache
+```
+
+It renders `prune_build_cache: true` on the generated `architect/go-build` job. It is off by default, and devctl refuses it with a language other than `go`. Two conditions apply:
+
+- The architect-orb version that devctl pins must have the option ([giantswarm/architect-orb#1103](https://github.com/giantswarm/architect-orb/pull/1103), not released at this time). CircleCI refuses a config that passes a parameter that the orb job does not declare.
+- It covers the generated `go-build` job only. A job of `.circleci/custom.yml` that shares the Go build cache key, for example one that uses the orb commands `architect/go-cache-restore` and `architect/go-cache-save`, must set `prune_build_cache: true` itself. The jobs that share the key must also do the same work, or the one whose work includes that of the others must save first.
+
 ### Template repositories
 
 A repository other repositories are created from (`componentType: template` in the team file, e.g. `giantswarm/template-app`) carries a chart at `helm/{APP-NAME}` with the placeholders the set-up engine fills in — `{APP-NAME}`, `{TEAM-NAME}` (the chart's `io.giantswarm.application.team` label) and `{APP HELM REPOSITORY}` — so app-build-suite cannot build it as it is. With `--component-type template --team TEAM` the chart job renders the checkout first and builds the rendered chart:
