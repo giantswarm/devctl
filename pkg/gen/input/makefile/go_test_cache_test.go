@@ -41,7 +41,7 @@ func TestGoTestKeepsCacheAcrossCommits(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS"} {
+			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS", "MAKEFILES", "GNUMAKEFLAGS"} {
 				t.Setenv(key, "") // restores the caller's value at cleanup
 				if err := os.Unsetenv(key); err != nil {
 					t.Fatal(err)
@@ -87,6 +87,7 @@ func TestVersion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 			// RunGit also takes the caller's git variables out of the environment that make gets.
 			gittest.RunGit(t, dir, "init")
 			gittest.RunGit(t, dir, "add", ".")

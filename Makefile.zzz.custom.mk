@@ -12,12 +12,14 @@ install: generate-go
 # CircleCI go-build (test_target: test) build devctl from a clean CI checkout.
 test: generate-go
 
-# devctl's tests keep the stamps of the binaries, so each `make test` runs all of
-# them. TestGateOutsideGen in cmd/ skips without a release version, and some tests
-# have inputs that Go does not record for its test cache: the import scan that
-# internal/nocredentials runs in TestMain, the generator that TestUpdateTemplateSHA
-# builds, and the tools that tests look up on PATH.
-TEST_LDFLAGS = $(LDFLAGS)
+# TestGateOutsideGen in cmd/ skips without a release version.
+TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+
+# Take no test result from the Go test cache. Some tests have inputs that Go does
+# not record for it: the import scan that internal/nocredentials runs in TestMain,
+# the generator that TestUpdateTemplateSHA builds, and the tools that tests look up
+# on PATH.
+test: export GOFLAGS += -count=1
 
 # The cliff.toml cases in pkg/gen/input/workflows run the real git-cliff, so
 # `make test` puts one on PATH. Pinned to the version the generated

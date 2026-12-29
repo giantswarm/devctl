@@ -278,8 +278,12 @@ results. `make test` does not use `LDFLAGS`, so a custom `LDFLAGS` has an effect
 
 Go records the files and environment variables that a test reads, but not what `TestMain` reads
 before `m.Run`, what a child process reads, or files outside the module, such as tools on `PATH`. If
-a change to such an input must run the tests again, set `TEST_LDFLAGS = $(LDFLAGS)`: each `make test`
-then runs all tests.
+a change to such an input must run the tests again, turn the test cache off in
+`Makefile.zzz.custom.mk`:
+
+```makefile
+test: export GOFLAGS += -count=1
+```
 
 ## Generating pre-commit configuration
 
