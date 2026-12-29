@@ -2195,14 +2195,17 @@ RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command
 # Makefile.custom.mk works too (use `=`, MODULE is not set yet there), but the
 # k8sapi flavour deletes that file.
 #
-# In CI (the environment variable CI is set, and is not "false") each test runs:
-# -count=1 turns the test cache off. Go does not record all inputs of a test: not
-# what TestMain reads before m.Run, not what a child process reads, and no file
-# outside the module, such as a tool on PATH. After a change to such an input the
-# cache gives an old result, in CI also one from another branch. A repository
-# without such tests can use the cache in CI. Set in one of the two custom files:
-#   TEST_CACHE_IN_CI = true
-TEST_NO_CACHE = $(if $(filter-out false,$(CI)),$(if $(filter true,$(TEST_CACHE_IN_CI)),,-count=1))
+# TEST_CACHE turns the Go test cache `on` or `off`. The default is off in CI (the
+# environment variable CI is set, and is not "false") and on elsewhere. Go does not
+# record all inputs of a test: not what TestMain reads before m.Run, not what a
+# child process reads, not os.Environ, and no file outside the module, such as a
+# tool on PATH. After a change to such an input the cache gives an old result, in CI
+# also one from another branch. A repository without such tests can set `on`, and
+# one with such tests can set `off`, in one of the two custom files:
+#   TEST_CACHE = on
+TEST_CACHE ?= $(if $(subst false,,$(CI)),off,on)
+# Each value but `on` is off. A -count in GOFLAGS turns the cache off itself: keep it.
+TEST_NO_CACHE = $(if $(subst xonx,,x$(strip $(TEST_CACHE))x),$(if $(filter -count=% --count=%,$(GOFLAGS)),,-count=1))
 
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).

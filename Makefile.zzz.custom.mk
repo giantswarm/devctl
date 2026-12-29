@@ -15,11 +15,11 @@ test: generate-go
 # TestGateOutsideGen in cmd/ skips without a release version.
 TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
 
-# Take no test result from the Go test cache, also outside CI. Some tests have inputs that Go does
-# not record for it: the import scan that internal/nocredentials runs in TestMain,
-# the generator that TestUpdateTemplateSHA builds, and the tools that tests look up
-# on PATH.
-test: export GOFLAGS += -count=1
+# No test cache, also outside CI. Some tests have inputs that Go does not record
+# for it: the import scan that internal/nocredentials runs in TestMain, the
+# generator that TestUpdateTemplateSHA builds, and the tools that tests look up on
+# PATH.
+TEST_CACHE = off
 
 # The cliff.toml cases in pkg/gen/input/workflows run the real git-cliff, so
 # `make test` puts one on PATH. Pinned to the version the generated
