@@ -15,7 +15,7 @@ test: generate-go
 # TestGateOutsideGen in cmd/ skips without a release version.
 TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
 
-# Take no test result from the Go test cache. Some tests have inputs that Go does
+# Take no test result from the Go test cache, also outside CI. Some tests have inputs that Go does
 # not record for it: the import scan that internal/nocredentials runs in TestMain,
 # the generator that TestUpdateTemplateSHA builds, and the tools that tests look up
 # on PATH.

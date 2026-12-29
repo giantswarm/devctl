@@ -12,12 +12,13 @@ import (
 	"github.com/giantswarm/devctl/v8/pkg/gen"
 )
 
-// TestGoTestKeepsCacheAcrossCommits runs the generated test target twice with
-// the real go command, on two commits with the same Go files and with another
-// build time: the second run takes the package from the Go test cache. The
-// fixture's own test fails without the version that TEST_LDFLAGS sets, in a file
-// that make includes before the generated one and in one that it includes after.
-func TestGoTestKeepsCacheAcrossCommits(t *testing.T) {
+// TestGoTestCache runs the generated test target twice with the real go command,
+// on two commits with the same Go files and with another build time. The second
+// run takes the package from the Go test cache outside CI, and in CI only with
+// TEST_CACHE_IN_CI. The fixture's own test fails without the version that
+// TEST_LDFLAGS sets. The cases set the two variables in a file that make includes
+// before the generated one and in one that it includes after.
+func TestGoTestCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the generated Makefile requires a POSIX shell")
 	}
@@ -26,22 +27,26 @@ func TestGoTestKeepsCacheAcrossCommits(t *testing.T) {
 			t.Skipf("%s is not installed", tool)
 		}
 	}
-	cached := regexp.MustCompile(`(?m)^ok\s+github\.com/example/fixture/pkg/project\s+\(cached\)`)
-	const setFlags = "TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=4.5.6'\n"
+	result := regexp.MustCompile(`(?m)^ok\s+github\.com/example/fixture/pkg/project\s+(\(cached\))?`)
+	const custom = "TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=4.5.6'\nTEST_CACHE_IN_CI = true\n"
 
 	testCases := []struct {
 		name        string
+		ci          string
 		customFile  string
 		wantVersion string
+		wantCached  bool
 	}{
-		{name: "case 0: default flags"},
-		{name: "case 1: flags set before the generated file", customFile: "Makefile.custom.mk", wantVersion: "4.5.6"},
-		{name: "case 2: flags set after the generated file", customFile: "Makefile.zzz.custom.mk", wantVersion: "4.5.6"},
+		{name: "case 0: outside CI", wantCached: true},
+		{name: "case 1: CI=false", ci: "false", wantCached: true},
+		{name: "case 2: in CI", ci: "true"},
+		{name: "case 3: in CI, variables set before the generated file", ci: "true", customFile: "Makefile.custom.mk", wantVersion: "4.5.6", wantCached: true},
+		{name: "case 4: in CI, variables set after the generated file", ci: "true", customFile: "Makefile.zzz.custom.mk", wantVersion: "4.5.6", wantCached: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS", "MAKEFILES", "GNUMAKEFLAGS"} {
+			for _, key := range []string{"LDFLAGS", "TEST_LDFLAGS", "TEST_CACHE_IN_CI", "TEST_NO_CACHE", "MAKEFILES", "GNUMAKEFLAGS"} {
 				t.Setenv(key, "") // restores the caller's value at cleanup
 				if err := os.Unsetenv(key); err != nil {
 					t.Fatal(err)
@@ -51,7 +56,7 @@ func TestGoTestKeepsCacheAcrossCommits(t *testing.T) {
 				t.Helper()
 				cmd := exec.CommandContext(t.Context(), "make", "test", "RACE=", "BUILDTIMESTAMP="+buildTimestamp) //nolint:gosec // the arguments are the test's own
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "MAKEFLAGS=", "GODEBUG=", "GOFLAGS=",
+				cmd.Env = append(os.Environ(), "CI="+tc.ci, "MAKEFLAGS=", "GODEBUG=", "GOFLAGS=",
 					"GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off")
 				out, err := cmd.CombinedOutput()
 				if err != nil {
@@ -76,7 +81,7 @@ func TestVersion(t *testing.T) {
 `,
 			}
 			if tc.customFile != "" {
-				files[tc.customFile] = setFlags
+				files[tc.customFile] = custom
 			}
 			for path, body := range files {
 				path = filepath.Join(dir, path)
@@ -97,8 +102,12 @@ func TestVersion(t *testing.T) {
 
 			gittest.RunGit(t, dir, "commit", "--allow-empty", "-m", "no change to a test input")
 			out := makeTest("2026-01-02T00:00:00Z")
-			if !cached.MatchString(out) {
-				t.Errorf("the second make test did not use the test cache:\n%s", out)
+			match := result.FindStringSubmatch(out)
+			if match == nil {
+				t.Fatalf("no result of the package:\n%s", out)
+			}
+			if got := match[1] != ""; got != tc.wantCached {
+				t.Errorf("second make test: result from the test cache = %t, want %t\n%s", got, tc.wantCached, out)
 			}
 		})
 	}
