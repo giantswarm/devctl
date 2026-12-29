@@ -306,9 +306,23 @@ each time on a laptop, set `off`. Put the line in `Makefile.zzz.custom.mk` (or i
 TEST_CACHE = on
 ```
 
-If `GOFLAGS` in the environment or on the command line of make has a `-count`, the recipe adds no
-`-count=1`. It does not see a `-count` that `go env -w GOFLAGS` saved: with the cache off, each test
-then runs one time.
+With the cache off, the recipe adds no `-count=1` if `GOFLAGS`, in the environment or on the command
+line of make, has a `-count`: your count stays, and it turns the cache off too. The recipe only looks
+for a word that starts with `-count=`, `--count=` or `-test.count=`. It has these known limits:
+
+| `GOFLAGS` | Effect with the cache off |
+|---|---|
+| Has a `-count`, and a custom Makefile sets it without `export` | Go does not get it, and the cache can be on. Use `export GOFLAGS`. |
+| Has the text ` -count=` inside another quoted flag, such as `'-skip=with -count=5'` | The cache can be on. |
+| Has the `-count` in quotes: `'-count=5'` | Each test runs one time only. |
+| Has a `$`, such as `-run=^TestOne$ -count=5` | Make expands the `$`: each test can run one time only. |
+| Has a `-count` that `go env -w GOFLAGS` saved | Each test runs one time only. |
+
+To repeat tests, this form always works:
+
+```nohighlight
+make test TEST_CACHE=on GOFLAGS=-count=5
+```
 
 ## Generating pre-commit configuration
 

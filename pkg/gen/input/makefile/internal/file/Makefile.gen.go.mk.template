@@ -234,14 +234,21 @@ RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command
 # also one from another branch. A repository without such tests can set `on`, and
 # one with such tests can set `off`, in one of the two custom files:
 #   TEST_CACHE = on
-TEST_CACHE ?= $(if $(subst false,,$(CI)),off,on)
-# Each value but `on` is off. A -count in GOFLAGS turns the cache off itself: keep it.
-TEST_NO_CACHE = $(if $(subst xonx,,x$(strip $(TEST_CACHE))x),$(if $(filter -count=% --count=%,$(GOFLAGS)),,-count=1))
+TEST_CACHE ?= $(if $(CI),$(if $(and $(findstring $(CI),false),$(findstring false,$(CI))),on,off),on)
+
+# Each value but `on` is off: the recipe then adds -count=1, but not when GOFLAGS
+# has a -count, which turns the cache off too. Make only looks for a word that
+# starts with -count= and can be wrong:
+# - GOFLAGS with a -count, set in a custom Makefile without `export`: Go does not
+#   get it, and the cache can be on. Use `export GOFLAGS`.
+# - The text " -count=" inside another quoted flag: the cache can be on.
+# - A quoted '-count=5', or a `$` in GOFLAGS: each test can run one time only.
+# To repeat tests, use: make test TEST_CACHE=on GOFLAGS=-count=5
 
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).
 	@echo "====> $@"
-	go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) $(TEST_NO_CACHE) ./...
+	go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) $(if $(and $(findstring $(strip $(TEST_CACHE)),on),$(findstring on,$(TEST_CACHE))),,$(if $(filter -count=% --count=% -test.count=%,$(GOFLAGS)),,-count=1)) ./...
 
 .PHONY: build-docker
 build-docker: $(APPLICATION)-linux-$(ARCH) ## Builds docker image to registry for the host architecture.
