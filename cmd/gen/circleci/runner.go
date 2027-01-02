@@ -159,6 +159,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, _ []string) error 
 			ImagesDir:               r.flag.ImagesDir,
 			ResourceClass:           r.flag.ResourceClass,
 			GoBuildPath:             r.flag.GoBuildPath,
+			GoPruneBuildCache:       r.flag.GoPruneBuildCache,
 			GoTestArtifacts:         r.flag.GoTestArtifacts,
 			PackageManager:          packageManager,
 			NodeImageVersion:        nodeImageVersion,

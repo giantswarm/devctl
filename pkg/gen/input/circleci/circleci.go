@@ -542,6 +542,12 @@ type Config struct {
 	// architect go-build `path` param). Empty keeps the orb default ".", the
 	// module root.
 	GoBuildPath string
+	// GoPruneBuildCache makes the go-build job save only the Go build cache
+	// entries that it used (the architect go-build `prune_build_cache` param).
+	// False renders nothing. OrbVersion must have the param: CircleCI refuses a
+	// config that passes a param the orb job does not declare. Requires Language
+	// go.
+	GoPruneBuildCache bool
 	// GoTestArtifacts names a directory under the checkout that `make test`
 	// writes and that the go-build job keeps as a CircleCI build artifact when
 	// it fails: the job gains post-steps that stage the directory when: on_fail
@@ -923,6 +929,10 @@ func New(config Config) (*CircleCI, error) {
 		return nil, microerror.Maskf(invalidConfigError, "GoBuildPath requires Language go")
 	}
 
+	if config.GoPruneBuildCache && config.Language != gen.LanguageGo {
+		return nil, microerror.Maskf(invalidConfigError, "GoPruneBuildCache requires Language go")
+	}
+
 	goTestArtifacts := ""
 	if config.GoTestArtifacts != "" {
 		if config.Language != gen.LanguageGo {
@@ -1105,6 +1115,7 @@ func New(config Config) (*CircleCI, error) {
 			BuildConcurrency:       buildConcurrency,
 			ResourceClass:          resourceClass,
 			GoBuildPath:            config.GoBuildPath,
+			GoPruneBuildCache:      config.GoPruneBuildCache,
 			GoTestArtifacts:        goTestArtifacts,
 			OrbVersion:             OrbVersion,
 			ContinuationOrbVersion: ContinuationOrbVersion,

@@ -318,7 +318,8 @@ type CIFields struct {
 	BuildConcurrency string `yaml:"buildConcurrency"`
 	ResourceClass    string `yaml:"resourceClass"`
 	Go               *struct {
-		TestArtifacts string `yaml:"testArtifacts"`
+		TestArtifacts   string `yaml:"testArtifacts"`
+		PruneBuildCache bool   `yaml:"pruneBuildCache"`
 	} `yaml:"go"`
 	Node *struct {
 		TestTarget  string `yaml:"testTarget"`

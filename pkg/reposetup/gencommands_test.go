@@ -332,3 +332,19 @@ func TestGenCommandsImagesDir(t *testing.T) {
 		require.NotContains(t, lines(true)[generator], "--images-dir", generator)
 	}
 }
+
+// gen.ci.go.pruneBuildCache is passed only when it is true, and only to a
+// devctl that knows the flag. That the key reaches its flag at all is
+// TestGenCommandsPassEveryGenCIKey's.
+func TestGenCommandsGoPruneBuildCache(t *testing.T) {
+	const flag = "--go-prune-build-cache"
+	line := func(value string, knows bool) []string {
+		var f Fields
+		require.NoError(t, yaml.Unmarshal([]byte("{name: service, gen: {flavours: [app], language: go, ci: {generate: true, go: {pruneBuildCache: "+value+"}}}}"), &f))
+		return circleCILine(genCommands(f, genContext{Knows: func(_, name string) bool { return knows || name != flag }}))
+	}
+
+	require.Contains(t, line("true", true), flag)
+	require.NotContains(t, line("false", true), flag)
+	require.NotContains(t, line("true", false), flag)
+}
