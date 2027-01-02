@@ -44,6 +44,14 @@ architectbot, and the caller's own pull requests are fine); a repository
 whose team-file entry in giantswarm/github says agentMerge: false (exit 5,
 naming the field). A repository no team file declares is not opted out.
 
+--expected-head <full SHA> limits the merge to the commit already reviewed.
+It refuses a different head, a changed base branch or a merge queue (exit 5).
+--expected-base <full SHA> also checks the base commit before and after CI.
+--before-merge <absolute path> runs a trusted local executable without a shell
+just before the single merge attempt. It must exit 0 within 30 seconds.
+Both require --expected-head, which excludes --update-branch, --accept-red
+and workflow dispatch (including DEVCTL_MERGE_DISPATCH).
+
 Green lands through the merge API as a squash (--rebase: a rebase merge) with
 the judged head as the expected head, so a head that moved is not merged; the
 squash commit's subject is the pull request's title with its number. A fork

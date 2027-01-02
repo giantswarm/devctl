@@ -190,6 +190,21 @@ func exitCode(err error) int {
 	return -1
 }
 
+// A push can be reverted between the waiter's last read and the merger's.
+// The pull request matches the approval again, but CI judged another head.
+func TestApprovalChecksTheCIVerdict(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	pr := &github.PullRequest{
+		Head: &github.PullRequestBranch{SHA: &head},
+		Base: &github.PullRequestBranch{Ref: new("main")},
+	}
+	a := Approval{HeadSHA: head}
+	result := &Result{Result: prwait.Result{HeadSHA: strings.Repeat("b", 40), BaseRef: "main"}}
+	if err := a.match(pr, result, "main"); agentcli.Exit(err) != agentcli.ExitRefused {
+		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
 func Test_Merge_refusalsBeforeTheWait(t *testing.T) {
 	tests := []struct {
 		name         string

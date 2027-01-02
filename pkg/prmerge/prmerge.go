@@ -81,6 +81,8 @@ type Config struct {
 	// its checks are judged and the new head waited for; behind a strict
 	// base, instead of exit 3.
 	UpdateBranch bool
+	// Approval optionally restricts the merge to a reviewed commit.
+	Approval Approval
 	// Login is the account the token acts as, for the author check; empty
 	// reads it from GET /user.
 	Login string
@@ -149,6 +151,7 @@ type Merger struct {
 	// methodDefault: no method was asked; a fork line rebases.
 	methodDefault bool
 	updateBranch  bool
+	approval      Approval
 	login         string
 	policy        Policy
 	release       ReleaseWait
@@ -161,6 +164,9 @@ type Merger struct {
 
 // New returns a Merger for config.
 func New(config Config) (*Merger, error) {
+	if err := config.Approval.Validate(config.UpdateBranch, config.Wait.AcceptRed, config.Dispatch); err != nil {
+		return nil, microerror.Maskf(invalidConfigError, "%s", err)
+	}
 	// The merge reads and writes beyond the wait's interface.
 	github, ok := config.Wait.GitHub.(GitHub)
 	if !ok || github == nil {
@@ -178,6 +184,7 @@ func New(config Config) (*Merger, error) {
 		timeout:      config.Wait.Timeout,
 		method:       config.Method,
 		updateBranch: config.UpdateBranch,
+		approval:     config.Approval,
 		login:        config.Login,
 		policy:       config.Policy,
 		release:      config.Release,
@@ -240,6 +247,10 @@ func (m *Merger) Merge(ctx context.Context, owner, repo string, number int) (*Re
 	}
 	result.HeadSHA, result.BaseRef = pr.GetHead().GetSHA(), pr.GetBase().GetRef()
 	result.Draft = pr.GetDraft()
+	baseRef := result.BaseRef
+	if err := m.approval.match(pr, result, baseRef); err != nil {
+		return result, err
+	}
 	if m.idempotent && pr.GetMerged() {
 		return result, m.mergedAlready(ctx, owner, repo, number, pr, result)
 	}
@@ -265,6 +276,10 @@ func (m *Merger) Merge(ctx context.Context, owner, repo string, number int) (*Re
 	queued, err := m.github.MergeQueueRequired(ctx, owner, repo, pr.GetBase().GetRef())
 	if err != nil {
 		return result, microerror.Mask(err)
+	}
+	if queued && m.approval.HeadSHA != "" {
+		return result, agentcli.NewExitError(agentcli.ExitRefused, agentcli.VerdictRefused,
+			"the merge queue cannot enforce --expected-head")
 	}
 	if err := m.guardCarry(ctx, owner, repo, number, pr, result, queued); err != nil {
 		return result, err
@@ -311,6 +326,9 @@ func (m *Merger) Merge(ctx context.Context, owner, repo string, number int) (*Re
 			return result, microerror.Mask(err)
 		}
 		result.Draft = pr.GetDraft()
+		if err := m.approval.match(pr, result, baseRef); err != nil {
+			return result, err
+		}
 		if err := notApplicable(pr); err != nil {
 			return result, err
 		}
@@ -323,8 +341,14 @@ func (m *Merger) Merge(ctx context.Context, owner, repo string, number int) (*Re
 		result.Warnings = append(result.Warnings, w)
 	}
 
-	// The last read before the merge: a review that landed during the wait
-	// holds it.
+	// Recheck the caller and repository policy for the final approval.
+	if m.approval.HeadSHA != "" {
+		caller, verdict, err = m.refuse(ctx, owner, repo, pr)
+		if err != nil {
+			return result, err
+		}
+	}
+	// A review that landed during the wait holds the merge.
 	if err := m.guardReviews(ctx, owner, repo, number, pr, caller, result); err != nil {
 		return result, err
 	}
@@ -603,8 +627,20 @@ func (m *Merger) merge(ctx context.Context, owner, repo string, number int, pr *
 	if method != githubclient.MergeRebase {
 		opts.CommitTitle = fmt.Sprintf("%s (#%d)", strings.TrimSpace(pr.GetTitle()), number)
 	}
+	if check := m.approval.Check; check != nil {
+		target := MergeTarget{
+			Repository: owner + "/" + repo, Number: number, HeadSHA: opts.HeadSHA,
+			BaseSHA: pr.GetBase().GetSHA(), BaseRef: pr.GetBase().GetRef(),
+			Author: pr.GetUser().GetLogin(), Caller: caller, Team: verdict.Team,
+		}
+		if err := check(ctx, target); err != nil {
+			return agentcli.NewExitError(agentcli.ExitRefused, agentcli.VerdictRefused, "pre-merge check failed: %s", err)
+		}
+	}
 	sha, err := m.github.MergePullRequest(ctx, owner, repo, number, opts)
-	for attempt := 1; err != nil && attempt < mergeAttempts && githubclient.IsMergeRetryable(err); attempt++ {
+	// An approval covers one attempt. Reconcile a lost response below, but
+	// never reuse that authorization for a second write.
+	for attempt := 1; m.approval.HeadSHA == "" && err != nil && attempt < mergeAttempts && githubclient.IsMergeRetryable(err); attempt++ {
 		merged, readErr := m.mergedAnyway(ctx, owner, repo, number, result, err)
 		if readErr != nil || merged {
 			return readErr

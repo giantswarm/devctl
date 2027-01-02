@@ -86,6 +86,11 @@ func (r *runner) Run(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed(flagCarryOf) && r.flag.CarryOf == "" {
 		return r.FlagError(cmd, fmt.Errorf("--%s requires a positive original pull request number", flagCarryOf))
 	}
+	for _, name := range []string{flagExpectedHead, flagExpectedBase, flagBeforeMerge} {
+		if cmd.Flags().Changed(name) && cmd.Flags().Lookup(name).Value.String() == "" {
+			return r.FlagError(cmd, fmt.Errorf("--%s requires a value", name))
+		}
+	}
 	agentcli.IgnoreHangup()
 	ctx, stop := agentcli.InterruptContext(cmd.Context())
 	defer stop()
@@ -152,6 +157,7 @@ type call struct {
 	carryOf        int
 	failedLogLines int
 	dispatch       *prmerge.Dispatch
+	approval       prmerge.Approval
 	token          authstore.Token
 }
 
@@ -191,6 +197,9 @@ func (r *runner) check(ctx context.Context, args []string, repository *string, n
 		return c, err
 	}
 	if c.dispatch, err = r.flag.dispatch(); err != nil {
+		return c, err
+	}
+	if c.approval, err = r.flag.approval(c.dispatch); err != nil {
 		return c, err
 	}
 	if err := r.gate(false); err != nil {
@@ -335,6 +344,7 @@ func (r *runner) merge(ctx context.Context, args []string, doc *document) error 
 		Method:       r.method(),
 		CarryOf:      c.carryOf,
 		UpdateBranch: r.flag.UpdateBranch,
+		Approval:     c.approval,
 		Login:        token.Login,
 		Policy:       gh.policy,
 		Release:      release,

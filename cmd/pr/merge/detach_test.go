@@ -77,6 +77,7 @@ func statusOf(t *testing.T, root string, args ...string) (map[string]any, int) {
 
 func TestDetachStartsAndStatusReadsTheOutcome(t *testing.T) {
 	f := &flag{Timeout: 45 * time.Minute, ReleaseTimeout: 30 * time.Minute, Rebase: true, Detach: true, OnDone: "true"}
+	f.ExpectedHead, f.ExpectedBase, f.BeforeMerge = strings.Repeat("a", 40), strings.Repeat("b", 40), "/opt/check approval"
 	r, stdout, root := detachRunner(t, f)
 
 	started := time.Now()
@@ -110,7 +111,8 @@ func TestDetachStartsAndStatusReadsTheOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"pr", "merge", "o/r", "42", "--timeout=45m0s", "--release-timeout=30m0s", "--progress", "--detached-handle=" + handle, "--rebase", "--on-done=true"}
+	want := []string{"pr", "merge", "o/r", "42", "--timeout=45m0s", "--release-timeout=30m0s", "--progress", "--detached-handle=" + handle, "--rebase",
+		"--expected-head=" + f.ExpectedHead, "--expected-base=" + f.ExpectedBase, "--before-merge=" + f.BeforeMerge, "--on-done=true"}
 	if got := strings.Split(string(args), "\n"); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("child arguments\n got %q\nwant %q", got, want)
 	}

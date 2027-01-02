@@ -70,28 +70,32 @@ func decode(t *testing.T, stdout *bytes.Buffer) map[string]any {
 
 // green is o/r#42 opened by the caller with one passed check, merging as m1.
 func green() sequence.Routes {
+	return greenAt("abc123", "base123")
+}
+
+func greenAt(head, base string) sequence.Routes {
 	return sequence.Routes{
 		"GET /repos/o/r": {{Body: map[string]any{"full_name": "o/r", "allow_merge_commit": false, "allow_squash_merge": true, "allow_rebase_merge": true}}},
 		"GET /repos/o/r/pulls/42": {{Body: map[string]any{
 			"number": 42, "state": "open", "draft": false, "mergeable_state": "clean", "title": "feat: thing", "node_id": "PR_1",
 			"user": map[string]any{"login": "someone", "type": "User"},
-			"head": map[string]any{"sha": "abc123", "ref": "feature", "repo": map[string]any{"full_name": "o/r"}},
-			"base": map[string]any{"ref": "main", "sha": "base123", "repo": map[string]any{"full_name": "o/r"}},
+			"head": map[string]any{"sha": head, "ref": "feature", "repo": map[string]any{"full_name": "o/r"}},
+			"base": map[string]any{"ref": "main", "sha": base, "repo": map[string]any{"full_name": "o/r"}},
 		}}},
-		"GET /repos/o/r/commits/abc123/check-runs": {{Body: map[string]any{"total_count": 1, "check_runs": []any{
+		"GET /repos/o/r/commits/" + head + "/check-runs": {{Body: map[string]any{"total_count": 1, "check_runs": []any{
 			map[string]any{"id": 1, "name": "go-build", "status": "completed", "conclusion": "success", "html_url": "https://github.com/o/r/runs/1"},
 		}}}},
-		"GET /repos/o/r/commits/abc123/status":        {{Body: map[string]any{"state": "success", "total_count": 0, "statuses": []any{}}}},
-		"GET /repos/o/r/actions/runs?head_sha=abc123": {{Body: map[string]any{"total_count": 0, "workflow_runs": []any{}}}},
-		"PUT /repos/o/r/pulls/42/merge":               {{Body: map[string]any{"sha": "m1", "merged": true, "message": "Pull Request successfully merged"}}},
-		"DELETE /repos/o/r/git/refs/heads/feature":    {{Status: http.StatusNoContent}},
-		"GET /repos/o/r/pulls/42/reviews":             {{Body: []any{}}},
-		"GET /repos/o/r/pulls/42/comments":            {{Body: []any{}}},
-		"GET /repos/o/r/issues/42/comments":           {{Body: []any{}}},
-		"GET /repos/o/r/git/commits/abc123":           {{Body: map[string]any{"sha": "abc123", "committer": map[string]any{"date": "2026-10-01T10:00:00Z"}}}},
-		"GET /repos/o/r/compare/main...abc123":        {{Body: map[string]any{"status": "ahead", "ahead_by": 1, "behind_by": 0}}},
-		"GET /repos/o/r/compare/base123...abc123": {{Body: map[string]any{"total_commits": 1, "commits": []any{
-			map[string]any{"sha": "abc123", "commit": map[string]any{"message": "feat: thing"}},
+		"GET /repos/o/r/commits/" + head + "/status":   {{Body: map[string]any{"state": "success", "total_count": 0, "statuses": []any{}}}},
+		"GET /repos/o/r/actions/runs?head_sha=" + head: {{Body: map[string]any{"total_count": 0, "workflow_runs": []any{}}}},
+		"PUT /repos/o/r/pulls/42/merge":                {{Body: map[string]any{"sha": "m1", "merged": true, "message": "Pull Request successfully merged"}}},
+		"DELETE /repos/o/r/git/refs/heads/feature":     {{Status: http.StatusNoContent}},
+		"GET /repos/o/r/pulls/42/reviews":              {{Body: []any{}}},
+		"GET /repos/o/r/pulls/42/comments":             {{Body: []any{}}},
+		"GET /repos/o/r/issues/42/comments":            {{Body: []any{}}},
+		"GET /repos/o/r/git/commits/" + head:           {{Body: map[string]any{"sha": head, "committer": map[string]any{"date": "2026-10-01T10:00:00Z"}}}},
+		"GET /repos/o/r/compare/main..." + head:        {{Body: map[string]any{"status": "ahead", "ahead_by": 1, "behind_by": 0}}},
+		"GET /repos/o/r/compare/" + base + "..." + head: {{Body: map[string]any{"total_commits": 1, "commits": []any{
+			map[string]any{"sha": head, "commit": map[string]any{"message": "feat: thing"}},
 		}}}},
 	}
 }
