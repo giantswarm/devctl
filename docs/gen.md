@@ -263,6 +263,67 @@ fails `make lint`. Repositories without custom checks keep the existing lint beh
 extra commands from a custom `lint` recipe into `lint-custom`, then regenerate the Makefiles
 with the repository's usual `devctl gen makefile` options to get the hook.
 
+`make test` links no version, build time or commit SHA into the test binaries: these values change
+with each run or commit, and Go then takes no result from its test cache. If a test needs such a
+value, set `TEST_LDFLAGS` in `Makefile.zzz.custom.mk`. Its flags come after the default link flags of
+`make test`. `Makefile.custom.mk` works too, but the `k8sapi` flavour deletes that file. Use `=`, not
+`:=`, because `MODULE` is not set yet when make reads `Makefile.custom.mk`:
+
+```makefile
+TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+```
+
+Use a constant. A value that changes with each commit, such as `$(VERSION)`, stops the reuse of test
+results. `make test` does not use `LDFLAGS`, so a custom `LDFLAGS` has an effect on the binaries only.
+
+`TEST_CACHE` turns the Go test cache of `make test` on or off:
+
+| `TEST_CACHE` | Result of `make test` |
+|---|---|
+| Not set, in CI | Off. |
+| Not set, outside CI | On. |
+| `on` | A package whose recorded inputs did not change comes from the test cache. |
+| `off`, or any other value | Each test runs, because the recipe adds `-count=1`. |
+
+"In CI" means that the environment variable `CI` has a value other than `false` (CircleCI and GitHub
+Actions set `true`). An empty `CI` and `CI=false` are the same as no `CI`.
+
+The cache is off in CI because Go does not record all inputs of a test. It records the files in the
+module that a test reads and the environment variables that it looks up by name, but not:
+
+- what `TestMain` reads before `m.Run`;
+- what a child process reads, for example a `go build` that a test starts;
+- the environment that a test lists with `os.Environ`;
+- files outside the module, such as tools on `PATH`.
+
+After a change to such an input the cache gives an old result. In CI that result can also come from
+a job on another branch, because the key of the build cache has no branch in it. If the repository
+has no such tests, set `on` to use the cache in CI too. If it has such tests and they must also run
+each time on a laptop, set `off`. Put the line in `Makefile.zzz.custom.mk` (or in
+`Makefile.custom.mk`, with the limit above):
+
+```makefile
+TEST_CACHE = on
+```
+
+With the cache off, the recipe adds no `-count=1` if `GOFLAGS`, in the environment or on the command
+line of make, has a `-count`: your count stays, and it turns the cache off too. The recipe only looks
+for a word that starts with `-count=`, `--count=` or `-test.count=`. It has these known limits:
+
+| `GOFLAGS` | Effect with the cache off |
+|---|---|
+| Has a `-count`, and a custom Makefile sets it without `export` | Go does not get it, and the cache can be on. Use `export GOFLAGS`. |
+| Has the text ` -count=` inside another quoted flag, such as `'-skip=with -count=5'` | The cache can be on. |
+| Has the `-count` in quotes: `'-count=5'` | Each test runs one time only. |
+| Has a `$`, such as `-run=^TestOne$ -count=5` | Make expands the `$`: each test can run one time only. |
+| Has a `-count` that `go env -w GOFLAGS` saved | Each test runs one time only. |
+
+To repeat tests, this form always works:
+
+```nohighlight
+make test TEST_CACHE=on GOFLAGS=-count=5
+```
+
 ## Generating pre-commit configuration
 
 Creates a `.pre-commit-config.yaml` file in the repo root with hooks appropriate for the repository's language and content.

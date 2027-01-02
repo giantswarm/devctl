@@ -1282,10 +1282,36 @@ nancy: ## Runs nancy (requires v2.1.0 or newer).
 # (laptops, coding agents, GitHub Actions, any cgo-capable runner) keeps -race.
 RACE := $(shell { [ "$${CGO_ENABLED:-1}" != "0" ] && { command -v gcc || command -v clang; } >/dev/null 2>&1; } && echo -race)
 
+# No version, build time or commit SHA here: they change with each run or commit,
+# and Go then takes no result from its test cache. If a test needs a linked-in
+# value, set TEST_LDFLAGS in Makefile.zzz.custom.mk, with a constant, for example:
+#   TEST_LDFLAGS = -X '$(MODULE)/pkg/project.version=0.0.0'
+# Makefile.custom.mk works too (use `=`, MODULE is not set yet there), but the
+# k8sapi flavour deletes that file.
+#
+# TEST_CACHE turns the Go test cache `on` or `off`. The default is off in CI (the
+# environment variable CI is set, and is not "false") and on elsewhere. Go does not
+# record all inputs of a test: not what TestMain reads before m.Run, not what a
+# child process reads, not os.Environ, and no file outside the module, such as a
+# tool on PATH. After a change to such an input the cache gives an old result, in CI
+# also one from another branch. A repository without such tests can set `on`, and
+# one with such tests can set `off`, in one of the two custom files:
+#   TEST_CACHE = on
+TEST_CACHE ?= $(if $(CI),$(if $(and $(findstring $(CI),false),$(findstring false,$(CI))),on,off),on)
+
+# Each value but `on` is off: the recipe then adds -count=1, but not when GOFLAGS
+# has a -count, which turns the cache off too. Make only looks for a word that
+# starts with -count= and can be wrong:
+# - GOFLAGS with a -count, set in a custom Makefile without `export`: Go does not
+#   get it, and the cache can be on. Use `export GOFLAGS`.
+# - The text " -count=" inside another quoted flag: the cache can be on.
+# - A quoted '-count=5', or a `$` in GOFLAGS: each test can run one time only.
+# To repeat tests, use: make test TEST_CACHE=on GOFLAGS=-count=5
+
 .PHONY: test
 test: ## Runs go test with default values (race detector when a C toolchain is available).
 	@echo "====> $@"
-	go test -ldflags "$(LDFLAGS)" $(RACE) ./...
+	go test -ldflags "-w -linkmode 'auto' -extldflags '$(EXTLDFLAGS)' $(TEST_LDFLAGS)" $(RACE) $(if $(and $(findstring $(strip $(TEST_CACHE)),on),$(findstring on,$(TEST_CACHE))),,$(if $(filter -count=% --count=% -test.count=%,$(GOFLAGS)),,-count=1)) ./...
 
 .PHONY: build-docker
 build-docker: $(APPLICATION)-linux-$(ARCH) ## Builds docker image to registry for the host architecture.
