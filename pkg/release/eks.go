@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/giantswarm/microerror"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 // The repository the Amazon EKS user guide is written in, and the pages that

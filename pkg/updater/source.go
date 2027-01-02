@@ -12,7 +12,7 @@ import (
 	"github.com/blang/semver"
 	"github.com/giantswarm/go-selfupdate"
 	"github.com/giantswarm/microerror"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 // recentReleases is how many releases a lookup reads per request: enough to

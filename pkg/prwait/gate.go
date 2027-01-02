@@ -1,6 +1,6 @@
 package prwait
 
-import "github.com/google/go-github/v93/github"
+import "github.com/google/go-github/v94/github"
 
 // NotApplicable is the gate for pr merge before and after its wait: exit 3
 // for a draft, closed, merged, conflicting or behind pull request, nil

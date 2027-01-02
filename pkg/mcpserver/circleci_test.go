@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/giantswarm/devctl/v8/pkg/agentcli"

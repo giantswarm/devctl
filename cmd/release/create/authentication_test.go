@@ -14,7 +14,7 @@ import (
 
 	"github.com/giantswarm/micrologger"
 	"github.com/giantswarm/releases/sdk/api/v1alpha1"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
 

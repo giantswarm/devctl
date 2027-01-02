@@ -13,7 +13,7 @@ import (
 
 	"github.com/blang/semver"
 	"github.com/giantswarm/microerror"
-	"github.com/google/go-github/v93/github"
+	"github.com/google/go-github/v94/github"
 )
 
 // The repository AKS publishes its release notes in.
