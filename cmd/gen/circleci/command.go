@@ -38,6 +38,11 @@ from chart_tests.requires to the branch execute-chart-tests dependencies.
 Define and invoke those jobs in .circleci/custom.yml's build workflow on the
 same branches. Release chart-test dependencies are unchanged.
 
+--skip-tested-trees records the git tree of each pass of go-build or node-build
+and skips the tests of a recorded tree on main and, for node-build, on release
+tags. docs/gen.md describes it, with the two commands it
+gives to the jobs of .circleci/custom.yml.
+
 The giantswarm/architect orb is pinned to a version baked into devctl (not a
 flag): a major orb bump changes the template's required job/param shape, so it
 must ship as a new devctl release rather than being passed in at generation

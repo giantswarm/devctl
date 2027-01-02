@@ -299,6 +299,9 @@ func circleCIArgs(f Fields, flavour string, knows func(generator, flag string) b
 	if ci.ATSOnRelease {
 		add("--ats-on-release")
 	}
+	if ci.SkipTestedTrees {
+		add("--skip-tested-trees")
+	}
 	if ci.ATSResourceClass != "" {
 		add("--ats-resource-class", ci.ATSResourceClass)
 	}

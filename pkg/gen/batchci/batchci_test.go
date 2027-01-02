@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 
 	"gopkg.in/yaml.v3"
 )
@@ -85,13 +86,25 @@ func TestCircleSetupTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, template := range []string{"setup-config.yml.template", "multi-image-setup-config.yml.template"} {
-		source, err := os.ReadFile(filepath.Join("..", "input", "circleci", "internal", "file", template)) // #nosec G304 -- fixed repository fixture names from the literal list above
+	for _, setup := range []struct {
+		template        string
+		skipTestedTrees bool
+	}{
+		{"setup-config.yml.template", false},
+		{"setup-config.yml.template", true},
+		{"multi-image-setup-config.yml.template", false},
+	} {
+		// The setup structure needs no other value than the one that adds a step:
+		// the rest are scalars, which render as "<no value>".
+		tpl, err := template.ParseFiles(filepath.Join("..", "input", "circleci", "internal", "file", setup.template))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// No template execution is needed to check the setup structure. Values
-		// containing Go actions are scalar template arguments in these documents.
+		var rendered bytes.Buffer
+		if err := tpl.Execute(&rendered, map[string]any{"SkipTestedTrees": setup.skipTestedTrees}); err != nil {
+			t.Fatal(err)
+		}
+		source := rendered.Bytes()
 		for _, mode := range []string{"prepare", "batch"} {
 			c.Mode = mode
 			got, err := Apply(".circleci/config.yml", source, c)
@@ -116,8 +129,28 @@ func TestCircleSetupTransition(t *testing.T) {
 			if !bytes.Contains(got, []byte("continuation/continue")) || !bytes.Contains(got, []byte(".circleci/custom.yml")) {
 				t.Fatal("lost custom continuation")
 			}
+			// The step before the continuation, which with SkipTestedTrees computes
+			// its parameters, and the continuation itself are the generated ones.
+			if want, got := lastSteps(t, source), lastSteps(t, got); got != want {
+				t.Fatalf("changed the last steps\n--- got ---\n%s\n--- want ---\n%s", got, want)
+			}
 		}
 	}
+}
+
+// lastSteps is the YAML of the last two steps of a setup configuration.
+func lastSteps(t *testing.T, config []byte) string {
+	t.Helper()
+	var doc yaml.Node
+	if err := yaml.Unmarshal(config, &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps := field(field(field(doc.Content[0], "jobs"), "setup"), "steps").Content
+	out, err := yaml.Marshal(steps[len(steps)-2:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 func TestQueueGateSemantics(t *testing.T) {

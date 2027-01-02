@@ -136,6 +136,7 @@ func (r *runner) run(ctx context.Context, cmd *cobra.Command, _ []string) error 
 			SkipATS:                 r.flag.SkipATS,
 			ATSVersion:              r.flag.ATSVersion,
 			ATSOnRelease:            r.flag.ATSOnRelease,
+			SkipTestedTrees:         r.flag.SkipTestedTrees,
 			ATSResourceClass:        r.flag.ATSResourceClass,
 			ChartTestRequires:       chartTestRequires,
 			HasATSKindConfig:        hasATSKindConfig,

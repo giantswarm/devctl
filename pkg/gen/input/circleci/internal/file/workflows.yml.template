@@ -6,9 +6,24 @@
 version: 2.1
 orbs:
   architect: giantswarm/architect@{{ .OrbVersion }}
-{{- if and .HasApp (not .TemplateChart) (not .SkipATS) }}
+{{- $chartTests := and .HasApp (not .TemplateChart) (not .SkipATS) }}
+{{- if .SkipTestedTrees }}
+
+parameters:
+  # The git tree of this pipeline's commit (git rev-parse 'HEAD^{tree}'), which
+  # the setup job computes: every file of the checkout, whatever the commit, so
+  # a pull request's head, its merge on main and the release tag have the same
+  # one when nothing else was merged in between. Empty means unknown, and then
+  # no job skips.
+  git-tree:
+    type: string
+    default: ""
+{{- end }}
+{{- if or $chartTests .SkipTestedTrees }}
 
 commands:
+{{- end }}
+{{- if $chartTests }}
   # Pre-steps of the chart-test jobs: pull the images run-tests-with-ats starts
   # (app-test-suite, the kind node) before the orb does, so `docker run` and
   # `kind create cluster` find them locally. The pull is logged in with the
@@ -71,6 +86,98 @@ commands:
             fi
           done
 {{- end }}
+{{- if .SkipTestedTrees }}
+  # Skip a job that already passed for this git tree (gen.ci.skipTestedTrees).
+  # The record is a CircleCI cache that record-tested-tree saves. Only
+  # main and the tags skip by it; every other branch runs its tests, because
+  # each pipeline of the project can write each record.
+  #
+  # A test-only job of .circleci/custom.yml uses the pair: skip-tested-tree as
+  # its first step and record-tested-tree as its last one, both with the job's
+  # own name and the pipeline's git tree. The tree is a parameter, because
+  # CircleCI does not resolve a pipeline parameter inside a command that an orb
+  # job runs as a pre-step or post-step.
+  skip-tested-tree:
+    parameters:
+      job:
+        description: The name of the job, the same as in record-tested-tree.
+        type: string
+      git-tree:
+        description: The git-tree parameter of the pipeline.
+        type: string
+      on-tag:
+        description: |
+          What a release tag does when the record exists: "stop" ends the job,
+          "run" runs all of it, "build" is for the generated node-build job
+          alone (the first container builds without its Verify step, every
+          other one ends).
+        type: enum
+        enum: [stop, run, build]
+        default: stop
+    steps:
+    - restore_cache:
+        name: Look for a record of this git tree
+        keys:
+        - {{ .TestedTreeKey }}
+    - run:
+        name: Skip the job if it passed for this git tree
+        environment:
+          JOB: << parameters.job >>
+          GIT_TREE: << parameters.git-tree >>
+          ON_TAG: << parameters.on-tag >>
+        # A cache key matches by prefix, so the record names its job and tree.
+        command: |
+          if [ -z "$GIT_TREE" ] || [ "$(cat {{ .TestedTreePath }} 2>/dev/null)" != "$JOB $GIT_TREE" ]; then
+            echo "No record of this job for this git tree: the job runs."
+            exit 0
+          fi
+          action=run
+          if [ -n "${CIRCLE_TAG:-}" ]; then
+            action=$ON_TAG
+          elif [ "${CIRCLE_BRANCH:-}" = main ]; then
+            action=stop
+          fi
+          if [ "$action" = build ]; then
+            if [ "${CIRCLE_NODE_INDEX:-0}" -eq 0 ]; then
+              # The Verify step reads this file, prints the line and ends. The
+              # job's id makes a copy from another job, which a cache can
+              # restore, worthless.
+              echo "${CIRCLE_WORKFLOW_JOB_ID:-} $GIT_TREE" > {{ .TestedTreePath }}-skip-verify
+              exit 0
+            fi
+            action=stop
+          fi
+          if [ "$action" = stop ]; then
+            echo "Skipped: $JOB already passed for git tree $GIT_TREE."
+            circleci-agent step halt
+          else
+            echo "This job already passed for this git tree, but it always runs here."
+          fi
+  # Save the record that skip-tested-tree reads. It has to run after everything
+  # that can fail: as the last step of the job, or in a job of its own that
+  # requires it, for a job with more than one container (parallelism), a teardown
+  # or post-steps.
+  record-tested-tree:
+    parameters:
+      job:
+        description: The name of the job that passed.
+        type: string
+      git-tree:
+        description: The git-tree parameter of the pipeline.
+        type: string
+    steps:
+    - run:
+        name: Write the record of this git tree
+        environment:
+          JOB: << parameters.job >>
+          GIT_TREE: << parameters.git-tree >>
+        command: echo "$JOB $GIT_TREE" > {{ .TestedTreePath }}
+    - save_cache:
+        name: Save the record of this git tree
+        key: {{ .TestedTreeKey }}
+        paths:
+        - {{ .TestedTreePath }}
+{{- end }}
 {{- if or (eq .Language "node") .TemplateChart }}
 
 jobs:
@@ -99,6 +206,12 @@ jobs:
       JEST_MAX_WORKERS: "{{ .NodeJestMaxWorkers }}"
 {{- end }}
     steps:
+{{- if .SkipTestedTrees }}
+    - skip-tested-tree:
+        job: {{ .NodeJobName }}
+        git-tree: << pipeline.parameters.git-tree >>
+        on-tag: build
+{{- end }}
     - checkout
 {{- if .NodeCorepack }}
     - run:
@@ -141,7 +254,18 @@ jobs:
         # -- the job already did, once. See the node-ci-verify-build-single-pass
         # ADR for the full single-pass contract.
         name: Verify
+{{- if .SkipTestedTrees }}
+        command: |
+          tree="<< pipeline.parameters.git-tree >>"
+          if [ -n "${CIRCLE_TAG:-}" ] && [ "${CIRCLE_NODE_INDEX:-0}" -eq 0 ] && [ -n "$tree" ] && [ -n "${CIRCLE_WORKFLOW_JOB_ID:-}" ] \
+            && [ "$(cat {{ .TestedTreePath }}-skip-verify 2>/dev/null)" = "$CIRCLE_WORKFLOW_JOB_ID $tree" ]; then
+            echo "Verify skipped: {{ .NodeJobName }} already passed for git tree $tree."
+            exit 0
+          fi
+          {{ .NodeRunPrefix }} {{ .NodeTestTarget }}
+{{- else }}
         command: {{ .NodeRunPrefix }} {{ .NodeTestTarget }}
+{{- end }}
 {{- end }}
 {{- if .NodeBuildTarget }}
     - run:
@@ -175,6 +299,19 @@ jobs:
         root: .
         paths:
         - {{ .NodeBuildOutput }}
+{{- end }}
+{{- if .SkipTestedTrees }}
+  # A job of its own, because only what requires {{ .NodeJobName }} knows that all of it
+  # passed: .circleci/custom.yml can give it more containers (parallelism) and
+  # appends its steps after the generated ones.
+  record-{{ .NodeJobName }}:
+    docker:
+    - image: cimg/base:current
+    resource_class: small
+    steps:
+    - record-tested-tree:
+        job: {{ .NodeJobName }}
+        git-tree: << pipeline.parameters.git-tree >>
 {{- end }}
 {{- end }}
 {{- if .TemplateChart }}
@@ -261,6 +398,15 @@ workflows:
         # so building "." would yield a Go archive rather than a binary.
         path: {{ .GoBuildPath }}
 {{- end }}
+{{- if .SkipTestedTrees }}
+        # A release tag runs the whole job: the orb's test step also writes the
+        # build flags that its build step reads.
+        pre-steps:
+        - skip-tested-tree:
+            job: go-build
+            git-tree: << pipeline.parameters.git-tree >>
+            on-tag: run
+{{- end }}
 {{- if .GoTestArtifacts }}
         # On failure, keep {{ .GoTestArtifacts }}/ (written by `make test`) as a
         # build artifact: the console output only shows a trimmed tail of what
@@ -281,6 +427,15 @@ workflows:
         - store_artifacts:
             path: /tmp/go-test-artifacts
             destination: {{ .GoTestArtifacts }}
+{{- end }}
+{{- if .SkipTestedTrees }}
+{{- if not .GoTestArtifacts }}
+        post-steps:
+{{- end }}
+        # The last step of the job: it runs only when every other one passed.
+        - record-tested-tree:
+            job: go-build
+            git-tree: << pipeline.parameters.git-tree >>
 {{- end }}
 {{- if .ReleaseBinaries }}
         # Cross-platform binaries attached to the GitHub Release by the
@@ -326,6 +481,14 @@ workflows:
         filters:
           tags:
             only: /^v.*/
+{{- if .SkipTestedTrees }}
+    - record-{{ .NodeJobName }}:
+        requires:
+        - {{ .NodeJobName }}
+        filters:
+          tags:
+            only: /^v.*/
+{{- end }}
 {{- end }}
 {{- if .HasDockerfile }}
 {{- if .ImageNativeBuilds }}

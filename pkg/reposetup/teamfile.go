@@ -313,6 +313,7 @@ type CIFields struct {
 	SkipAppCatalog   bool   `yaml:"skipAppCatalog"`
 	SkipATS          bool   `yaml:"skipATS"`
 	ATSOnRelease     bool   `yaml:"atsOnRelease"`
+	SkipTestedTrees  bool   `yaml:"skipTestedTrees"`
 	ATSVersion       string `yaml:"atsVersion"`
 	ATSResourceClass string `yaml:"atsResourceClass"`
 	BuildConcurrency string `yaml:"buildConcurrency"`
