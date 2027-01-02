@@ -48,7 +48,9 @@ The command, idempotent:
      pipeline, and one an OAuth follow built is never run again -- then the
      default branch, when anything changed or it carries no status of the
      GitHub App pipeline;
-  5. waits for those runs to settle (--wait=false returns at once).
+  5. switches the project's "Auto-cancel redundant workflows" on when it is
+     off; what stops it is a warning;
+  6. waits for those runs to settle (--wait=false returns at once).
 The exit is 0 when every run is green.
 
 The CircleCI login is the keychain's (devctl auth login --circleci-only),

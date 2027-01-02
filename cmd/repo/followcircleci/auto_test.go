@@ -87,6 +87,32 @@ func TestAuto_SetsUpAfterACommandAndSaysWhatItCreated(t *testing.T) {
 	require.Equal(t, "devctl: giantswarm/new-service: created the GitHub App pipeline, ran branch main (pipeline 1)\n", f.stderr.String())
 }
 
+// No later pass visits a repository with a pipeline, so this one says what it
+// left undone, also when that is all it has to say.
+func TestAuto_WarnsOfAnAutoCancelItCouldNotSwitchOn(t *testing.T) {
+	const warning = "devctl: giantswarm/new-service: could not switch the project's auto-cancel of redundant workflows on"
+	for name, tc := range map[string]struct {
+		setUp bool
+		lines []string
+	}{
+		"beside a created pipeline":       {lines: []string{"devctl: giantswarm/new-service: created the GitHub App pipeline, ran branch main (pipeline 1)", warning}},
+		"on a pipeline that was in place": {setUp: true, lines: []string{warning}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAuto(t, newService)
+			f.ci.setUp, f.ci.autoCancelOff, f.ci.refuseSettings = tc.setUp, true, true
+
+			f.auto.run(t.Context(), commands()["pr wait"])
+
+			lines := strings.Split(strings.TrimSpace(f.stderr.String()), "\n")
+			require.Len(t, lines, len(tc.lines), "%s", f.stderr)
+			for i, want := range tc.lines {
+				require.Contains(t, lines[i], want)
+			}
+		})
+	}
+}
+
 func TestAuto_RunsAtMostOnceEverySixHours(t *testing.T) {
 	f := newAuto(t, newService)
 	f.auto.run(t.Context(), commands()["pr wait"])

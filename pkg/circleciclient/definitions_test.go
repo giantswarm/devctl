@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -149,5 +150,28 @@ func TestListTriggersPages(t *testing.T) {
 	}
 	if len(pages) != 2 || pages[1] != "p2" {
 		t.Errorf("pages read: %q", pages)
+	}
+}
+
+// TestUpdateProjectSettingsPatchesTheAutoCancelAlone: the auto-cancel is
+// CircleCI's advanced.autocancel_builds, and a change of it carries no other
+// setting.
+func TestUpdateProjectSettingsPatchesTheAutoCancelAlone(t *testing.T) {
+	const path = "/api/v2/project/gh/giantswarm/sandbox/settings"
+	c, calls := recordingServer(t, map[string]string{
+		"GET " + path:   `{"advanced":{"autocancel_builds":false,"setup_workflows":true}}`,
+		"PATCH " + path: `{"advanced":{"autocancel_builds":true,"setup_workflows":true}}`,
+	})
+	s, err := c.GetProjectSettings(context.Background(), "giantswarm", "sandbox")
+	if err != nil || s.Advanced.AutocancelBuilds == nil || *s.Advanced.AutocancelBuilds {
+		t.Fatalf("settings: %+v %v", s, err)
+	}
+	on := true
+	if _, err := c.UpdateProjectSettings(context.Background(), "giantswarm", "sandbox", ProjectSettings{Advanced: AdvancedSettings{AutocancelBuilds: &on}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"advanced": map[string]any{"autocancel_builds": true}}
+	if got := (*calls)[1].body; !reflect.DeepEqual(got, want) {
+		t.Errorf("patched %v, want %v", got, want)
 	}
 }

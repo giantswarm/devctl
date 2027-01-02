@@ -28,6 +28,8 @@ type fakeCircleCI struct {
 	failTriggers   string // the definition whose trigger read fails with a 502
 	workflowStatus string
 	writes         []string
+	autoCancelOff  bool // the project's auto-cancel setting is off
+	refuseSettings bool // the settings' write answers 403
 }
 
 func (f *fakeCircleCI) GetProject(context.Context, string, string) (*circleciclient.Project, error) {
@@ -261,6 +263,21 @@ func TestRun(t *testing.T) {
 		require.Contains(t, out.String(), "set up already, nothing to do")
 		require.Contains(t, out.String(), "the OAuth pipeline still builds through CircleCI's webhook")
 	})
+	t.Run("switching the auto-cancel on alone is a change that runs nothing", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true, autoCancelOff: true}
+		require.NoError(t, newRunner(ci, &out).run(context.Background(), "mcp-template"))
+		require.Empty(t, ci.writes)
+		require.Contains(t, out.String(), "switched the project's auto-cancel of redundant workflows on")
+		require.NotContains(t, out.String(), "nothing to do")
+	})
+	t.Run("a refused auto-cancel is a warning, not nothing to do", func(t *testing.T) {
+		var out bytes.Buffer
+		ci := &fakeCircleCI{setUp: true, autoCancelOff: true, refuseSettings: true}
+		require.NoError(t, newRunner(ci, &out).run(context.Background(), "mcp-template"))
+		require.Contains(t, out.String(), "could not switch the project's auto-cancel of redundant workflows on")
+		require.NotContains(t, out.String(), "nothing to do")
+	})
 	t.Run("--migrate removes CircleCI's webhook, not the synthetic OAuth trigger", func(t *testing.T) {
 		var out bytes.Buffer
 		ci := &fakeCircleCI{setUp: true, workflowStatus: "success"}
@@ -300,11 +317,14 @@ func TestRun(t *testing.T) {
 }
 
 func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*circleciclient.ProjectSettings, error) {
-	on := true
-	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &on}}, nil
+	on, autoCancel := true, !f.autoCancelOff
+	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &on, AutocancelBuilds: &autoCancel}}, nil
 }
 
 func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
+	if f.refuseSettings {
+		return nil, apiError(http.StatusForbidden)
+	}
 	return &s, nil
 }
 

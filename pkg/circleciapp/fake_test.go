@@ -35,6 +35,13 @@ type fakeCircleCI struct {
 	// read with 403.
 	setupWorkflows  bool
 	settingsRefused bool
+	// settingsReads counts the reads of the settings.
+	settingsReads int
+	// autoCancel is the project's auto-cancel setting; its write fails with
+	// failAutoCancel, or hangs until the context ends.
+	autoCancel      bool
+	failAutoCancel  error
+	autoCancelHangs bool
 	// failTriggers answers the trigger read of that definition with a 502.
 	failTriggers string
 	// failReads answers that many pipeline reads with a 502 first.
@@ -59,7 +66,7 @@ type pipelineRead struct {
 }
 
 func newFake(defs ...circleciclient.PipelineDefinition) *fakeCircleCI {
-	return &fakeCircleCI{defs: defs, triggers: map[string][]circleciclient.Trigger{}, setupWorkflows: true}
+	return &fakeCircleCI{defs: defs, triggers: map[string][]circleciclient.Trigger{}, setupWorkflows: true, autoCancel: true}
 }
 
 func oauthDef() circleciclient.PipelineDefinition {
@@ -390,15 +397,29 @@ func status(context, state, workflow string, at time.Time) *github.RepoStatus {
 func noSleep(context.Context, time.Duration) error { return nil }
 
 func (f *fakeCircleCI) GetProjectSettings(context.Context, string, string) (*circleciclient.ProjectSettings, error) {
+	f.settingsReads++
 	if f.settingsRefused {
 		return nil, forbidden()
 	}
-	on := f.setupWorkflows
-	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &on}}, nil
+	sw, ac := f.setupWorkflows, f.autoCancel
+	return &circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{SetupWorkflows: &sw, AutocancelBuilds: &ac}}, nil
 }
 
-func (f *fakeCircleCI) UpdateProjectSettings(_ context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
-	f.setupWorkflows = *s.Advanced.SetupWorkflows
-	f.writes = append(f.writes, "enable setup workflows")
+func (f *fakeCircleCI) UpdateProjectSettings(ctx context.Context, _, _ string, s circleciclient.ProjectSettings) (*circleciclient.ProjectSettings, error) {
+	if sw := s.Advanced.SetupWorkflows; sw != nil {
+		f.setupWorkflows = *sw
+		f.writes = append(f.writes, fmt.Sprintf("setup workflows %t", *sw))
+	}
+	if ac := s.Advanced.AutocancelBuilds; ac != nil {
+		if f.autoCancelHangs {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if f.failAutoCancel != nil {
+			return nil, f.failAutoCancel
+		}
+		f.autoCancel = *ac
+		f.writes = append(f.writes, fmt.Sprintf("auto-cancel %t", *ac))
+	}
 	return &s, nil
 }

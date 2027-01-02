@@ -68,6 +68,13 @@ func (r *runner) runPending(ctx context.Context) error {
 	}
 	p := &pendingPass{open: r.openSession, openCI: r.open, warn: warn}
 	summary, err := p.run(ctx)
+	if summary != nil {
+		for _, e := range summary.Repositories {
+			if e.warning != "" {
+				warn(e.warning)
+			}
+		}
+	}
 	if r.flag.JSON() {
 		if summary != nil {
 			doc.Summary = *summary

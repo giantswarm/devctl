@@ -200,6 +200,18 @@ type Run struct {
 type Report struct {
 	Result *Result
 	Runs   []Run
+	// EnabledAutoCancel says Setup switched the project's auto-cancel of
+	// redundant workflows on.
+	EnabledAutoCancel bool
+	// AutoCancelWarning is the line that says why it could not, empty when it
+	// did or when the setting was on.
+	AutoCancelWarning string
+}
+
+// Changed says Setup wrote a setting or a part of the pipeline; the runs it
+// started are in Runs.
+func (r *Report) Changed() bool {
+	return r.Result.Changed() || r.EnabledAutoCancel
 }
 
 // Green says every run waited for succeeded.
@@ -271,7 +283,9 @@ func releasesToBuild(ctx context.Context, gh GitHub, owner, repo string, progres
 // Ensure wrote anything or its head carries no App status, unless a tag run
 // builds the branch's head already. A repository without
 // .circleci/config.yml on its default branch is IsNoConfig, before any
-// write. With Wait set the runs are followed until they settle.
+// write. Last, the project's auto-cancel of redundant workflows is switched on
+// when it is off (enableAutoCancel). With Wait set the runs are followed until
+// they settle.
 func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts Options) (*Report, error) {
 	progress := opts.Progress
 	if progress == nil {
@@ -439,6 +453,13 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		progress("%s: ran %s: pipeline %d, %s", slug, ref, p.Number, circleciclient.PipelineURL(owner, repo, p.Number))
 		report.Runs = append(report.Runs, Run{Ref: ref, Pipeline: *p})
 	}
+	enableAutoCancel(ctx, ci, repository, report)
+	switch {
+	case report.EnabledAutoCancel:
+		progress("%s: switched the project's auto-cancel of redundant workflows on", slug)
+	case report.AutoCancelWarning != "":
+		progress("%s", report.AutoCancelWarning)
+	}
 	if !opts.Wait {
 		return report, nil
 	}
@@ -459,4 +480,32 @@ func Setup(ctx context.Context, ci CircleCI, gh GitHub, owner, repo string, opts
 		}
 	}
 	return report, nil
+}
+
+// autoCancelTimeout bounds the write of enableAutoCancel: it uses the time of
+// what follows, the wait for the runs or the pass's next repository.
+const autoCancelTimeout = 3 * time.Second
+
+// enableAutoCancel switches the project's auto-cancel of redundant workflows
+// on when Ensure read it off, and changes no other setting. No build needs
+// it, so Setup calls it after everything it must do, and a refusal or a
+// failure is report.AutoCancelWarning, not an error.
+func enableAutoCancel(ctx context.Context, ci CircleCI, repo Repository, report *Report) {
+	const warning = "%s: could not switch the project's auto-cancel of redundant workflows on: %s"
+	settings := report.Result.settings
+	if settings == nil {
+		report.AutoCancelWarning = fmt.Sprintf(warning, repo.Slug(), report.Result.SetupWorkflowsUnread)
+		return
+	}
+	if ac := settings.Advanced.AutocancelBuilds; ac != nil && *ac {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, autoCancelTimeout)
+	defer cancel()
+	on := true
+	if _, err := ci.UpdateProjectSettings(ctx, repo.Owner, repo.Name, circleciclient.ProjectSettings{Advanced: circleciclient.AdvancedSettings{AutocancelBuilds: &on}}); err != nil {
+		report.AutoCancelWarning = fmt.Sprintf(warning, repo.Slug(), err)
+		return
+	}
+	report.EnabledAutoCancel = true
 }

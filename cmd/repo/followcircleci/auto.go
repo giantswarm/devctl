@@ -175,6 +175,9 @@ func (a *autoPass) run(ctx context.Context, executed *cobra.Command) {
 		if e.Outcome == OutcomeCreated || (e.Outcome == OutcomeAlreadySetUp && len(e.Runs) > 0) {
 			fmt.Fprintf(a.stderr, "devctl: %s: %s\n", e.Repository, describe(e))
 		}
+		if e.warning != "" {
+			fmt.Fprintf(a.stderr, "devctl: %s\n", e.warning)
+		}
 	}
 	msg := notice(err)
 	if msg == "" {

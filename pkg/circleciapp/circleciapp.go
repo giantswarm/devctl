@@ -87,6 +87,9 @@ type Result struct {
 	// empty when it was: CircleCI may refuse the person its project
 	// settings, and a project created since late 2023 has them on anyway.
 	SetupWorkflowsUnread string
+	// settings are the project's settings as Ensure read them, nil when
+	// CircleCI refused the read (SetupWorkflowsUnread says why).
+	settings *circleciclient.ProjectSettings
 }
 
 // Changed says Ensure wrote anything.
@@ -269,6 +272,7 @@ func ensureSetupWorkflows(ctx context.Context, ci CircleCI, repo Repository, res
 	case err != nil:
 		return microerror.Mask(err)
 	}
+	result.settings = settings
 	if sw := settings.Advanced.SetupWorkflows; sw != nil && *sw {
 		return nil
 	}

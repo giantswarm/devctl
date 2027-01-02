@@ -383,12 +383,28 @@ The command is idempotent:
    existed reached no pipeline. A tag an OAuth pipeline built (its status's job ran in the tag's
    pipeline) is never run again, nor one whose OAuth job CircleCI does not show you. Then it runs the
    default branch, when anything changed or the branch carries no status of the GitHub App pipeline.
-6. It waits for those runs (`--wait=false` returns at once, `--timeout` bounds the wait). The exit is 0
+6. It switches the project's [auto-cancel of redundant workflows](#auto-cancel-of-redundant-workflows) on
+   when it is off.
+7. It waits for those runs (`--wait=false` returns at once, `--timeout` bounds the wait). The exit is 0
    when every run is green.
 
 The login is `devctl auth login --circleci-only`, granted **Write** on the consent page; a Read-only
 login is refused on the first write with exit 8. A repository without `.circleci/config.yml` on its
 default branch is refused before any write.
+
+### Auto-cancel of redundant workflows
+
+The command switches CircleCI's project setting "Auto-cancel redundant workflows" on when it is off: on a new
+set-up, on a repository that is set up already, in the `--pending` pass and in `devctl repo watch`. A newer
+pipeline of a branch then [cancels the unfinished workflows](https://circleci.com/docs/guides/orchestrate/skip-build/)
+of the older ones; CircleCI never cancels on the default branch. The setting is the whole project's: CircleCI has
+none per branch, workflow or job.
+
+The setting is written last, after the runs are started, and starts no pipeline by itself. CircleCI refusing or
+failing it is a warning, not an error.
+
+devctl never switches the setting off and has no opt-out. When a person switches it off in CircleCI's project
+settings, the next run of the command for that repository switches it on again.
 
 ### `--stop`
 
@@ -448,8 +464,9 @@ CircleCI then refuses is reported `refused`, and counts as nothing written.
 `warnings`) with `pending`, the number of pending repositories, and `repositories[]`: each with
 `repository`, `outcome` (`created`, `already-set-up`, `refused`, `failed`, `skipped`), `reason` and the
 `runs[]` it started (`ref`, `pipeline`). `created` is any write of the set-up: on a pipeline that
-existed, `reason` says which (its trigger, the project's setup workflows). Warnings, such as a CircleCI
-login about to expire, are in `warnings`.
+existed, `reason` says which (its trigger, the project's setup workflows). `reason` names the auto-cancel
+setting whenever the pass switched it on, also beside a created pipeline. Warnings, such as a CircleCI login
+about to expire or an auto-cancel setting that could not be switched on, are in `warnings`.
 
 ### The automatic pass
 
@@ -466,7 +483,8 @@ exit code or the stdout of the command you ran, and it runs after agent-facing c
 (`2>&1`) sees the pass's lines among it, and once every six hours a command can take up to about 22
 seconds longer. It writes on stderr:
 
-- a line per pipeline it created, setting it changed or run it started;
+- a line per pipeline it created, setting it changed or run it started, and one per
+  [auto-cancel setting](#auto-cancel-of-redundant-workflows) it could not switch on;
 - at most once a day, when repositories wait, one line naming them and what to do: the CircleCI or
   GitHub login that is missing or expired (`devctl auth login`, for CircleCI granting Write), or the
   repository admin who runs `devctl repo follow-circleci <repository>` for one CircleCI refuses you.

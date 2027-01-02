@@ -2,9 +2,13 @@ package circleciapp
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-github/v93/github"
@@ -293,7 +297,7 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.EnabledSetupWorkflows)
 	require.True(t, result.Changed())
-	require.Equal(t, []string{"enable setup workflows"}, ci.writes)
+	require.Equal(t, []string{"setup workflows true"}, ci.writes)
 
 	ci = newFake(appDef())
 	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
@@ -302,6 +306,87 @@ func TestEnsureSwitchesSetupWorkflowsOn(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, result.SetupWorkflowsUnread)
 	require.False(t, result.Changed())
+}
+
+// TestSetupSwitchesAutoCancelOnLast: the auto-cancel is switched on after the
+// runs are started, and starts none by itself. What stops it is a warning.
+func TestSetupSwitchesAutoCancelOnLast(t *testing.T) {
+	const (
+		switched = "giantswarm/sample: switched the project's auto-cancel of redundant workflows on"
+		warning  = "giantswarm/sample: could not switch the project's auto-cancel of redundant workflows on: "
+	)
+	published := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	runs := []string{"create trigger all-pushes on app", "run app on tag v1.0.0", "run app on branch main"}
+	for name, tc := range map[string]struct {
+		inPlace bool
+		ci      func(*fakeCircleCI)
+		writes  []string
+		line    string
+	}{
+		"a new set-up":        {writes: append(slices.Clone(runs), "auto-cancel true"), line: switched},
+		"a set-up in place":   {inPlace: true, writes: []string{"auto-cancel true"}, line: switched},
+		"unreadable settings": {ci: func(ci *fakeCircleCI) { ci.settingsRefused = true }, writes: runs, line: warning},
+		"a refused write":     {ci: func(ci *fakeCircleCI) { ci.failAutoCancel = forbidden() }, writes: runs, line: warning},
+		"a failed write":      {ci: func(ci *fakeCircleCI) { ci.failAutoCancel = clientError(502) }, writes: runs, line: warning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ci, gh := newFake(appDef()), &fakeGitHub{release: release("v1.0.0", published)}
+			ci.autoCancel = false
+			if tc.inPlace {
+				ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+				gh = (&fakeGitHub{}).built()
+			}
+			if tc.ci != nil {
+				tc.ci(ci)
+			}
+			var out strings.Builder
+			_, err := Setup(context.Background(), ci, gh, "giantswarm", "sample", Options{
+				Now:      func() time.Time { return published.Add(time.Hour) },
+				Progress: func(format string, args ...any) { fmt.Fprintf(&out, format+"\n", args...) },
+			})
+			require.NoError(t, err)
+			require.Equal(t, tc.writes, ci.writes)
+			require.Equal(t, 1, ci.settingsReads)
+			require.Contains(t, out.String(), tc.line)
+		})
+	}
+}
+
+// loggedWait is a fakeCircleCI whose waits are among its writes.
+type loggedWait struct{ *fakeCircleCI }
+
+func (f loggedWait) GetPipeline(ctx context.Context, id string) (*circleciclient.PipelineDetail, error) {
+	f.writes = append(f.writes, "wait for "+id)
+	return f.fakeCircleCI.GetPipeline(ctx, id)
+}
+
+// TestSetupSwitchesAutoCancelOnBeforeTheWait: a wait that ends the command,
+// by a red run or its timeout, leaves the setting on already.
+func TestSetupSwitchesAutoCancelOnBeforeTheWait(t *testing.T) {
+	ci := loggedWait{newFake(appDef())}
+	ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+	ci.autoCancel = false
+
+	_, err := Setup(context.Background(), ci, &fakeGitHub{}, "giantswarm", "sample", Options{Wait: true, Waiter: Waiter{CircleCI: ci, Sleep: noSleep}})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"run app on branch main", "auto-cancel true", "wait for pl1"}, ci.writes)
+}
+
+// TestSetupOutlivesAStalledAutoCancel: CircleCI not answering the write ends
+// neither the command nor the --pending pass, which has no deadline.
+func TestSetupOutlivesAStalledAutoCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ci := newFake(appDef())
+		ci.triggers["app"] = []circleciclient.Trigger{{ID: "on"}}
+		ci.autoCancel, ci.autoCancelHangs = false, true
+
+		report, err := Setup(t.Context(), ci, (&fakeGitHub{}).built(), "giantswarm", "sample", Options{})
+
+		require.NoError(t, err)
+		require.False(t, report.Changed())
+		require.NotEmpty(t, report.AutoCancelWarning)
+	})
 }
 
 // TestWaitEndsOnHoldAndOnEmptyPipelines: a workflow waiting for an approval
